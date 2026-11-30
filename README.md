@@ -45,6 +45,8 @@ tests/e2e/      Playwright: loads dist/ as an extension
 4. Add notes (mic or typing) and manual steps (e.g. *Enter the OTP*).
 5. **Stop & review**: *Document* tab (numbered steps + screenshots, **Export PDF**), *Test case* tab (fields + JSON, **Download JSON**), *Code* tab (generated files, then **Save to main** or **Save as pull request**).
 
+Privacy: password values are never stored; password fields and `[data-qa-mask]` elements are greyed out in screenshots; a screenshot is skipped if the recorded tab is not the one in front. Voice uses Chrome speech recognition (audio goes to Google to transcribe); only the text is kept. Drafts and screenshots stay in this browser (IndexedDB).
+
 ## Generated code (M4)
 Deterministic (no AI): the same recording always produces the same code. Files follow the template's `CLAUDE.md` rules:
 
@@ -58,8 +60,6 @@ Deterministic (no AI): the same recording always produces the same code. Files f
 Cases with a manual step (OTP, CAPTCHA, payment) are saved as test-case JSON only. Brittle locators (CSS path, not unique) and recordings without any check are flagged before saving. All files land in **one commit**; if the branch moved meanwhile, QA Forge regenerates against the new head and retries once.
 
 Verified: a generated LEGO search test passes the project's `npm run verify` and ran green 3/3 against the live site.
-
-Privacy: password values are never stored; password fields and `[data-qa-mask]` elements are greyed out in screenshots; a screenshot is skipped if the recorded tab is not the one in front. Voice uses Chrome speech recognition (audio goes to Google to transcribe); only the text is kept. Drafts and screenshots stay in this browser (IndexedDB).
 
 ## Permissions
 Always: `sidePanel`, `storage`, `unlimitedStorage`, `scripting` (inject the recorder), `webNavigation` (keep recording across page loads); host access to `api.github.com` / `github.com`.
