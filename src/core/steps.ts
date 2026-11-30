@@ -49,6 +49,18 @@ export interface Draft {
   steps: Step[];
   createdAt: number;
   updatedAt: number;
+  /** Test-case fields the tester filled in on Review (kept with the draft). */
+  meta?: {
+    title: string;
+    page: string;
+    feature: string;
+    priority: 'p0' | 'p1' | 'p2';
+    suites: ('sanity' | 'smoke' | 'regression')[];
+    expected: string;
+    preconditions: string[];
+  };
+  /** Where this recording was saved in GitHub. */
+  saved?: { id: string; mode: 'commit' | 'pr'; commitSha: string; prUrl?: string; files: string[]; at: number };
 }
 
 const q = (s: string | undefined, max = 60): string => {

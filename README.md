@@ -2,7 +2,7 @@
 
 Side-panel extension that records, documents and runs website tests as Playwright suites in **your own GitHub repos** (one repo per project, created from [QA_Forge_Std_Template](https://github.com/yogeshcodeshare/QA_Forge_Std_Template)).
 
-**Status: M3 (recorder).** Connect GitHub (or use local-only mode), projects, library, and **recording**: clicks, typing, dropdowns, checkboxes, Enter, checks (Alt+C), manual steps, voice/typed notes, a screenshot per step, Scribe-style document with PDF export, and test-case JSON in the template standard. Code generation + Save to GitHub (M4) and running (M5/M6) come next.
+**Status: M4 (code generation + save).** Connect GitHub (or use local-only mode), projects, library, recording (steps, checks, notes, screenshots, Scribe-style PDF) and now **Playwright code generation** with **Save to GitHub** (one commit to main, or a pull request). Running suites (M5/M6) comes next.
 
 ## Install (unpacked)
 ```bash
@@ -43,7 +43,21 @@ tests/e2e/      Playwright: loads dist/ as an extension
 2. Chrome asks once for **access to all sites**: it only allows screenshots with that (per-site access is not enough). Decline and recording still works, without screenshots.
 3. Use the site. Steps appear live with thumbnails. **Alt+C** (or *Add check*) → click an element → choose *is visible / has text / contains / has value / URL contains*.
 4. Add notes (mic or typing) and manual steps (e.g. *Enter the OTP*).
-5. **Stop & review**: *Document* tab (numbered steps + screenshots, **Export PDF**) and *Test case* tab (fields + JSON, **Download JSON**).
+5. **Stop & review**: *Document* tab (numbered steps + screenshots, **Export PDF**), *Test case* tab (fields + JSON, **Download JSON**), *Code* tab (generated files, then **Save to main** or **Save as pull request**).
+
+## Generated code (M4)
+Deterministic (no AI): the same recording always produces the same code. Files follow the template's `CLAUDE.md` rules:
+
+| File | What |
+|---|---|
+| `testcases/<page>/TC-<PAGE>-<NNN>.json` | the test case, next free id read from the repo at save time |
+| `tests/<page>/tc-<page>-<nnn>.spec.ts` | one spec per recorded case: TC id title, suite/page/feature/priority tags, a `visualStep` per step |
+| `src/pages/locators/<page>.locators.ts` | the page's recorded locators, shared by its specs; an element recorded again reuses its entry |
+| `test-data/data.json` | typed values under `recorded.<TC id>` (passwords come from `env.user.password`, never stored) |
+
+Cases with a manual step (OTP, CAPTCHA, payment) are saved as test-case JSON only. Brittle locators (CSS path, not unique) and recordings without any check are flagged before saving. All files land in **one commit**; if the branch moved meanwhile, QA Forge regenerates against the new head and retries once.
+
+Verified: a generated LEGO search test passes the project's `npm run verify` and ran green 3/3 against the live site.
 
 Privacy: password values are never stored; password fields and `[data-qa-mask]` elements are greyed out in screenshots; a screenshot is skipped if the recorded tab is not the one in front. Voice uses Chrome speech recognition (audio goes to Google to transcribe); only the text is kept. Drafts and screenshots stay in this browser (IndexedDB).
 

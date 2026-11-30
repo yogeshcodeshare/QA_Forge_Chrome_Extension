@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { generate, type GeneratedFile } from '../../core/codegen';
+import { prepareSave, saveToGitHub, type Prepared } from '../../core/save';
 import { describeStep, renumber, type Draft } from '../../core/steps';
 import { draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
 import type { Priority, SuiteTag } from '../../core/types';
@@ -7,7 +9,14 @@ import { StepRow, Thumb } from '../components/StepList';
 import { useDraft } from '../hooks';
 import { useApp } from '../state';
 
-type Tab = 'document' | 'testcase';
+type Tab = 'document' | 'testcase' | 'code';
+type Save = (d: Draft) => Promise<void>;
+
+export function metaOf(d: Draft): CaseMeta {
+  const s = suggestMeta(d);
+  return d.meta ?? { title: d.title || s.title, page: d.page, feature: d.feature, priority: 'p1', suites: ['regression'], expected: s.expected, preconditions: [] };
+}
+const metaValid = (m: CaseMeta): boolean => !!m.title.trim() && !!m.expected.trim() && m.suites.length > 0 && !!m.page.trim() && !!m.feature.trim();
 
 export function ReviewScreen() {
   const app = useApp();
@@ -20,17 +29,35 @@ export function ReviewScreen() {
   return (
     <div className="stack">
       <button className="linkbtn" onClick={() => app.go('home')}>← Home</button>
+      {draft.saved && <SavedBanner saved={draft.saved} repo={app.active?.id ?? ''} />}
       <div className="seg" role="tablist" aria-label="Review">
-        <button role="tab" aria-selected={tab === 'document'} aria-pressed={tab === 'document'} onClick={() => setTab('document')}>Document</button>
-        <button role="tab" aria-selected={tab === 'testcase'} aria-pressed={tab === 'testcase'} onClick={() => setTab('testcase')}>Test case</button>
-        <button role="tab" disabled title="Generated Playwright code arrives in M4">Code</button>
+        {(['document', 'testcase', 'code'] as Tab[]).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} aria-pressed={tab === t} onClick={() => setTab(t)}>
+            {t === 'document' ? 'Document' : t === 'testcase' ? 'Test case' : 'Code'}
+          </button>
+        ))}
       </div>
-      {tab === 'document' ? <DocumentTab draft={draft} save={save} /> : <TestCaseTab draft={draft} save={save} />}
+      {tab === 'document' && <DocumentTab draft={draft} save={save} />}
+      {tab === 'testcase' && <TestCaseTab draft={draft} save={save} next={() => setTab('code')} />}
+      {tab === 'code' && <CodeTab draft={draft} save={save} back={() => setTab('testcase')} />}
     </div>
   );
 }
 
-function DocumentTab({ draft, save }: { draft: Draft; save: (d: Draft) => Promise<void> }) {
+function SavedBanner({ saved, repo }: { saved: NonNullable<Draft['saved']>; repo: string }) {
+  return (
+    <div className="alert ok" role="status">
+      ✓ Saved as <b>{saved.id}</b>{' '}
+      {saved.prUrl ? (
+        <>in a pull request: <a href={saved.prUrl} target="_blank" rel="noreferrer">open PR</a></>
+      ) : (
+        <>to main: <a href={`https://github.com/${repo}/commit/${saved.commitSha}`} target="_blank" rel="noreferrer">commit {saved.commitSha.slice(0, 7)}</a></>
+      )}
+    </div>
+  );
+}
+
+function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
   const app = useApp();
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState(draft.title || suggestMeta(draft).title);
@@ -87,25 +114,21 @@ function DocumentTab({ draft, save }: { draft: Draft; save: (d: Draft) => Promis
 
 const SUITES: SuiteTag[] = ['sanity', 'smoke', 'regression'];
 
-function TestCaseTab({ draft, save }: { draft: Draft; save: (d: Draft) => Promise<void> }) {
+function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: () => void }) {
   const app = useApp();
-  const suggested = useMemo(() => suggestMeta(draft), [draft]);
-  const [meta, setMeta] = useState<CaseMeta>({
-    title: draft.title || suggested.title,
-    page: draft.page,
-    feature: draft.feature,
-    priority: 'p1',
-    suites: ['regression'],
-    expected: suggested.expected,
-    preconditions: [],
-  });
-  useEffect(() => setMeta((m) => ({ ...m, page: draft.page, feature: draft.feature })), [draft.page, draft.feature]);
+  const [meta, setMeta] = useState<CaseMeta>(() => metaOf(draft));
+  // Persist edits with the draft (title also becomes the draft title shown on Home).
+  useEffect(() => {
+    const t = setTimeout(() => void save({ ...draft, meta, title: meta.title, page: meta.page, feature: meta.feature }), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meta]);
 
   const existingIds = app.data?.testCases.map((t) => t.id) ?? [];
-  const id = nextCaseId(meta.page, existingIds);
+  const id = draft.saved?.id ?? nextCaseId(meta.page, existingIds);
   const tc = draftToTestCase(draft, meta, id);
   const json = JSON.stringify(tc, null, 2);
-  const valid = !!meta.title.trim() && !!meta.expected.trim() && meta.suites.length > 0;
+  const valid = metaValid(meta);
   const set = <K extends keyof CaseMeta>(k: K, v: CaseMeta[K]): void => setMeta((m) => ({ ...m, [k]: v }));
 
   function download(): void {
@@ -118,11 +141,11 @@ function TestCaseTab({ draft, save }: { draft: Draft; save: (d: Draft) => Promis
 
   return (
     <div className="stack">
-      <div className="muted">ID <b>{id}</b> {app.active?.local ? '(local project)' : '(next free id in the repo)'}</div>
-      <label className="f">Title<input value={meta.title} onChange={(e) => set('title', e.target.value)} onBlur={() => void save({ ...draft, title: meta.title })} /></label>
+      <div className="muted">ID <b>{id}</b> {draft.saved ? '(saved)' : app.active?.local ? '(local project)' : '(next free id; confirmed when saving)'}</div>
+      <label className="f">Title<input value={meta.title} onChange={(e) => set('title', e.target.value)} /></label>
       <div className="row">
-        <label className="f grow">Page<input value={meta.page} onChange={(e) => { set('page', e.target.value); void save({ ...draft, page: e.target.value }); }} /></label>
-        <label className="f grow">Feature<input value={meta.feature} onChange={(e) => { set('feature', e.target.value); void save({ ...draft, feature: e.target.value }); }} /></label>
+        <label className="f grow">Page<input value={meta.page} onChange={(e) => set('page', e.target.value)} /></label>
+        <label className="f grow">Feature<input value={meta.feature} onChange={(e) => set('feature', e.target.value)} /></label>
         <label className="f">Priority
           <select value={meta.priority} onChange={(e) => set('priority', e.target.value as Priority)}>
             <option>p0</option><option>p1</option><option>p2</option>
@@ -148,11 +171,131 @@ function TestCaseTab({ draft, save }: { draft: Draft; save: (d: Draft) => Promis
 
       <h3>Test case JSON</h3>
       <pre className="json" aria-label="Test case JSON">{json}</pre>
-      {!valid && <div className="alert warn">Add a title, an expected result and at least one suite.</div>}
+      {!valid && <div className="alert warn">Add a title, page, feature, expected result and at least one suite.</div>}
       <div className="row">
         <button className="btn grow" onClick={download} disabled={!valid}>⬇ Download JSON</button>
-        <button className="btn primary grow" disabled title="Save to GitHub + Playwright code generation arrive in M4">Save to GitHub (M4)</button>
+        <button
+          className="btn primary grow"
+          disabled={!valid}
+          onClick={async () => {
+            // Save now (the debounced autosave may not have run yet), so the code matches these fields.
+            await save({ ...draft, meta, title: meta.title, page: meta.page, feature: meta.feature });
+            next();
+          }}
+        >
+          Code & save →
+        </button>
       </div>
+    </div>
+  );
+}
+
+function CodeTab({ draft, save, back }: { draft: Draft; save: Save; back: () => void }) {
+  const app = useApp();
+  const p = app.active!;
+  const meta = metaOf(draft);
+  const [prep, setPrep] = useState<Pick<Prepared, 'files' | 'warnings'> & { id: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'commit' | 'pr' | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+
+  // Preview = exactly what would be committed now (reads the repo's current files and next id).
+  useEffect(() => {
+    let alive = true;
+    setErr(null);
+    setPrep(null);
+    (async () => {
+      try {
+        if (p.local || !app.gh) {
+          const id = nextCaseId(meta.page, []);
+          const g = generate(draft, draftToTestCase(draft, meta, id), p.baseUrl);
+          if (alive) setPrep({ ...g, id });
+        } else {
+          const g = await prepareSave(app.gh, p, draft, meta);
+          if (alive) setPrep(g);
+        }
+      } catch (e) {
+        if (alive) setErr((e as Error).message);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.id, JSON.stringify(meta), draft.steps.length, p.id]);
+
+  useEffect(() => {
+    if (prep && !open) setOpen(prep.files.find((f) => f.kind === 'spec')?.path ?? prep.files[0]?.path ?? null);
+  }, [prep, open]);
+
+  async function doSave(mode: 'commit' | 'pr'): Promise<void> {
+    if (!app.gh) return;
+    setBusy(mode);
+    setErr(null);
+    try {
+      const r = await saveToGitHub(app.gh, p, draft, meta, mode);
+      await save({ ...draft, status: 'saved', saved: { ...r, at: Date.now() } });
+      await app.refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (!metaValid(meta)) {
+    return (
+      <div className="stack">
+        <div className="alert warn">Fill in the test case first (title, expected result, suites).</div>
+        <button className="btn" onClick={back}>← Test case</button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      {err && <div className="alert bad" role="alert">{err}</div>}
+      {!prep && !err && <p className="muted"><span className="spin" /> Generating from the repo's current files…</p>}
+      {prep && (
+        <>
+          <div className="muted">
+            {prep.files.length} file{prep.files.length > 1 ? 's' : ''} for <b>{prep.id}</b>
+            {p.local ? ' (preview: local project)' : ` → ${p.id}`}
+          </div>
+          {prep.warnings.map((w) => <div key={w} className="alert warn">⚠ {w}</div>)}
+          <div className="list" role="tablist" aria-label="Generated files">
+            {prep.files.map((f) => (
+              <FileRow key={f.path} f={f} open={open === f.path} onOpen={() => setOpen(open === f.path ? null : f.path)} />
+            ))}
+          </div>
+          {p.local || !app.gh ? (
+            <div className="alert info">Local project: connect GitHub and add a project repo to save this as a test.</div>
+          ) : draft.saved ? (
+            <div className="muted">Already saved. Record again to add another case.</div>
+          ) : (
+            <div className="row">
+              <button className="btn grow" onClick={() => void doSave('pr')} disabled={!!busy}>{busy === 'pr' ? <span className="spin" /> : 'Save as pull request'}</button>
+              <button className="btn primary grow" onClick={() => void doSave('commit')} disabled={!!busy}>{busy === 'commit' ? <span className="spin" /> : 'Save to main'}</button>
+            </div>
+          )}
+          <div className="muted">One commit with all files. A pull request lets someone review the code before it joins the suite.</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function FileRow({ f, open, onOpen }: { f: GeneratedFile; open: boolean; onOpen: () => void }) {
+  return (
+    <div>
+      <div className="li click" role="tab" aria-selected={open} tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === 'Enter' && onOpen()}>
+        <div className="t">
+          <b>{f.path}</b>
+          <small>{f.kind === 'spec' ? 'Playwright test' : f.kind === 'locators' ? 'page locators' : f.kind === 'data' ? 'test data' : 'test case'}</small>
+        </div>
+        <span className={`pill ${f.isNew ? 'ok' : 'brand'}`}>{f.isNew ? 'new' : 'updated'}</span>
+      </div>
+      {open && <pre className="json codeview" aria-label={`Contents of ${f.path}`}>{f.content}</pre>}
     </div>
   );
 }

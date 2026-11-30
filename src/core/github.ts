@@ -132,6 +132,14 @@ export class GitHubClient {
     });
   }
 
+  async createBranch(owner: string, repo: string, branch: string, fromSha: string): Promise<void> {
+    await this.request('POST', `/repos/${owner}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: fromSha });
+  }
+
+  createPull(owner: string, repo: string, opts: { title: string; head: string; base: string; body: string }): Promise<GhPull> {
+    return this.request('POST', `/repos/${owner}/${repo}/pulls`, opts);
+  }
+
   /**
    * Commit several file changes (adds, updates, deletes) as ONE commit using the Git Data API.
    * Returns the new commit sha.
@@ -158,6 +166,11 @@ export class GitHubClient {
     await this.request('PATCH', `${base}/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
     return commit.sha;
   }
+}
+
+export interface GhPull {
+  number: number;
+  html_url: string;
 }
 
 /** Parse "owner/repo", a github.com URL, or a .git URL. */

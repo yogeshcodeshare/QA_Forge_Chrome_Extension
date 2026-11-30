@@ -109,3 +109,6 @@ label.f input, label.f select, input.in, select.in { display: block; width: 100%
 .json { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 11.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; margin: 0; }
 textarea { display: block; width: 100%; margin-top: 3px; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font-size: 13px; background: var(--bg); resize: vertical; }
 .seg button:disabled { opacity: .45; cursor: not-allowed; }
+
+/* M4: generated code preview */
+.json.codeview { white-space: pre; word-break: normal; overflow: auto; max-height: 340px; text-align: left; letter-spacing: 0; font-weight: 400; }

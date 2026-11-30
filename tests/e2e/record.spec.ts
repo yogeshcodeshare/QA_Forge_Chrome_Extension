@@ -195,3 +195,73 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await expect(panel.getByRole('alert')).toContainText('recorded tab was closed');
   expect(context.pages().length).toBeGreaterThan(0);
 });
+
+test('GitHub project: record → generated code preview → save to main', async ({ panel, site, context }) => {
+  // Fake GitHub with a project repo for the demo site (made from the template).
+  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const state = newState({
+    'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
+    'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
+    'test-data/data.json': '{"$comment":"x"}',
+    'testcases/home/TC-HOME-001.json': JSON.stringify({ id: 'TC-HOME-001', title: 'Loads', page: 'home', feature: 'availability', priority: 'p0', suites: ['sanity'], automation: 'automated', spec: 'tests/smoke/smoke.spec.ts', steps: ['Open'], expected: 'ok' }),
+  });
+  state.repos['tester/demo-tests'] = { ...state.repos['tester/Lego_QA_Forge'], full_name: 'tester/demo-tests' };
+  const f = fakeFetch(state);
+  await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
+    const req = route.request();
+    const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
+    await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
+  });
+
+  await panel.getByRole('button', { name: 'Access token' }).click();
+  await panel.getByLabel('Personal access token').fill(state.token);
+  await panel.getByRole('button', { name: 'Connect', exact: true }).click();
+  await panel.getByLabel('Repository').fill('tester/demo-tests');
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
+
+  // Record: banner click + a check.
+  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByLabel('Page', { exact: true }).fill('home');
+  await panel.getByLabel('Feature').fill('banner');
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+  await site.bringToFront();
+  await site.getByRole('link', { name: 'Shop now' }).click();
+  await expect(site).toHaveURL(`${DEMO}/offers`);
+  await panel.getByRole('button', { name: /Add check/ }).click();
+  await site.bringToFront();
+  await expect(panel.getByRole('button', { name: /Click an element on the page/ })).toBeVisible();
+  await site.getByRole('heading', { name: 'Brick Friday offers' }).click();
+  await site.keyboard.press('Enter');
+  await expect(panel.getByTestId('step').filter({ hasText: 'Check:' })).toHaveCount(1);
+  await panel.getByRole('button', { name: '■ Stop & review' }).click();
+
+  // Test case fields → Code tab.
+  await panel.getByRole('tab', { name: 'Test case' }).click();
+  await expect(panel.getByText('TC-HOME-002', { exact: true })).toBeVisible(); // next free id in the repo
+  await panel.getByLabel('Title').fill('Hero banner opens offers page');
+  await panel.getByLabel('sanity').check();
+  await panel.getByRole('button', { name: 'Code & save →' }).click();
+
+  await expect(panel.getByText(/3 files for TC-HOME-002/)).toBeVisible();
+  const spec = panel.getByLabel('Contents of tests/home/tc-home-002.spec.ts');
+  await expect(spec).toContainText("test('TC-HOME-002 Hero banner opens offers page', { tag: ['@regression', '@sanity', '@home', '@banner', '@p1'] }");
+  await expect(spec).toContainText("await L.shopNowLink(page).click();");
+  await expect(spec).toContainText("await expect(L.brickFridayOffersHeading(page)).toBeVisible();");
+  await panel.screenshot({ path: 'test-results/shots/code-tab.png', fullPage: true });
+
+  await panel.getByRole('button', { name: 'Save to main' }).click();
+  await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-002');
+
+  const repo = state.repos['tester/demo-tests'];
+  expect(repo.commits.at(-1)!.message).toMatch(/^Add TC-HOME-002 Hero banner opens offers page/);
+  expect(repo.files['tests/home/tc-home-002.spec.ts']).toContain("import { L } from '../../src/pages/locators/home.locators';");
+  expect(repo.files['src/pages/locators/home.locators.ts']).toContain("shopNowLink: (page: Page) => page.getByRole('link', { name: 'Shop now', exact: true }),");
+  expect(JSON.parse(repo.files['testcases/home/TC-HOME-002.json'])).toMatchObject({ spec: 'tests/home/tc-home-002.spec.ts', suites: ['regression', 'sanity'] });
+  await panel.screenshot({ path: 'test-results/shots/saved.png' });
+
+  // The library now shows the new case (project data refreshed after saving).
+  await panel.getByRole('button', { name: '← Home' }).click();
+  await expect(panel.locator('.stat')).toContainText('2Test cases');
+});
