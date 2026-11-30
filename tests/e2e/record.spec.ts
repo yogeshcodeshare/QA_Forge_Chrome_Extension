@@ -12,7 +12,8 @@ import { fileURLToPath } from 'url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DEMO = 'https://demo.qa-forge.test';
 
-const PAGES: Record<string, string> = {
+let OFFERS_TITLE = 'Brick Friday offers';
+const PAGES: Record<string, string | (() => string)> = {
   '/': `<!doctype html><html lang="en"><head><title>Demo Shop</title></head><body style="font-family:sans-serif">
     <header><a href="/">Demo Shop</a>
       <label>Search <input id="q" type="search"></label>
@@ -23,8 +24,8 @@ const PAGES: Record<string, string> = {
       <label>Password <input type="password" id="pw"></label>
       <ul><li>Game Boy <button>Add to Cart</button></li><li>Retro Camera <button>Add to Cart</button></li></ul>
     </main></body></html>`,
-  '/offers': `<!doctype html><html lang="en"><head><title>Offers</title></head><body style="font-family:sans-serif">
-    <main><h1>Brick Friday offers</h1><p>Up to 30% off</p></main></body></html>`,
+  '/offers': () => `<!doctype html><html lang="en"><head><title>Offers</title></head><body style="font-family:sans-serif">
+    <main><h1>${OFFERS_TITLE}</h1><p>Up to 30% off</p></main></body></html>`,
 };
 
 type Fx = { context: BrowserContext; extId: string; panel: Page; site: Page };
@@ -39,6 +40,7 @@ const test = base.extend<Fx>({
     const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     // Pre-grant what Chrome would ask the user for: site access and all-sites access for screenshots.
     m.host_permissions = [...m.host_permissions, `${DEMO}/*`, '<all_urls>'];
+    m.permissions = [...m.permissions, 'debugger']; // Live replay (Chrome would ask the user)
     fs.writeFileSync(manifestPath, JSON.stringify(m));
     const ctx = await chromium.launchPersistentContext('', {
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
@@ -47,7 +49,8 @@ const test = base.extend<Fx>({
     });
     await ctx.route(`${DEMO}/**`, (route) => {
       const p = new URL(route.request().url()).pathname;
-      return PAGES[p] ? route.fulfill({ contentType: 'text/html', body: PAGES[p] }) : route.fulfill({ status: 404, body: 'nf' });
+      const page = PAGES[p];
+      return page ? route.fulfill({ contentType: 'text/html', body: typeof page === 'function' ? page() : page }) : route.fulfill({ status: 404, body: 'nf' });
     });
     await use(ctx);
     await ctx.close();
@@ -264,4 +267,59 @@ test('GitHub project: record → generated code preview → save to main', async
   // The library now shows the new case (project data refreshed after saving).
   await panel.getByRole('button', { name: '← Home' }).click();
   await expect(panel.locator('.stat')).toContainText('2Test cases');
+});
+
+test('Live replay: runs the recording in the tab, pauses for a manual step, then catches a changed page', async ({ panel, site }) => {
+  await panel.getByRole('button', { name: 'Continue without GitHub' }).click();
+  await panel.getByLabel('Project name').fill('Demo Shop');
+  await panel.getByLabel('Website URL').fill(DEMO);
+  await panel.getByRole('button', { name: 'Create local project' }).click();
+  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+
+  await site.bringToFront();
+  await site.getByRole('button', { name: 'Accept Necessary Cookies' }).click();
+  await site.getByLabel('Search').pressSequentially('Game Boy', { delay: 20 });
+  await site.getByLabel('Search').press('Enter');
+  await site.getByLabel('Store').focus();
+  await site.keyboard.press('ArrowDown');
+  await expect(panel.getByTestId('step').filter({ hasText: 'Select "Makkah Mall"' })).toHaveCount(1);
+  await panel.getByLabel('Manual step').fill('Enter the OTP');
+  await panel.getByRole('button', { name: '✋ Add' }).click();
+  await site.bringToFront();
+  await site.getByRole('link', { name: 'Shop now' }).click();
+  await expect(site).toHaveURL(`${DEMO}/offers`);
+  await panel.getByRole('button', { name: /Add check/ }).click();
+  await site.bringToFront();
+  await expect(panel.getByRole('button', { name: /Click an element on the page/ })).toBeVisible();
+  await site.getByRole('heading', { name: 'Brick Friday offers' }).click();
+  await site.keyboard.press('Enter');
+  await expect(panel.getByTestId('step').filter({ hasText: 'Check:' })).toHaveCount(1);
+  await panel.getByRole('button', { name: '■ Stop & review' }).click();
+
+  // Replay: real input via the debugger; reset the page first so the replay starts fresh.
+  await site.goto(`${DEMO}/`);
+  await panel.getByRole('button', { name: '▶ Replay' }).click();
+  await expect(panel.getByTestId('live-status')).toHaveText('paused', { timeout: 30_000 });
+  await expect(panel.getByRole('alert')).toContainText('Enter the OTP');
+  // Before the pause, the replay really typed and selected on the page.
+  await expect(site.getByLabel('Search')).toHaveValue('Game Boy');
+  await expect(site.getByLabel('Store')).toHaveValue('Makkah Mall');
+  await panel.screenshot({ path: 'test-results/shots/live-paused.png' });
+  await panel.getByRole('button', { name: 'Continue' }).click();
+  await expect(panel.getByTestId('live-status')).toHaveText('passed', { timeout: 30_000 });
+  await expect(site).toHaveURL(`${DEMO}/offers`);
+  await expect(panel.getByTestId('live-step').filter({ hasText: '✓' })).toHaveCount(await panel.getByTestId('live-step').count());
+
+  // The site changes: the replay stops at the failing check with a clear message.
+  OFFERS_TITLE = 'Cyber Monday offers';
+  await site.goto(`${DEMO}/`);
+  await panel.getByRole('button', { name: '▶ Replay' }).click();
+  await expect(panel.getByTestId('live-status')).toHaveText('paused', { timeout: 30_000 });
+  await panel.getByRole('button', { name: 'Skip step' }).click();
+  await expect(panel.getByTestId('live-status')).toHaveText('failed', { timeout: 30_000 });
+  await expect(panel.getByTestId('live-step').filter({ hasText: '✗' })).toContainText('Brick Friday offers');
+  await panel.screenshot({ path: 'test-results/shots/live-failed.png' });
+  OFFERS_TITLE = 'Brick Friday offers';
 });

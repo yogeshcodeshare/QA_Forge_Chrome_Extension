@@ -1,0 +1,251 @@
+import { describeStep, type Draft, type Step } from '../core/steps';
+import { db } from '../shared/db';
+import type { PlayerMsg } from '../content/player';
+
+/**
+ * Live replay: runs a recording in the user's own tab so they can watch it.
+ * Clicks and typing are sent through chrome.debugger (CDP Input.*), so the site receives real,
+ * trusted input, like Playwright. Chrome shows its "QA Forge started debugging this browser" bar.
+ * This is a quick check while authoring; Cloud/Local runs execute the saved Playwright test.
+ */
+
+export interface LiveStepState {
+  idx: number;
+  status: 'pending' | 'running' | 'passed' | 'failed' | 'paused' | 'skipped';
+  message?: string;
+}
+
+export interface LiveState {
+  draftId: string;
+  tabId: number;
+  status: 'running' | 'paused' | 'passed' | 'failed' | 'stopped';
+  steps: LiveStepState[];
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export type LivePanelMsg =
+  | { type: 'LIVE_START'; draftId: string; tabId: number }
+  | { type: 'LIVE_CONTINUE' }
+  | { type: 'LIVE_SKIP' }
+  | { type: 'LIVE_STOP' }
+  | { type: 'LIVE_STATUS' };
+
+const KEY = 'liveState';
+const STEP_TIMEOUT = 8000;
+let resumeWaiter: ((v: 'continue' | 'skip' | 'stop') => void) | null = null;
+let stopRequested = false;
+
+async function setState(s: LiveState | null): Promise<void> {
+  if (s) await chrome.storage.session.set({ [KEY]: s });
+  else await chrome.storage.session.remove(KEY);
+  chrome.runtime.sendMessage({ type: 'LIVE_STATE', state: s }).catch(() => undefined);
+}
+async function getState(): Promise<LiveState | null> {
+  return ((await chrome.storage.session.get(KEY))[KEY] as LiveState | undefined) ?? null;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+function cdp<T = unknown>(tabId: number, method: string, params?: object): Promise<T> {
+  return chrome.debugger.sendCommand({ tabId }, method, params) as Promise<T>;
+}
+
+async function waitForLoad(tabId: number, timeoutMs = 20000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  await sleep(250); // let a navigation start
+  while (Date.now() < end) {
+    const t = await chrome.tabs.get(tabId);
+    if (t.status === 'complete') return;
+    await sleep(150);
+  }
+}
+
+async function toPlayer<T>(tabId: number, msg: PlayerMsg): Promise<T> {
+  // (Re)inject after page loads: a new document has no player yet.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await chrome.tabs.sendMessage(tabId, msg);
+      if (r !== undefined) return r as T;
+    } catch {
+      /* not injected yet */
+    }
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['player.js'] });
+  }
+  return (await chrome.tabs.sendMessage(tabId, msg)) as T;
+}
+
+async function mouseClick(tabId: number, x: number, y: number): Promise<void> {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'] as const) {
+    await cdp(tabId, 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+  }
+}
+
+async function pressKey(tabId: number, key: string): Promise<void> {
+  const codes: Record<string, { code: string; keyCode: number; text?: string }> = {
+    Enter: { code: 'Enter', keyCode: 13, text: '\r' },
+    Tab: { code: 'Tab', keyCode: 9 },
+    Escape: { code: 'Escape', keyCode: 27 },
+  };
+  const k = codes[key] ?? { code: key, keyCode: 0 };
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyDown', key, code: k.code, windowsVirtualKeyCode: k.keyCode, text: k.text });
+  await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code: k.code, windowsVirtualKeyCode: k.keyCode });
+}
+
+type Located = { found: boolean; x: number; y: number; info: string; checked: boolean | null };
+
+async function locate(tabId: number, s: Step): Promise<Located> {
+  return toPlayer<Located>(tabId, { type: 'PLAY_LOCATE', locator: s.locator!, fallbacks: s.fallbacks, timeoutMs: STEP_TIMEOUT });
+}
+
+/** Run one step. Returns a failure message, or null on success, or 'pause' for steps needing a human. */
+async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'> {
+  switch (s.type) {
+    case 'navigate':
+      await chrome.tabs.update(tabId, { url: s.url });
+      await waitForLoad(tabId);
+      return null;
+    case 'click': {
+      const l = await locate(tabId, s);
+      if (!l.found) return l.info;
+      await mouseClick(tabId, l.x, l.y);
+      await waitForLoad(tabId, 10000);
+      return null;
+    }
+    case 'check':
+    case 'uncheck': {
+      const l = await locate(tabId, s);
+      if (!l.found) return l.info;
+      if (l.checked !== (s.type === 'check')) await mouseClick(tabId, l.x, l.y);
+      return null;
+    }
+    case 'fill': {
+      if (s.masked) return 'pause'; // passwords are never stored: the tester types it
+      const l = await locate(tabId, s);
+      if (!l.found) return l.info;
+      await mouseClick(tabId, l.x, l.y);
+      await toPlayer(tabId, { type: 'PLAY_PREPARE_FILL', locator: s.locator!, fallbacks: s.fallbacks });
+      await cdp(tabId, 'Input.insertText', { text: s.value ?? '' });
+      return null;
+    }
+    case 'select': {
+      const r = await toPlayer<{ ok: boolean; info?: string }>(tabId, { type: 'PLAY_SELECT', locator: s.locator!, fallbacks: s.fallbacks, label: s.value ?? '', timeoutMs: STEP_TIMEOUT });
+      return r.ok ? null : r.info ?? 'could not select';
+    }
+    case 'press': {
+      const l = await locate(tabId, s);
+      if (!l.found) return l.info;
+      await pressKey(tabId, s.value ?? 'Enter');
+      await waitForLoad(tabId, 10000);
+      return null;
+    }
+    case 'assert': {
+      // Checks use only the exact recorded locator: a fallback (e.g. "main > h1") could match a
+      // different element and make a failing check pass. Generated Playwright code does the same.
+      const r = await toPlayer<{ ok: boolean; actual: string }>(tabId, { type: 'PLAY_CHECK', check: s.check ?? 'visible', locator: s.locator, value: s.value, timeoutMs: STEP_TIMEOUT });
+      if (r.ok) return null;
+      return s.check === 'visible' ? `${r.actual === 'not found' ? 'not found on the page' : r.actual}` : `expected ${s.check === 'urlContains' ? 'URL to contain' : s.check} "${s.value ?? ''}", got "${r.actual.slice(0, 120)}"`;
+    }
+    case 'manual':
+      return 'pause';
+    case 'note':
+      return null;
+  }
+}
+
+async function play(draft: Draft, tabId: number): Promise<void> {
+  const steps = draft.steps.filter((s) => s.type !== 'note');
+  let state: LiveState = { draftId: draft.id, tabId, status: 'running', steps: steps.map((s) => ({ idx: s.idx, status: 'pending' })), startedAt: Date.now() };
+  const mark = async (i: number, patch: Partial<LiveStepState>, status: LiveState['status'] = state.status): Promise<void> => {
+    state = { ...state, status, steps: state.steps.map((x, j) => (j === i ? { ...x, ...patch } : x)) };
+    await setState(state);
+  };
+  await setState(state);
+  if (!chrome.debugger) throw new Error('Live replay needs the "debugger" permission. Start it again and allow it.');
+  watchDebuggerDetach();
+  await chrome.debugger.attach({ tabId }, '1.3');
+  await chrome.tabs.update(tabId, { active: true });
+  let failed = false;
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      if (stopRequested) break;
+      const s = steps[i];
+      const label = `▶ Step ${s.idx}/${draft.steps.length}: ${describeStep(s)}`;
+      await mark(i, { status: 'running' });
+      if (s.type !== 'navigate') await toPlayer(tabId, { type: 'PLAY_BADGE', text: label, state: 'run' }).catch(() => undefined);
+      let r: string | null | 'pause';
+      try {
+        r = await runStep(tabId, s);
+      } catch (e) {
+        r = (e as Error).message;
+      }
+      if (r === 'pause') {
+        const what = s.type === 'manual' ? s.instruction ?? 'Do this step by hand' : 'Type the password (QA Forge never stores it)';
+        await mark(i, { status: 'paused', message: what }, 'paused');
+        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `⏸ Your turn: ${what}. Then press Continue in QA Forge.`, state: 'pause' }).catch(() => undefined);
+        const answer = await new Promise<'continue' | 'skip' | 'stop'>((res) => (resumeWaiter = res));
+        resumeWaiter = null;
+        if (answer === 'stop') break;
+        await mark(i, { status: answer === 'skip' ? 'skipped' : 'passed', message: undefined }, 'running');
+        continue;
+      }
+      if (r) {
+        await mark(i, { status: 'failed', message: r }, 'failed');
+        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `✗ Step ${s.idx} failed: ${r}`, state: 'fail' }).catch(() => undefined);
+        failed = true;
+        break; // like a test: stop at the first failure
+      }
+      await mark(i, { status: 'passed' });
+      await sleep(250); // let the user see each step
+    }
+    if (!failed && !stopRequested) await toPlayer(tabId, { type: 'PLAY_BADGE', text: '✓ Replay passed', state: 'ok' }).catch(() => undefined);
+  } finally {
+    await chrome.debugger.detach({ tabId }).catch(() => undefined);
+    state = { ...state, status: stopRequested ? 'stopped' : failed ? 'failed' : 'passed', finishedAt: Date.now() };
+    await setState(state);
+    stopRequested = false;
+  }
+}
+
+export async function handleLive(msg: LivePanelMsg): Promise<unknown> {
+  switch (msg.type) {
+    case 'LIVE_STATUS':
+      return getState();
+    case 'LIVE_START': {
+      const cur = await getState();
+      if (cur && (cur.status === 'running' || cur.status === 'paused')) return { error: 'A replay is already running.' };
+      const draft = await db.getDraft(msg.draftId);
+      if (!draft) return { error: 'Recording not found.' };
+      stopRequested = false;
+      play(draft, msg.tabId).catch(async (e: Error) => {
+        await setState({ draftId: draft.id, tabId: msg.tabId, status: 'failed', steps: [], startedAt: Date.now(), finishedAt: Date.now() });
+        chrome.runtime.sendMessage({ type: 'REC_ERROR', message: `Replay could not start: ${e.message}` }).catch(() => undefined);
+      });
+      return { ok: true };
+    }
+    case 'LIVE_CONTINUE':
+      resumeWaiter?.('continue');
+      return null;
+    case 'LIVE_SKIP':
+      resumeWaiter?.('skip');
+      return null;
+    case 'LIVE_STOP':
+      stopRequested = true;
+      resumeWaiter?.('stop');
+      return null;
+  }
+}
+
+/**
+ * If the user closes Chrome's "debugging" bar, treat it as Stop. chrome.debugger only exists
+ * after the optional permission is granted, so this is registered when a replay starts.
+ */
+let watching = false;
+function watchDebuggerDetach(): void {
+  if (watching || !chrome.debugger) return;
+  watching = true;
+  chrome.debugger.onDetach.addListener(() => {
+    stopRequested = true;
+    resumeWaiter?.('stop');
+  });
+}

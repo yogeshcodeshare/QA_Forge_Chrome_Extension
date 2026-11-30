@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite build -c vite.content.config.ts && vite build --watch --mode development",
-    "build": "tsc --noEmit && vite build && vite build -c vite.content.config.ts",
+    "build": "tsc --noEmit && vite build && vite build -c vite.content.config.ts && cross-env QF_ENTRY=player vite build -c vite.content.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
@@ -27,6 +27,7 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "ajv": "^8.17.1",
+    "cross-env": "^7.0.3",
     "jsdom": "^25.0.1",
     "typescript": "~5.7.2",
     "vite": "^6.0.7",

@@ -84,6 +84,15 @@ export const storage = {
     else await remove('local', 'activeProject');
   },
 
+  /** Folder on this PC where the project repo is cloned (for Local runs). */
+  async getLocalPath(projectId: string): Promise<string> {
+    return (await get<Record<string, string>>('local', 'localPaths'))?.[projectId] ?? '';
+  },
+  async setLocalPath(projectId: string, p: string): Promise<void> {
+    const all = (await get<Record<string, string>>('local', 'localPaths')) ?? {};
+    await set('local', 'localPaths', { ...all, [projectId]: p });
+  },
+
   async getCache(id: string): Promise<ProjectData | undefined> {
     return get<ProjectData>('local', `cache:${id}`);
   },

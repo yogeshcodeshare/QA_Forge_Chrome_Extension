@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitHubError } from '../../core/github';
 import { fetchResults, findRun, newLabel, phaseOf, planRun, startRun, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { useApp } from '../state';
+import { LocalProgress, LocalSetup, OpenReportButton, startLocal, useSession } from './LocalRun';
+import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string } | { kind: 'run'; id: string };
 
@@ -106,6 +108,9 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [mode, setMode] = useState<'cloud' | 'local'>('cloud');
+  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean }>({ path: '', ok: false, pull: false, headed: true });
+  const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
   const plan = useMemo(() => planRun(d.testCases, d.suites, suite, target, allowDestructive), [d, suite, target, allowDestructive]);
   const prod = plan.environment === 'production';
@@ -125,9 +130,20 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
       environment: plan.environment,
       expectedCases: plan.automated.length,
       label,
+      mode,
       status: 'starting',
       startedAt: Date.now(),
     };
+    if (mode === 'local') {
+      try {
+        await startLocal(rec, plan, local);
+        onStarted(rec.id);
+      } catch (e) {
+        setErr((e as Error).message);
+        setBusy(false);
+      }
+      return;
+    }
     try {
       await startRun(app.gh, p, { ...plan, baseUrl: rec.baseUrl }, label);
       await db.putRun(rec);
@@ -157,8 +173,14 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
           <b className="grow">{hostOf(target)}</b>
           <span className={`pill ${prod ? 'bad' : 'ok'}`}>{prod ? 'production' : 'test environment'}</span>
         </div>
-        <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>GitHub Actions in {p.id} (headless; video + trace kept for failures)</span></div>
+        <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>{mode === 'cloud' ? `GitHub Actions in ${p.id} (headless; video + trace kept for failures)` : 'This PC, with the QA Forge Runner (you can watch the browser)'}</span></div>
       </div>
+
+      <div className="seg" role="group" aria-label="Where to run">
+        <button aria-pressed={mode === 'cloud'} onClick={() => setMode('cloud')}>☁ GitHub Actions</button>
+        <button aria-pressed={mode === 'local'} onClick={() => setMode('local')}>🖥 On this PC (watch)</button>
+      </div>
+      {mode === 'local' && <LocalSetup projectId={p.id} onReady={onLocalReady} />}
 
       <label className="f">
         Target URL (change to run against staging)
@@ -187,7 +209,7 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row">
         <button className="btn grow" onClick={onCancel}>Cancel</button>
-        <button className="btn primary grow" disabled={!ok || busy || !plan.automated.length} onClick={() => void start()}>
+        <button className="btn primary grow" disabled={!ok || busy || !plan.automated.length || (mode === 'local' && !local.ok)} onClick={() => void start()}>
           {busy ? <span className="spin" /> : '▶ Start run'}
         </button>
       </div>
@@ -210,9 +232,15 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
     };
   }, [id]);
 
+  // Local runs have no polling: reload the record whenever the runner session changes.
+  const local = useSession();
+  useEffect(() => {
+    if (local?.runId === id) void db.getRun(id).then((x) => alive.current && x && setR(x));
+  }, [local, id]);
+
   const status = r?.status;
   useEffect(() => {
-    if (!r || !app.gh || status === 'completed' || status === 'error') return;
+    if (!r || r.mode === 'local' || !app.gh || status === 'completed' || status === 'error') return;
     const gh = app.gh;
     let stop = false;
     const update = async (patch: Partial<RunRecord>): Promise<void> => {
@@ -272,11 +300,12 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         <StatusPill r={r} />
       </div>
       <div className="muted">
-        {new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || p.baseUrl)} ({r.environment})
+        {new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || p.baseUrl)} ({r.environment}) · {r.mode === 'local' ? 'this PC' : 'GitHub Actions'}
         {r.htmlUrl && <> · <a href={r.htmlUrl} target="_blank" rel="noreferrer">open on GitHub</a></>}
       </div>
 
-      {!done && (
+      {!done && r.mode === 'local' && <LocalProgress runId={r.id} />}
+      {!done && r.mode !== 'local' && (
         <div className="box stack" aria-live="polite">
           <div className="row"><span className="spin" /> <b>{r.phase || (r.ghRunId ? r.status.replace('_', ' ') : 'Starting the workflow…')}</b></div>
           <div className="bar"><i className="indeterminate" /></div>
@@ -337,10 +366,16 @@ function Results({ r }: { r: RunRecord }) {
 
       <div className="row">
         <button className="btn primary grow" onClick={() => void pdf()} disabled={busy}>{busy ? <span className="spin" /> : '⬇ PDF report'}</button>
-        {r.htmlUrl && <a className="btn grow" style={{ textAlign: 'center', textDecoration: 'none' }} href={r.htmlUrl} target="_blank" rel="noreferrer">HTML report & trace (GitHub)</a>}
+        {r.mode === 'local' ? <LocalReport projectId={r.projectId} /> : r.htmlUrl && <a className="btn grow" style={{ textAlign: 'center', textDecoration: 'none' }} href={r.htmlUrl} target="_blank" rel="noreferrer">HTML report & trace (GitHub)</a>}
       </div>
     </div>
   );
+}
+
+function LocalReport({ projectId }: { projectId: string }) {
+  const [path, setPath] = useState('');
+  useEffect(() => void storage.getLocalPath(projectId).then(setPath), [projectId]);
+  return path ? <OpenReportButton path={path} /> : null;
 }
 
 function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle: () => void }) {

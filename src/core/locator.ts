@@ -117,26 +117,46 @@ function allElements(doc: Document): Element[] {
   return [...doc.querySelectorAll('body *')].filter(isVisible);
 }
 
-/** Count matches of a candidate locator in the document (same rules as Playwright, exact names). */
-export function countMatches(doc: Document, l: Locator): number {
+/** All visible elements a locator matches (same rules as Playwright, exact names). */
+export function findAll(doc: Document, l: Locator): Element[] {
   switch (l.kind) {
     case 'role':
-      return allElements(doc).filter((e) => roleOf(e) === l.role && accessibleName(e) === l.name).length;
+      return allElements(doc).filter((e) => roleOf(e) === l.role && accessibleName(e) === l.name);
     case 'label':
-      return allElements(doc).filter((e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) && labelText(e) === l.name).length;
+      return allElements(doc).filter((e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) && labelText(e) === l.name);
     case 'placeholder':
-      return allElements(doc).filter((e) => e.getAttribute('placeholder') === l.name).length;
+      return allElements(doc).filter((e) => e.getAttribute('placeholder') === l.name);
     case 'text':
-      return allElements(doc).filter((e) => clean(e.textContent) === l.text && ![...e.children].some((c) => clean(c.textContent) === l.text)).length;
+      return allElements(doc).filter((e) => clean(e.textContent) === l.text && ![...e.children].some((c) => clean(c.textContent) === l.text));
     case 'testid':
-      return doc.querySelectorAll(`[data-testid="${CSS_escape(l.testId!)}"],[data-test="${CSS_escape(l.testId!)}"],[data-qa="${CSS_escape(l.testId!)}"]`).length;
+      return [...doc.querySelectorAll(`[data-testid="${CSS_escape(l.testId!)}"],[data-test="${CSS_escape(l.testId!)}"],[data-qa="${CSS_escape(l.testId!)}"]`)].filter(isVisible);
     case 'css':
       try {
-        return doc.querySelectorAll(l.css!).length;
+        return [...doc.querySelectorAll(l.css!)].filter(isVisible);
       } catch {
-        return 0;
+        return [];
       }
   }
+}
+
+export function countMatches(doc: Document, l: Locator): number {
+  return findAll(doc, l).length;
+}
+
+export type Resolved = { el: Element; used: Locator; viaFallback: boolean } | { el: null; reason: 'not-found' | 'ambiguous'; count: number };
+
+/**
+ * Find the element a recorded step meant: the primary locator if it matches exactly one
+ * element, else the first fallback that does. Used by the in-tab replay (Live mode).
+ */
+export function resolve(doc: Document, primary: Locator, fallbacks: Locator[] = []): Resolved {
+  const first = findAll(doc, primary);
+  if (first.length === 1) return { el: first[0], used: primary, viaFallback: false };
+  for (const f of fallbacks) {
+    const m = findAll(doc, f);
+    if (m.length === 1) return { el: m[0], used: f, viaFallback: true };
+  }
+  return { el: null, reason: first.length > 1 ? 'ambiguous' : 'not-found', count: first.length };
 }
 
 /** Short CSS path: id if stable-looking, else tag.class chain up to 4 levels. */

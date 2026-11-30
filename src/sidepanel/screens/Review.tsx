@@ -5,6 +5,7 @@ import { describeStep, renumber, type Draft } from '../../core/steps';
 import { draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
 import type { Priority, SuiteTag } from '../../core/types';
 import { db } from '../../shared/db';
+import { ReplayBox } from '../components/Replay';
 import { StepRow, Thumb } from '../components/StepList';
 import { useDraft } from '../hooks';
 import { useApp } from '../state';
@@ -89,6 +90,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
         <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => void save({ ...draft, title })} />
       </label>
       <div className="muted">{draft.steps.length} steps · {draft.page} → {draft.feature} · {new Date(draft.createdAt).toLocaleString()}</div>
+      <ReplayBox draft={draft} />
 
       <ol className="doc">
         {draft.steps.map((s) => (

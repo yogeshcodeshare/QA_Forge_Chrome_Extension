@@ -186,3 +186,71 @@ test('suite builder → permission screen → run in GitHub Actions → results 
   await panel.getByRole('button', { name: '← Suites & runs' }).click();
   await expect(panel.getByRole('button', { name: /release-sanity.*2\/2 passed/ })).toBeVisible();
 });
+
+test('Local mode: runner setup → run on this PC with live progress → results', async ({ panel, gh }) => {
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const zip = unzipSync(new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip'))));
+  const results = JSON.parse(strFromU8(zip['results/results.json']));
+
+  await connect(panel, gh.token);
+  await panel.getByLabel('Repository').fill('tester/Lego_QA_Forge');
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
+
+  // Stand-in for the native runner: same messages as runner/host.mjs (the real host is tested in runner.test.ts).
+  await panel.evaluate((resultsJson) => {
+    const w = window as unknown as { __sent: unknown[] };
+    w.__sent = [];
+    chrome.permissions.request = (async () => true) as typeof chrome.permissions.request;
+    (chrome.runtime as unknown as { connectNative: unknown }).connectNative = () => {
+      const msgL: ((m: unknown) => void)[] = [];
+      const emit = (m: unknown, ms: number): void => void setTimeout(() => msgL.forEach((l) => l(m)), ms);
+      return {
+        onMessage: { addListener: (l: (m: unknown) => void) => msgL.push(l) },
+        onDisconnect: { addListener: () => undefined },
+        disconnect: () => undefined,
+        postMessage: (m: { type: string; projectPath?: string }) => {
+          w.__sent.push(m);
+          if (m.type === 'hello') emit({ type: 'hello', version: '0.6.0', node: 'v24', platform: 'win32' }, 10);
+          if (m.type === 'check') emit(m.projectPath?.includes('Lego') ? { type: 'check', ok: true, name: 'LEGO KSA', branch: 'main', commit: '3a6f746', dirty: false } : { type: 'check', ok: false, reason: 'Not a QA Forge project folder' }, 10);
+          if (m.type === 'run') {
+            const t1 = 'TC-HOME-001 Home page loads over HTTPS';
+            const t2 = 'TC-SEARCH-001 Search with full product name';
+            emit({ type: 'event', ev: 'begin', total: 2 }, 50);
+            emit({ type: 'event', ev: 'testBegin', title: t1, retry: 0 }, 100);
+            emit({ type: 'event', ev: 'step', title: t1, step: 'Home page is open' }, 300);
+            emit({ type: 'event', ev: 'testEnd', title: t1, status: 'passed', outcome: 'expected', retry: 0, durationMs: 4000 }, 900);
+            emit({ type: 'event', ev: 'testBegin', title: t2, retry: 0 }, 1000);
+            emit({ type: 'event', ev: 'step', title: t2, step: 'Search "Game Boy"' }, 1200);
+            emit({ type: 'event', ev: 'testEnd', title: t2, status: 'passed', outcome: 'expected', retry: 0, durationMs: 5000 }, 2400);
+            emit({ type: 'event', ev: 'end', status: 'passed' }, 2500);
+            emit({ type: 'done', code: 0, results: resultsJson }, 2600);
+          }
+        },
+      };
+    };
+  }, results);
+
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run smoke' }).click();
+  await panel.getByRole('button', { name: '🖥 On this PC (watch)' }).click();
+  await panel.getByRole('button', { name: 'Connect' }).click();
+  await expect(panel.getByText('connected', { exact: true })).toBeVisible();
+  await panel.getByLabel(/Project folder on this PC/).fill('C:\work\NotAProject');
+  await panel.getByRole('button', { name: 'Check folder' }).click();
+  await expect(panel.getByText('Not a QA Forge project folder')).toBeVisible();
+  await panel.getByLabel(/Project folder on this PC/).fill('C:\work\Lego_QA_Forge');
+  await panel.getByRole('button', { name: 'Check folder' }).click();
+  await expect(panel.getByText(/LEGO KSA · branch main @ 3a6f746/)).toBeVisible();
+  await panel.getByLabel(/I confirm running/).check();
+  await panel.screenshot({ path: 'test-results/shots/local-consent.png', fullPage: true });
+  await panel.getByRole('button', { name: '▶ Start run' }).click();
+
+  await expect(panel.getByText(/Running on this PC/)).toBeVisible();
+  await expect(panel.getByTestId('local-test').first()).toContainText('TC-HOME-001');
+  await panel.screenshot({ path: 'test-results/shots/local-progress.png' });
+  await expect(panel.getByText('2/2 passed')).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText(/this PC/).first()).toBeVisible();
+  const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string }[] }).__sent);
+  expect(sent.find((m) => m.type === 'run')).toMatchObject({ projectPath: 'C:\work\Lego_QA_Forge', grep: '@smoke', grepInvert: '@destructive|@payment', headed: true, pull: false });
+});

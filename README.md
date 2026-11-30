@@ -2,7 +2,7 @@
 
 Side-panel extension that records, documents and runs website tests as Playwright suites in **your own GitHub repos** (one repo per project, created from [QA_Forge_Std_Template](https://github.com/yogeshcodeshare/QA_Forge_Std_Template)).
 
-**Status: M5 (suites + cloud runs).** Connect GitHub (or local-only mode), projects, library, recording with Scribe-style PDF, Playwright code generation + Save to GitHub, and now **suites** (build from the library) and **runs in GitHub Actions** with a permission screen, live progress, results with step screenshots, run history and a PDF report. Local and live-in-tab runs (M6) come next.
+**Status: M6 (watch runs).** Connect GitHub (or local-only mode), projects, library, recording with Scribe-style PDF, Playwright code generation + Save to GitHub, suites, runs in GitHub Actions, and now **Live replay** in your own tab and **Local runs** on your PC with a visible browser.
 
 ## Install (unpacked)
 ```bash
@@ -33,6 +33,7 @@ src/content/    recorder injected into the recorded tab (single IIFE file: vite.
 src/sidepanel/  React UI (Connect, Projects, Home, Library, Record, Review, Settings)
 src/sw/         service worker: opens the panel, owns the recording session + screenshots
 src/mic/        one-time microphone permission page
+runner/         QA Forge Runner (Node native-messaging host) + installer + Playwright reporter
 public/         manifest.json, icons
 tests/unit/     Vitest + in-memory fake GitHub
 tests/e2e/      Playwright: loads dist/ as an extension
@@ -70,6 +71,16 @@ Verified: a generated LEGO search test passes the project's `npm run verify` and
 
 Token needs **Actions: read & write** to start runs and download results.
 
+## Watching tests run (M6)
+| Mode | Where | You see | Manual steps (OTP) |
+|---|---|---|---|
+| **Live replay** (Review → Document → ▶ Replay) | your current tab, replaying the recording | each step highlighted, with a step badge; real clicks/typing via the debugger | pauses: do it in the tab, then **Continue** (or Skip) |
+| **On this PC** (Run → 🖥 On this PC) | QA Forge Runner runs the saved Playwright tests | a real browser window + live test/step list in the panel | not in specs (manual cases aren't automated) |
+| **GitHub Actions** (Run → ☁) | GitHub's servers | progress in the panel, then results + screenshots | skipped |
+
+- **Live replay** asks once for the `debugger` permission; Chrome shows a "QA Forge started debugging this browser" bar while it runs (closing it stops the replay). Actions may fall back to an alternative locator; **checks never do**, so a changed page fails the check instead of passing on a different element. Stops at the first failure with the reason.
+- **On this PC** needs the one-time runner install: see [runner/README.md](runner/README.md). Then set the project's local folder (a clone with `npm ci` done), optionally *git pull first*, and choose whether to show the browser.
+
 ## Permissions
 Always: `sidePanel`, `storage`, `unlimitedStorage`, `scripting` (inject the recorder), `webNavigation` (keep recording across page loads); host access to `api.github.com` / `github.com`.
-Asked when needed: the project's website (on project create / **Allow site access**), and all sites (on first recording, for screenshots).
+Asked when needed: the project's website (on project create / **Allow site access**), all sites (on first recording, for screenshots), `debugger` (first Live replay) and `nativeMessaging` (first local run).

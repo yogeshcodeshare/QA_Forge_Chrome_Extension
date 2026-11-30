@@ -38,6 +38,8 @@ export interface RunRecord {
   environment: 'production' | 'test';
   expectedCases: number;
   label: string;
+  /** cloud = GitHub Actions; local = QA Forge Runner on this PC. */
+  mode?: 'cloud' | 'local';
   status: RunStatus;
   ghRunId?: number;
   htmlUrl?: string;
@@ -167,11 +169,7 @@ export function parseArtifact(zip: Uint8Array): { totals: Totals; cases: CaseRes
   };
   const resultsJson = text('results/results.json');
   if (!resultsJson) throw new Error('The run produced no results (results/results.json missing). Open the run on GitHub to see why.');
-  const report = JSON.parse(resultsJson) as { suites: PwSuite[] };
-  const summary = (() => {
-    const s = text('results/summary.json');
-    return s ? (JSON.parse(s) as { rows: { title: string; project: string; aiNote?: string }[] }) : null;
-  })();
+  const summaryText = text('results/summary.json');
 
   const fileData = (absPath: string): string | undefined => {
     const i = absPath.replace(/\\/g, '/').lastIndexOf('test-results/');
@@ -181,6 +179,17 @@ export function parseArtifact(zip: Uint8Array): { totals: Totals; cases: CaseRes
     return key ? `data:image/png;base64,${b64(files[key])}` : undefined;
   };
 
+  return parseResults(JSON.parse(resultsJson), summaryText ? JSON.parse(summaryText) : null, fileData);
+}
+
+export type PwReport = { suites: PwSuite[] };
+
+/** Playwright JSON report → cases. Shared by the cloud artifact and the local runner (which sends no screenshots). */
+export function parseResults(
+  report: PwReport,
+  summary: { rows: { title: string; project: string; aiNote?: string }[] } | null = null,
+  fileData: (absPath: string) => string | undefined = () => undefined,
+): { totals: Totals; cases: CaseResult[] } {
   const cases: CaseResult[] = [];
   const walk = (s: PwSuite): void => {
     for (const spec of s.specs ?? []) {

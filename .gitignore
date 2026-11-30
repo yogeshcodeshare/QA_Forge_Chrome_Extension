@@ -3,3 +3,6 @@ dist/
 test-results/
 playwright-report/
 *.log
+runner/com.qaforge.runner.json
+runner/qa-forge-runner.cmd
+runner/qa-forge-runner.sh

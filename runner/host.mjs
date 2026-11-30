@@ -1,0 +1,193 @@
+/**
+ * QA Forge Runner: a Chrome Native Messaging host that runs a project's Playwright tests on this PC,
+ * in a visible browser window, and streams progress back to the QA Forge side panel.
+ *
+ * Safety:
+ *  - Chrome only lets the QA Forge extension talk to this host (allowed_origins in the host manifest).
+ *  - It only accepts the messages below and only runs `playwright test` / `show-report` / `git pull --ff-only`,
+ *    with arguments passed as an array (no shell), in a folder that is a QA Forge project
+ *    (has qa-forge.project.json and @playwright/test installed).
+ *  - When the panel disconnects (Chrome closes stdin), the running test process is stopped.
+ *
+ * Protocol (Chrome Native Messaging: 4-byte little-endian length + UTF-8 JSON, both directions):
+ *   → {type:'hello'}                                   ← {type:'hello', version, node, platform}
+ *   → {type:'check', projectPath}                      ← {type:'check', ok, reason?, branch?, commit?, dirty?}
+ *   → {type:'run', projectPath, grep, grepInvert?, baseUrl?, headed?, pull?}
+ *        ← {type:'log', text} … ← {type:'event', ev:'begin'|'testBegin'|'step'|'testEnd'|'end', …} … ← {type:'done', code, results}
+ *   → {type:'stop'}                                    ← {type:'stopped'}
+ *   → {type:'open-report', projectPath}                ← {type:'opened'}
+ */
+import { spawn, execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const VERSION = '0.6.0';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPORTER = path.join(HERE, 'reporter.cjs');
+const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
+const DEBUG = process.env.QA_FORGE_RUNNER_DEBUG === '1'; // prints commands and child output to stderr
+
+// ---------- framing ----------
+export function encode(obj) {
+  const body = Buffer.from(JSON.stringify(obj), 'utf8');
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE(body.length, 0);
+  return Buffer.concat([head, body]);
+}
+
+export function createDecoder(onMessage) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    while (buf.length >= 4) {
+      const len = buf.readUInt32LE(0);
+      if (buf.length < 4 + len) break;
+      const body = buf.subarray(4, 4 + len).toString('utf8');
+      buf = buf.subarray(4 + len);
+      try {
+        onMessage(JSON.parse(body));
+      } catch {
+        onMessage({ type: '__invalid__' });
+      }
+    }
+  };
+}
+
+// ---------- project checks ----------
+export function checkProject(projectPath) {
+  if (typeof projectPath !== 'string' || !path.isAbsolute(projectPath)) return { ok: false, reason: 'Use the full path of the project folder.' };
+  const p = path.resolve(projectPath);
+  if (!existsSync(path.join(p, 'qa-forge.project.json'))) return { ok: false, reason: 'Not a QA Forge project folder (qa-forge.project.json missing). Clone the project repo and point to that folder.' };
+  const cli = path.join(p, 'node_modules', '@playwright', 'test', 'cli.js');
+  if (!existsSync(cli)) return { ok: false, reason: 'Dependencies not installed. In that folder run: npm ci && npx playwright install chromium' };
+  let branch = '', commit = '', dirty = false;
+  try {
+    branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: p, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: p, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    dirty = execFileSync('git', ['status', '--porcelain'], { cwd: p, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().length > 0;
+  } catch {
+    /* not a git checkout: fine */
+  }
+  let name = '';
+  try {
+    name = JSON.parse(readFileSync(path.join(p, 'qa-forge.project.json'), 'utf8')).project?.name ?? '';
+  } catch {
+    /* ignore */
+  }
+  return { ok: true, path: p, cli, branch, commit, dirty, name };
+}
+
+/** Results without embedded screenshots (Chrome limits a host message to 1 MB). */
+export function slimResults(json) {
+  const strip = (s) => {
+    for (const spec of s.specs ?? []) for (const t of spec.tests) for (const r of t.results) r.attachments = (r.attachments ?? []).map(({ body: _b, ...a }) => a);
+    (s.suites ?? []).forEach(strip);
+  };
+  json.suites?.forEach(strip);
+  return json;
+}
+
+// ---------- host ----------
+export function startHost({ stdin = process.stdin, stdout = process.stdout, exit = (c) => process.exit(c) } = {}) {
+  let child = null;
+  const send = (obj) => {
+    let frame = encode(obj);
+    if (frame.length > MAX_MSG) frame = encode({ type: obj.type, error: 'Message too large for Chrome; open the HTML report instead.' });
+    stdout.write(frame);
+  };
+
+  function run(msg) {
+    if (child) return send({ type: 'error', message: 'A run is already in progress.' });
+    const chk = checkProject(msg.projectPath);
+    if (!chk.ok) return send({ type: 'error', message: chk.reason });
+    if (typeof msg.grep !== 'string' || msg.grep.length > 2000) return send({ type: 'error', message: 'Invalid grep.' });
+
+    if (msg.pull) {
+      try {
+        const out = execFileSync('git', ['pull', '--ff-only'], { cwd: chk.path, encoding: 'utf8' });
+        send({ type: 'log', text: `git pull: ${out.trim()}` });
+      } catch (e) {
+        return send({ type: 'error', message: `git pull failed (local changes or diverged branch): ${String(e.message).split('\n')[0]}` });
+      }
+    }
+
+    const tmp = mkdtempSync(path.join(tmpdir(), 'qa-forge-run-'));
+    const jsonOut = path.join(tmp, 'results.json');
+    const args = [chk.cli, 'test', '--grep', msg.grep, `--reporter=${REPORTER},json`];
+    if (msg.grepInvert) args.push('--grep-invert', String(msg.grepInvert));
+    if (msg.headed !== false) args.push('--headed', '--workers=1'); // one visible browser at a time
+    const env = { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: jsonOut, FORCE_COLOR: '0' };
+    // Never inherit a stray BASE_URL from this machine (tools like Vite set BASE_URL=/): the project's
+    // .env / qa-forge.project.json decide, unless QA Forge explicitly sends a target URL.
+    delete env.BASE_URL;
+    if (msg.baseUrl) env.BASE_URL = String(msg.baseUrl);
+
+    if (DEBUG) process.stderr.write(`[runner] spawn ${process.execPath} ${JSON.stringify(args)} cwd=${chk.path}\n`);
+    child = spawn(process.execPath, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false });
+    if (DEBUG) child.stderr.on('data', (d) => process.stderr.write(`[child stderr] ${d}`));
+    if (DEBUG) child.stdout.on('data', (d) => process.stderr.write(`[child stdout] ${d}`));
+    let line = '';
+    child.stdout.on('data', (d) => {
+      line += d.toString('utf8');
+      let i;
+      while ((i = line.indexOf('\n')) >= 0) {
+        const l = line.slice(0, i).trim();
+        line = line.slice(i + 1);
+        if (l.startsWith('QAFORGE ')) {
+          try {
+            send({ type: 'event', ...JSON.parse(l.slice(8)) });
+          } catch {
+            /* ignore */
+          }
+        } else if (l) send({ type: 'log', text: l.slice(0, 500) });
+      }
+    });
+    child.stderr.on('data', (d) => send({ type: 'log', text: d.toString('utf8').slice(0, 500) }));
+    child.on('close', (code) => {
+      let results = null;
+      try {
+        results = slimResults(JSON.parse(readFileSync(jsonOut, 'utf8')));
+      } catch {
+        /* no results (e.g. stopped early) */
+      }
+      rmSync(tmp, { recursive: true, force: true });
+      child = null;
+      send({ type: 'done', code, results });
+    });
+  }
+
+  const handle = (msg) => {
+    switch (msg?.type) {
+      case 'hello':
+        return send({ type: 'hello', version: VERSION, node: process.version, platform: process.platform });
+      case 'check': {
+        const c = checkProject(msg.projectPath);
+        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name });
+      }
+      case 'run':
+        return run(msg);
+      case 'stop':
+        if (child) child.kill();
+        return send({ type: 'stopped' });
+      case 'open-report': {
+        const c = checkProject(msg.projectPath);
+        if (!c.ok) return send({ type: 'error', message: c.reason });
+        spawn(process.execPath, [c.cli, 'show-report'], { cwd: c.path, detached: true, stdio: 'ignore' }).unref();
+        return send({ type: 'opened' });
+      }
+      default:
+        return send({ type: 'error', message: 'Unknown message.' });
+    }
+  };
+
+  stdin.on('data', createDecoder(handle));
+  stdin.on('end', () => {
+    if (child) child.kill(); // panel closed: stop the run
+    exit(0);
+  });
+}
+
+// Run as a host when executed directly (not when imported by tests).
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) startHost();
