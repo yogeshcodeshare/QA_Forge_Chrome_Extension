@@ -1,0 +1,197 @@
+import { test as base, expect, chromium, type BrowserContext, type Page } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+
+/**
+ * Records a real flow on a demo website with the built extension, local-only mode (no GitHub).
+ * The demo site is served by Playwright routing. A test copy of dist/ pre-grants site access
+ * for the demo origin, because Chrome's own permission dialog can't be clicked by automation.
+ */
+const here = path.dirname(fileURLToPath(import.meta.url));
+const DEMO = 'https://demo.qa-forge.test';
+
+const PAGES: Record<string, string> = {
+  '/': `<!doctype html><html lang="en"><head><title>Demo Shop</title></head><body style="font-family:sans-serif">
+    <header><a href="/">Demo Shop</a>
+      <label>Search <input id="q" type="search"></label>
+      <button type="button" data-testid="cookie-ok">Accept Necessary Cookies</button></header>
+    <main><h1>Holiday picks</h1>
+      <a href="/offers" class="cta">Shop now</a>
+      <label>Store <select id="store"><option>Riyadh</option><option>Makkah Mall</option></select></label>
+      <label>Password <input type="password" id="pw"></label>
+      <ul><li>Game Boy <button>Add to Cart</button></li><li>Retro Camera <button>Add to Cart</button></li></ul>
+    </main></body></html>`,
+  '/offers': `<!doctype html><html lang="en"><head><title>Offers</title></head><body style="font-family:sans-serif">
+    <main><h1>Brick Friday offers</h1><p>Up to 30% off</p></main></body></html>`,
+};
+
+type Fx = { context: BrowserContext; extId: string; panel: Page; site: Page };
+
+const test = base.extend<Fx>({
+  // eslint-disable-next-line no-empty-pattern
+  context: async ({}, use) => {
+    const src = path.resolve(here, '../../dist');
+    const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'qaforge-ext-'));
+    fs.cpSync(src, dist, { recursive: true });
+    const manifestPath = path.join(dist, 'manifest.json');
+    const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    // Pre-grant what Chrome would ask the user for: site access and all-sites access for screenshots.
+    m.host_permissions = [...m.host_permissions, `${DEMO}/*`, '<all_urls>'];
+    fs.writeFileSync(manifestPath, JSON.stringify(m));
+    const ctx = await chromium.launchPersistentContext('', {
+      ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
+      args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
+      viewport: { width: 1100, height: 760 },
+    });
+    await ctx.route(`${DEMO}/**`, (route) => {
+      const p = new URL(route.request().url()).pathname;
+      return PAGES[p] ? route.fulfill({ contentType: 'text/html', body: PAGES[p] }) : route.fulfill({ status: 404, body: 'nf' });
+    });
+    await use(ctx);
+    await ctx.close();
+    fs.rmSync(dist, { recursive: true, force: true });
+  },
+  extId: async ({ context }, use) => {
+    let [sw] = context.serviceWorkers();
+    sw ??= await context.waitForEvent('serviceworker');
+    await use(new URL(sw.url()).host);
+  },
+  site: async ({ context }, use) => {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto(`${DEMO}/`);
+    await use(page);
+  },
+  panel: async ({ context, extId, site: _site }, use) => {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 400, height: 900 });
+    await page.goto(`chrome-extension://${extId}/sidepanel.html`);
+    await use(page);
+  },
+});
+
+test('local-only: record a flow → steps with screenshots → document, PDF and test case', async ({ panel, site }) => {
+  // Local-only mode + local project (no GitHub).
+  await panel.getByRole('button', { name: 'Continue without GitHub' }).click();
+  await panel.getByLabel('Project name').fill('Demo Shop');
+  await panel.getByLabel('Website URL').fill(DEMO);
+  await panel.getByRole('button', { name: 'Create local project' }).click();
+  await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
+  await expect(panel.getByText('local only', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Library' })).toBeDisabled();
+
+  // Start recording on the demo tab.
+  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByLabel('Page', { exact: true }).fill('home');
+  await panel.getByLabel('Feature').fill('banner');
+  await expect(panel.getByLabel('Tab to record')).toContainText('Demo Shop');
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByText(/● Recording/)).toBeVisible();
+  await expect(panel.getByTestId('step')).toHaveCount(1); // "Open /"
+
+  // Act on the website like a tester.
+  await site.bringToFront();
+  await site.getByRole('button', { name: 'Accept Necessary Cookies' }).click();
+  await site.getByLabel('Search').pressSequentially('Game Boy', { delay: 20 });
+  await site.getByLabel('Search').press('Enter');
+  // Keyboard, like a real user: selectOption() fires synthetic events, which the recorder ignores on purpose.
+  await site.getByLabel('Store').focus();
+  await site.keyboard.press('ArrowDown');
+  await site.getByLabel('Password').fill('secret-123');
+  await site.getByLabel('Password').blur();
+  await site.getByRole('listitem').filter({ hasText: 'Retro Camera' }).getByRole('button', { name: 'Add to Cart' }).click();
+
+  // Note + manual step from the panel.
+  await panel.getByLabel('Note').fill('second product, ambiguous button');
+  await panel.getByRole('button', { name: 'Add note' }).click();
+  await panel.getByLabel('Manual step').fill('Enter the OTP');
+  await panel.getByRole('button', { name: '✋ Add' }).click();
+
+  // Navigate by clicking the banner, then add a check (check mode → click heading → choose "is visible").
+  await site.bringToFront();
+  await site.getByRole('link', { name: 'Shop now' }).click();
+  await expect(site).toHaveURL(`${DEMO}/offers`);
+  await panel.getByRole('button', { name: /Add check/ }).click();
+  await site.bringToFront();
+  await expect(panel.getByRole('button', { name: /Click an element on the page/ })).toBeVisible();
+  await site.getByRole('heading', { name: 'Brick Friday offers' }).click();
+  await site.keyboard.press('Enter'); // first menu item "✓ is visible" has focus
+  await expect(panel.getByTestId('step').filter({ hasText: 'Check:' })).toHaveCount(1);
+
+  const steps = panel.getByTestId('step');
+  await expect(steps.filter({ hasText: 'Click button "Accept Necessary Cookies"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Type "Game Boy" into searchbox "Search"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Press Enter in searchbox "Search"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Select "Makkah Mall" in combobox "Store"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Type the password into' })).toHaveCount(1);
+  await expect(panel.getByText('secret-123')).toHaveCount(0); // password never stored
+  // Two identical 'Add to Cart' buttons: no unique role/text, so a CSS path to the 2nd item is used.
+  const cart = steps.filter({ hasText: 'li:nth-of-type(2)' });
+  await expect(cart).toContainText('second product, ambiguous button');
+  // Two 'Add to Cart' buttons: the role locator is ambiguous, so the step is flagged for review.
+  await expect(cart).toContainText('No unique, stable locator');
+  await expect(steps.filter({ hasText: 'Manual: Enter the OTP' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Click link "Shop now"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Check: heading "Brick Friday offers" is visible' })).toHaveCount(1);
+  await panel.screenshot({ path: 'test-results/shots/recording.png' });
+
+  // Stop → review document with screenshots.
+  await panel.getByRole('button', { name: '■ Stop & review' }).click();
+  await expect(panel.getByRole('tab', { name: 'Document' })).toBeVisible();
+  const docSteps = panel.getByTestId('doc-step');
+  await expect(docSteps).toHaveCount(10);
+  // Steps done while the website tab was in front have a screenshot (images load from IndexedDB).
+  // The manual step was added while the panel page was in front, so it has none, by design.
+  await expect.poll(() => panel.locator('.doc img.shot').count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(8);
+  const firstShot = await panel.locator('.doc img.shot').first().getAttribute('src');
+  expect(firstShot).toMatch(/^data:image\/jpeg;base64,/);
+  await panel.screenshot({ path: 'test-results/shots/review-doc.png', fullPage: true });
+
+  // PDF export.
+  const [pdf] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('button', { name: '⬇ Export PDF' }).click()]);
+  const pdfPath = await pdf.path();
+  expect(fs.readFileSync(pdfPath!).subarray(0, 5).toString()).toBe('%PDF-');
+  expect(fs.statSync(pdfPath!).size).toBeGreaterThan(20_000); // has screenshots
+
+  // Test case tab: JSON in the template standard.
+  await panel.getByRole('tab', { name: 'Test case' }).click();
+  await panel.getByLabel('Title').fill('Hero banner opens offers page');
+  await panel.getByLabel('sanity').check();
+  const json = JSON.parse((await panel.getByLabel('Test case JSON').textContent())!);
+  expect(json).toMatchObject({ id: 'TC-HOME-001', page: 'home', feature: 'banner', automation: 'manual', suites: ['regression', 'sanity'], source: 'extension-recording' });
+  expect(json.steps).toContain('Manual: Enter the OTP');
+  expect(json.expected).toContain('Brick Friday offers');
+  const [dl] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('button', { name: '⬇ Download JSON' }).click()]);
+  expect(dl.suggestedFilename()).toBe('TC-HOME-001.json');
+  await panel.screenshot({ path: 'test-results/shots/review-testcase.png', fullPage: true });
+
+  // The recording is listed on Home and survives a panel reload.
+  await panel.getByRole('button', { name: '← Home' }).click();
+  await expect(panel.getByRole('heading', { name: /Recordings \(1\)/ })).toBeVisible();
+  await panel.reload();
+  await expect(panel.getByText('Hero banner')).toBeVisible();
+});
+
+test('recording keeps going across page loads and stops cleanly when the tab closes', async ({ panel, site, context }) => {
+  await panel.getByRole('button', { name: 'Continue without GitHub' }).click();
+  await panel.getByLabel('Project name').fill('Demo');
+  await panel.getByLabel('Website URL').fill(DEMO);
+  await panel.getByRole('button', { name: 'Create local project' }).click();
+  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+
+  await site.bringToFront();
+  await site.getByRole('link', { name: 'Shop now' }).click();
+  await expect(site).toHaveURL(`${DEMO}/offers`);
+  // After the page load the recorder is re-injected: clicks on the new page are still recorded.
+  await expect(async () => {
+    await site.getByText('Up to 30% off').click();
+    await expect(panel.getByTestId('step').filter({ hasText: 'Up to 30% off' })).toHaveCount(1, { timeout: 1500 });
+  }).toPass({ timeout: 15_000 });
+
+  await site.close();
+  await expect(panel.getByRole('alert')).toContainText('recorded tab was closed');
+  expect(context.pages().length).toBeGreaterThan(0);
+});

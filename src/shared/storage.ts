@@ -37,9 +37,11 @@ async function remove(area: 'local' | 'session', key: string): Promise<void> {
 export interface Settings {
   oauthClientId: string;
   rememberToken: boolean;
+  /** Use QA Forge without GitHub (record + document only). */
+  localOnly: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { oauthClientId: '', rememberToken: false };
+export const DEFAULT_SETTINGS: Settings = { oauthClientId: '', rememberToken: false, localOnly: false };
 
 export const storage = {
   async getToken(): Promise<string | undefined> {

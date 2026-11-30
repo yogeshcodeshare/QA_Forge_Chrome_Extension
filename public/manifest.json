@@ -2,14 +2,51 @@
   "manifest_version": 3,
   "name": "QA Forge",
   "short_name": "QA Forge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Record, document and run website tests as Playwright suites in your GitHub.",
   "minimum_chrome_version": "116",
-  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
-  "action": { "default_title": "Open QA Forge", "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png" } },
-  "side_panel": { "default_path": "sidepanel.html" },
-  "background": { "service_worker": "sw.js", "type": "module" },
-  "permissions": ["sidePanel", "storage"],
-  "host_permissions": ["https://api.github.com/*", "https://github.com/*"],
-  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"]
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Open QA Forge",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "background": {
+    "service_worker": "sw.js",
+    "type": "module"
+  },
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "scripting",
+    "webNavigation",
+    "unlimitedStorage"
+  ],
+  "host_permissions": [
+    "https://api.github.com/*",
+    "https://github.com/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>",
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "commands": {
+    "add-check": {
+      "suggested_key": {
+        "default": "Alt+C"
+      },
+      "description": "Add a check on an element while recording"
+    }
+  }
 }

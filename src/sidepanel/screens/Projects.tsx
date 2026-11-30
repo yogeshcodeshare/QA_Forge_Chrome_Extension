@@ -7,15 +7,23 @@ import { useApp } from '../state';
 
 export function ProjectsScreen() {
   const app = useApp();
-  const [mode, setMode] = useState<'none' | 'add' | 'new'>(app.projects.length ? 'none' : 'add');
+  const github = !!app.gh;
+  const [mode, setMode] = useState<'none' | 'add' | 'new' | 'local'>(app.projects.length ? 'none' : github ? 'add' : 'local');
 
   return (
     <div className="stack">
       <div className="row">
         <h2 style={{ margin: 0 }}>Projects</h2>
-        <button className="btn sm right" onClick={() => setMode(mode === 'add' ? 'none' : 'add')}>+ Add existing</button>
-        <button className="btn sm primary" onClick={() => setMode(mode === 'new' ? 'none' : 'new')}>+ New</button>
+        {github ? (
+          <>
+            <button className="btn sm right" onClick={() => setMode(mode === 'add' ? 'none' : 'add')}>+ Add existing</button>
+            <button className="btn sm primary" onClick={() => setMode(mode === 'new' ? 'none' : 'new')}>+ New</button>
+          </>
+        ) : (
+          <button className="btn sm primary right" onClick={() => setMode(mode === 'local' ? 'none' : 'local')}>+ New local project</button>
+        )}
       </div>
+      {!github && <div className="alert info">Local-only mode: projects live in this browser. Connect GitHub in Settings to use repos.</div>}
 
       {app.projects.length > 0 && (
         <div className="list">
@@ -24,7 +32,7 @@ export function ProjectsScreen() {
               onKeyDown={(e) => e.key === 'Enter' && void app.selectProject(p.id)}>
               <div className="t">
                 <b>{p.name}</b>
-                <small>{p.id} · {hostOf(p.baseUrl)}</small>
+                <small>{p.local ? 'local only' : p.id} · {hostOf(p.baseUrl)}</small>
               </div>
               {app.active?.id === p.id && <span className="pill brand">active</span>}
               <button className="btn sm danger" title="Remove from this list (the repo is not deleted)"
@@ -38,6 +46,7 @@ export function ProjectsScreen() {
 
       {mode === 'add' && <AddExisting />}
       {mode === 'new' && <NewProject />}
+      {mode === 'local' && <NewLocalProject />}
       {!app.projects.length && mode === 'none' && <p className="muted">No projects yet. Add an existing project repo or create a new one from the template.</p>}
     </div>
   );
@@ -160,6 +169,40 @@ function NewProject() {
       </button>
       {!urlOk && url.length > 8 && <div className="alert warn">Use an https:// address (http only for localhost).</div>}
       {err && <div className="alert bad">{err}</div>}
+    </div>
+  );
+}
+
+/** Local-only project: no repo, recordings stay in this browser. */
+function NewLocalProject() {
+  const app = useApp();
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('https://');
+  const urlOk = !!originPattern(url);
+
+  async function create() {
+    // Ask for site access first, while the click still counts as a user gesture.
+    await requestSiteAccess(url);
+    const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project';
+    await app.addProject({
+      id: `local:${slug}-${Date.now().toString(36)}`,
+      owner: '',
+      repo: '',
+      name: name.trim(),
+      baseUrl: url.trim().replace(/\/+$/, ''),
+      defaultBranch: 'main',
+      addedAt: Date.now(),
+      local: true,
+    });
+  }
+
+  return (
+    <div className="box stack">
+      <b>New local project</b>
+      <label className="f">Project name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Shop" /></label>
+      <label className="f">Website URL<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.acme.com" spellCheck={false} /></label>
+      <button className="btn primary block" disabled={!name.trim() || !urlOk} onClick={() => void create()}>Create local project</button>
+      {!urlOk && url.length > 8 && <div className="alert warn">Use an https:// address (http only for localhost).</div>}
     </div>
   );
 }

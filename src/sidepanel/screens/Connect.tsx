@@ -112,6 +112,11 @@ export function ConnectScreen() {
 
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="alert info">🔒 No website access is granted at install. Each project asks Chrome for access to its own site only.</div>
+      <div className="box stack">
+        <b>Just want to try it?</b>
+        <div className="muted">Use QA Forge without GitHub: record flows, get a step document with screenshots and export a PDF. Connect GitHub later to save test cases and run suites.</div>
+        <button className="btn block" onClick={() => void app.useLocalOnly()}>Continue without GitHub</button>
+      </div>
     </div>
   );
 }

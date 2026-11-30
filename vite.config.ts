@@ -15,6 +15,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         sidepanel: resolve(__dirname, 'sidepanel.html'),
+        mic: resolve(__dirname, 'mic.html'),
         sw: resolve(__dirname, 'src/sw/index.ts'),
       },
       output: {

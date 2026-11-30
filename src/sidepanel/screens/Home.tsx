@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { stats } from '../../core/library';
 import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
+import { useDrafts } from '../hooks';
 import { useApp } from '../state';
 
 export function HomeScreen() {
   const app = useApp();
   const p = app.active!;
   const d = app.data;
+  const drafts = useDrafts(p.id);
   const [site, setSite] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -15,6 +17,13 @@ export function HomeScreen() {
 
   const s = d ? stats(d.testCases, d.suites) : null;
   const max = Math.max(1, ...(s?.byPage.map((x) => x.count) ?? [1]));
+  const host = (() => {
+    try {
+      return new URL(p.baseUrl).host;
+    } catch {
+      return p.baseUrl;
+    }
+  })();
 
   return (
     <div className="stack">
@@ -22,21 +31,49 @@ export function HomeScreen() {
         <div className="grow">
           <h2 style={{ margin: 0 }}>{p.name}</h2>
           <div className="muted">
-            <a href={`https://github.com/${p.id}`} target="_blank" rel="noreferrer">{p.id}</a> · {p.baseUrl}
+            {p.local ? <span className="pill">local only</span> : <a href={`https://github.com/${p.id}`} target="_blank" rel="noreferrer">{p.id}</a>} · {p.baseUrl}
           </div>
         </div>
-        <button className="btn sm" onClick={() => void app.refresh()} disabled={app.loading} title="Reload from GitHub">
-          {app.loading ? <span className="spin" /> : '⟳'}
-        </button>
+        {!p.local && (
+          <button className="btn sm" onClick={() => void app.refresh()} disabled={app.loading} title="Reload from GitHub">
+            {app.loading ? <span className="spin" /> : '⟳'}
+          </button>
+        )}
       </div>
 
-      {app.error && <div className="alert bad" role="alert">{app.error}</div>}
+      {app.error && !p.local && <div className="alert bad" role="alert">{app.error}</div>}
 
       {site === false && (
         <div className="alert warn row">
-          <span className="grow">QA Forge can't access {new URL(p.baseUrl).host} yet (needed to record and run in M3+).</span>
+          <span className="grow">QA Forge can't access {host} yet (needed to record and run).</span>
           <button className="btn sm" onClick={async () => setSite(await requestSiteAccess(p.baseUrl))}>Allow site access</button>
         </div>
+      )}
+
+      <div className="row">
+        <button className="btn rec grow" onClick={() => app.go('record')}>● Record</button>
+        {!p.local && <button className="btn primary grow" onClick={() => app.go('library')}>☰ Library</button>}
+      </div>
+
+      {drafts.length > 0 && (
+        <>
+          <h3>Recordings ({drafts.length})</h3>
+          <div className="list">
+            {drafts.slice(0, 8).map((r) => (
+              <div key={r.id} className="li click" role="button" tabIndex={0} onClick={() => app.openReview(r.id)} onKeyDown={(e) => e.key === 'Enter' && app.openReview(r.id)}>
+                <div className="t">
+                  <b>{r.title || `${r.page} → ${r.feature}`}</b>
+                  <small>{r.steps.length} steps · {new Date(r.updatedAt).toLocaleString()}</small>
+                </div>
+                <span className={`pill ${r.status === 'recording' ? 'bad' : r.status === 'saved' ? 'ok' : 'brand'}`}>{r.status}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {p.local && (
+        <div className="alert info">Local project: recordings, documents and PDF export work offline. Connect GitHub (Settings) to save test cases and run suites.</div>
       )}
 
       {!d && app.loading && <p className="muted"><span className="spin" /> Reading test cases from GitHub…</p>}
@@ -49,11 +86,6 @@ export function HomeScreen() {
             <div><b>{s.suites}</b><span className="muted">Suites</span></div>
           </div>
           {s.manual > 0 && <div className="muted">{s.manual} manual case{s.manual > 1 ? 's' : ''} (OTP, CAPTCHA or payment steps)</div>}
-
-          <div className="row">
-            <button className="btn primary grow" onClick={() => app.go('library')}>☰ Open library</button>
-            <button className="btn grow" disabled title="Recording arrives in M3">● Record</button>
-          </div>
 
           <h3>Coverage by page</h3>
           {s.byPage.length === 0 && <p className="muted">No test cases yet.</p>}

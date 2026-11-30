@@ -1,0 +1,194 @@
+import { useEffect, useMemo, useState } from 'react';
+import { hasSiteAccess, originPattern, requestSiteAccess } from '../../shared/storage';
+import { StepRow } from '../components/StepList';
+import { useDraft, useSpeech } from '../hooks';
+import { useApp } from '../state';
+
+const send = <T,>(msg: unknown): Promise<T> => chrome.runtime.sendMessage(msg) as Promise<T>;
+
+export function RecordScreen() {
+  const app = useApp();
+  return app.rec ? <Recording /> : <StartRecording />;
+}
+
+/** Choose page/feature and the tab, then start. */
+function StartRecording() {
+  const app = useApp();
+  const p = app.active!;
+  const pages = useMemo(() => {
+    const fromCases = app.data?.testCases.map((t) => t.page) ?? [];
+    return [...new Set([...(app.data?.manifest?.pages ?? []), ...fromCases])].sort();
+  }, [app.data]);
+  const [page, setPage] = useState(pages[0] ?? 'home');
+  const [feature, setFeature] = useState('');
+  const [tabs, setTabs] = useState<chrome.tabs.Tab[]>([]);
+  const [tabId, setTabId] = useState<number | null>(null);
+  const [site, setSite] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const origin = originPattern(p.baseUrl);
+  const host = (() => {
+    try {
+      return new URL(p.baseUrl).host;
+    } catch {
+      return p.baseUrl;
+    }
+  })();
+
+  async function refreshTabs(): Promise<void> {
+    setSite(await hasSiteAccess(p.baseUrl));
+    // Tabs on the project's site (their URLs are visible once site access is granted).
+    const all = await chrome.tabs.query({});
+    const mine = all.filter((t) => t.url && t.url.includes(`//${host}`));
+    setTabs(mine);
+    const preferred = mine.find((t) => t.active) ?? mine[0];
+    setTabId((cur) => (cur && mine.some((t) => t.id === cur) ? cur : preferred?.id ?? null));
+  }
+
+  useEffect(() => {
+    void refreshTabs();
+    const onUpd = (): void => void refreshTabs();
+    chrome.tabs.onUpdated.addListener(onUpd);
+    chrome.tabs.onRemoved.addListener(onUpd);
+    return () => {
+      chrome.tabs.onUpdated.removeListener(onUpd);
+      chrome.tabs.onRemoved.removeListener(onUpd);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.id]);
+
+  async function openSite(): Promise<void> {
+    const url = new URL(app.data?.manifest?.project.homePath ?? '/', p.baseUrl).href;
+    const t = await chrome.tabs.create({ url, active: true });
+    setTabId(t.id ?? null);
+  }
+
+  async function start(): Promise<void> {
+    if (!tabId) return;
+    // Chrome only allows screenshots with all-sites access (or activeTab, which is lost on every
+    // navigation). Ask first, while this click still counts as a user gesture; recording works without it.
+    const screenshots = await chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false);
+    setBusy(true);
+    setErr(null);
+    app.clearRecError();
+    const r = await send<{ draftId?: string; error?: string }>({ type: 'REC_START', projectId: p.id, page: page.trim() || 'home', feature: feature.trim() || 'general', tabId, screenshots });
+    setBusy(false);
+    if (r?.error) setErr(r.error);
+  }
+
+  return (
+    <div className="stack">
+      <h2>Record a flow</h2>
+      <p className="muted">Use the website normally. Each click, typed value and choice becomes a step with a screenshot. Speak to add notes.</p>
+
+      {site === false && origin && (
+        <div className="alert warn row">
+          <span className="grow">Allow QA Forge on {host} to record there.</span>
+          <button className="btn sm" onClick={async () => { await requestSiteAccess(p.baseUrl); await refreshTabs(); }}>Allow</button>
+        </div>
+      )}
+
+      <div className="row">
+        <label className="f grow">
+          Page
+          <input list="qf-pages" value={page} onChange={(e) => setPage(e.target.value)} placeholder="home, cart, checkout…" />
+          <datalist id="qf-pages">{pages.map((x) => <option key={x} value={x} />)}</datalist>
+        </label>
+        <label className="f grow">
+          Feature
+          <input value={feature} onChange={(e) => setFeature(e.target.value)} placeholder="banner, coupon…" />
+        </label>
+      </div>
+
+      <label className="f">
+        Tab to record
+        <select value={tabId ?? ''} onChange={(e) => setTabId(Number(e.target.value))} disabled={!tabs.length}>
+          {!tabs.length && <option value="">No {host} tab open</option>}
+          {tabs.map((t) => <option key={t.id} value={t.id}>{t.title?.slice(0, 50) || t.url}</option>)}
+        </select>
+      </label>
+      {!tabs.length && <button className="btn block" onClick={openSite}>Open {host}</button>}
+
+      <button className="btn rec block" disabled={busy || !tabId || site === false} onClick={start}>
+        {busy ? <span className="spin" /> : '● Start recording'}
+      </button>
+      {(err ?? app.recError) && <div className="alert bad" role="alert">{err ?? app.recError}</div>}
+      <div className="muted">Shortcuts while recording: <b>Alt+C</b> add a check · <b>Esc</b> cancel check.</div>
+    </div>
+  );
+}
+
+/** Live step list while recording. */
+function Recording() {
+  const app = useApp();
+  const rec = app.rec!;
+  const [draft] = useDraft(rec.draftId);
+  const [manual, setManual] = useState('');
+  const [note, setNote] = useState('');
+  const [stopping, setStopping] = useState(false);
+  const speech = useSpeech((t) => void send({ type: 'REC_NOTE', note: t }));
+  const elapsed = useElapsed(rec.startedAt);
+
+  async function stop(): Promise<void> {
+    setStopping(true);
+    const r = await send<{ draftId?: string } | null>({ type: 'REC_STOP' });
+    setStopping(false);
+    if (r?.draftId) app.openReview(r.draftId);
+  }
+
+  return (
+    <div className="stack">
+      <div className="row">
+        <span className="pill bad">● Recording {elapsed}</span>
+        <span className="muted">{draft?.page} → {draft?.feature}</span>
+      </div>
+      {app.recError && <div className="alert warn" role="alert">{app.recError}</div>}
+      {!rec.screenshots && <div className="alert warn">Screenshots are off: Chrome needs “access to all sites” to capture the page. Steps are still recorded.</div>}
+
+      <div className="list" aria-live="polite" aria-label="Recorded steps">
+        {draft?.steps.length ? draft.steps.map((s) => <StepRow key={s.id} s={s} />) : <div className="li muted">Waiting for your first action…</div>}
+      </div>
+
+      <div className="row">
+        <button className={`btn grow ${rec.checkMode ? 'primary' : ''}`} onClick={() => void send({ type: 'REC_CHECK_MODE', on: !rec.checkMode })} aria-pressed={rec.checkMode}>
+          ✓ {rec.checkMode ? 'Click an element on the page…' : 'Add check (Alt+C)'}
+        </button>
+        {speech.supported && (
+          <button className={`btn ${speech.listening ? 'primary' : ''}`} onClick={speech.toggle} aria-pressed={speech.listening} title="Voice notes">
+            🎙 {speech.listening ? 'On' : 'Mic'}
+          </button>
+        )}
+      </div>
+      {speech.interim && <div className="muted">🎙 {speech.interim}…</div>}
+      {speech.error === 'mic-permission' && (
+        <div className="alert warn row">
+          <span className="grow">Chrome needs your OK to use the microphone.</span>
+          <button className="btn sm" onClick={() => void chrome.tabs.create({ url: chrome.runtime.getURL('mic.html') })}>Allow microphone</button>
+        </div>
+      )}
+      {speech.error && speech.error !== 'mic-permission' && <div className="alert warn">Voice: {speech.error}</div>}
+
+      <form className="row" onSubmit={(e) => { e.preventDefault(); if (note.trim()) { void send({ type: 'REC_NOTE', note }); setNote(''); } }}>
+        <input className="in grow" style={{ marginTop: 0 }} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Type a note for the last step" aria-label="Note" />
+        <button className="btn" disabled={!note.trim()}>Add note</button>
+      </form>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); if (manual.trim()) { void send({ type: 'REC_MANUAL', instruction: manual }); setManual(''); } }}>
+        <input className="in grow" style={{ marginTop: 0 }} value={manual} onChange={(e) => setManual(e.target.value)} placeholder="Manual step, e.g. Enter the OTP" aria-label="Manual step" />
+        <button className="btn" disabled={!manual.trim()}>✋ Add</button>
+      </form>
+
+      <button className="btn primary block" onClick={stop} disabled={stopping}>{stopping ? <span className="spin" /> : '■ Stop & review'}</button>
+    </div>
+  );
+}
+
+function useElapsed(since: number): string {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}

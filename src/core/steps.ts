@@ -1,0 +1,167 @@
+/** Recorded steps: the shared shape between recorder, panel, document and (M4) code generator. */
+
+export type LocatorKind = 'role' | 'label' | 'placeholder' | 'text' | 'testid' | 'css';
+
+export interface Locator {
+  kind: LocatorKind;
+  role?: string;
+  name?: string;
+  text?: string;
+  testId?: string;
+  css?: string;
+  /** Matches exactly one element when recorded. */
+  unique: boolean;
+}
+
+export type CheckKind = 'visible' | 'hasText' | 'containsText' | 'hasValue' | 'urlContains' | 'count';
+
+export type StepType = 'navigate' | 'click' | 'fill' | 'select' | 'check' | 'uncheck' | 'press' | 'assert' | 'manual' | 'note';
+
+export interface Step {
+  id: string;
+  idx: number;
+  type: StepType;
+  url: string;
+  locator?: Locator;
+  fallbacks?: Locator[];
+  /** Typed text, selected option, key name, or expected value for asserts. */
+  value?: string;
+  /** Password fields: value is never stored. */
+  masked?: boolean;
+  check?: CheckKind;
+  /** Voice or typed note from the tester. */
+  note?: string;
+  /** Free text for manual steps ("Enter the OTP"). */
+  instruction?: string;
+  screenshotId?: string;
+  ts: number;
+}
+
+export interface Draft {
+  id: string;
+  projectId: string;
+  page: string;
+  feature: string;
+  title: string;
+  status: 'recording' | 'review' | 'saved';
+  startUrl: string;
+  tabId?: number;
+  steps: Step[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+const q = (s: string | undefined, max = 60): string => {
+  const t = (s ?? '').replace(/\s+/g, ' ').trim();
+  return `"${t.length > max ? t.slice(0, max - 1) + '…' : t}"`;
+};
+
+/** Short readable target, e.g. `button "Shop now"`. */
+export function describeTarget(l?: Locator): string {
+  if (!l) return 'element';
+  switch (l.kind) {
+    case 'role':
+      return `${l.role} ${q(l.name)}`;
+    case 'label':
+      return `field ${q(l.name)}`;
+    case 'placeholder':
+      return `field ${q(l.name)}`;
+    case 'text':
+      return q(l.text);
+    case 'testid':
+      return `[${l.testId}]`;
+    case 'css':
+      return `element ${l.css}`;
+  }
+}
+
+const CHECK_TEXT: Record<CheckKind, string> = {
+  visible: 'is visible',
+  hasText: 'has text',
+  containsText: 'contains',
+  hasValue: 'has value',
+  urlContains: 'URL contains',
+  count: 'count is',
+};
+
+/** Human sentence for a step: used in the panel, the Scribe document and test-case steps. */
+export function describeStep(s: Step): string {
+  const t = describeTarget(s.locator);
+  switch (s.type) {
+    case 'navigate':
+      return `Open ${pathOf(s.url)}`;
+    case 'click':
+      return `Click ${t}`;
+    case 'fill':
+      return s.masked ? `Type the password into ${t}` : `Type ${q(s.value)} into ${t}`;
+    case 'select':
+      return `Select ${q(s.value)} in ${t}`;
+    case 'check':
+      return `Tick ${t}`;
+    case 'uncheck':
+      return `Untick ${t}`;
+    case 'press':
+      return `Press ${s.value} in ${t}`;
+    case 'assert':
+      if (s.check === 'urlContains') return `Check: URL contains ${q(s.value)}`;
+      if (s.check === 'visible') return `Check: ${t} is visible`;
+      return `Check: ${t} ${CHECK_TEXT[s.check ?? 'visible']} ${q(s.value)}`;
+    case 'manual':
+      return `Manual: ${s.instruction ?? 'tester action'}`;
+    case 'note':
+      return `Note: ${s.note ?? ''}`;
+  }
+}
+
+export function pathOf(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search;
+  } catch {
+    return url;
+  }
+}
+
+/** Steps that should be reviewed: no unique, stable locator. */
+export function needsReview(s: Step): boolean {
+  return !!s.locator && (!s.locator.unique || s.locator.kind === 'css');
+}
+
+/**
+ * Merge noise from raw events:
+ *  - consecutive fills on the same field keep only the last value
+ *  - a click immediately followed by a fill on the same field drops the click
+ *  - navigations caused by a click/press are kept only when the URL actually changed
+ */
+export function appendStep(steps: Step[], next: Step): Step[] {
+  const last = steps[steps.length - 1];
+  const same = (a?: Locator, b?: Locator): boolean => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+
+  if (last && next.type === 'fill' && last.type === 'fill' && same(last.locator, next.locator)) {
+    // Take the newest id so a screenshot attached to `next` lands on the merged step.
+    return [...steps.slice(0, -1), { ...last, id: next.id, value: next.value, masked: next.masked, ts: next.ts, screenshotId: next.screenshotId ?? last.screenshotId }];
+  }
+  if (last && next.type === 'fill' && last.type === 'click' && same(last.locator, next.locator)) {
+    return renumber([...steps.slice(0, -1), { ...next, note: last.note ?? next.note }]);
+  }
+  if (next.type === 'navigate') {
+    const lastUrl = [...steps].reverse().find((s) => s.url)?.url;
+    if (lastUrl && stripHash(lastUrl) === stripHash(next.url)) return steps;
+  }
+  return renumber([...steps, next]);
+}
+
+const stripHash = (u: string): string => u.split('#')[0];
+
+export function renumber(steps: Step[]): Step[] {
+  return steps.map((s, i) => (s.idx === i + 1 ? s : { ...s, idx: i + 1 }));
+}
+
+/** Attach a voice/typed note to the latest step (or add a note step when empty). */
+export function attachNote(steps: Step[], note: string, now = Date.now()): Step[] {
+  const text = note.trim();
+  if (!text) return steps;
+  const last = steps[steps.length - 1];
+  if (!last) return renumber([{ id: `n${now}`, idx: 1, type: 'note', url: '', note: text, ts: now }]);
+  return [...steps.slice(0, -1), { ...last, note: last.note ? `${last.note} ${text}` : text }];
+}

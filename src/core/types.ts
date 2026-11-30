@@ -56,6 +56,8 @@ export interface Project {
   baseUrl: string;
   defaultBranch: string;
   addedAt: number;
+  /** Local-only project: no GitHub repo (record, document, export only). */
+  local?: boolean;
 }
 
 export interface ProjectData {

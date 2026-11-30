@@ -1,11 +1,33 @@
 /**
- * MV3 service worker. M2 only wires the toolbar button to the side panel;
- * recording (M3) and run orchestration (M5/M6) will live here.
+ * MV3 service worker: opens the side panel from the toolbar button and owns the
+ * recording session (src/sw/recording.ts). Run orchestration (M5/M6) will join later.
  */
-chrome.runtime.onInstalled.addListener(() => {
+import type { ContentToSw, PanelToSw } from '../shared/messages';
+import { handleContent, handlePanel, toggleCheckFromCommand, watchNavigation } from './recording';
+
+const openOnClick = (): void => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((e: unknown) => console.error('[QA Forge] setPanelBehavior', e));
+};
+chrome.runtime.onInstalled.addListener(openOnClick);
+chrome.runtime.onStartup.addListener(openOnClick);
+
+const PANEL_TYPES = new Set(['REC_START', 'REC_STOP', 'REC_CHECK_MODE', 'REC_MANUAL', 'REC_NOTE', 'REC_STATUS']);
+const CONTENT_TYPES = new Set(['REC_EVENT', 'REC_READY', 'REC_CHECK_EXIT']);
+
+chrome.runtime.onMessage.addListener((msg: { type?: string }, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !msg?.type) return false;
+  // Panel messages come from extension pages (no tab, or an extension URL); content messages from a web tab.
+  const fromExtensionPage = !sender.tab || sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`);
+  let work: Promise<unknown> | null = null;
+  if (PANEL_TYPES.has(msg.type) && fromExtensionPage) work = handlePanel(msg as PanelToSw);
+  else if (CONTENT_TYPES.has(msg.type) && sender.tab) work = handleContent(msg as ContentToSw, sender);
+  if (!work) return false;
+  work.then(reply, (e: unknown) => reply({ error: (e as Error).message }));
+  return true; // async reply
 });
 
-chrome.runtime.onStartup.addListener(() => {
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => undefined);
+chrome.commands.onCommand.addListener((cmd) => {
+  if (cmd === 'add-check') void toggleCheckFromCommand();
 });
+
+watchNavigation();

@@ -1,0 +1,264 @@
+/**
+ * In-page recorder. Injected on demand into the tab being recorded (chrome.scripting).
+ * Captures user actions as steps, highlights the target for the screenshot, masks
+ * sensitive fields while the screenshot is taken, and provides "check mode" (Alt+C).
+ * Everything visible is drawn inside a closed shadow root so the site's CSS can't touch it.
+ */
+import { buildLocators, interactiveTarget } from '../core/locator';
+import type { CheckKind, Step } from '../core/steps';
+import type { ContentToSw, Rect, SwToContent } from '../shared/messages';
+
+declare global {
+  interface Window {
+    __qaForgeRecorder?: { stop: () => void };
+  }
+}
+
+(() => {
+  if (window.__qaForgeRecorder) return; // already injected in this document
+
+  const host = document.createElement('qa-forge-overlay');
+  host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+  const root = host.attachShadow({ mode: 'closed' });
+  root.innerHTML = `
+    <style>
+      .box{position:fixed;border:3px solid #e53e3e;border-radius:6px;box-shadow:0 0 0 4px rgba(229,62,62,.25);pointer-events:none;display:none}
+      .box.check{border-color:#5b4bdb;box-shadow:0 0 0 4px rgba(91,75,219,.25)}
+      .badge{position:fixed;top:10px;right:10px;background:#e53e3e;color:#fff;font:700 12px system-ui,sans-serif;border-radius:999px;padding:4px 10px}
+      .badge.check{background:#5b4bdb}
+      .menu{position:fixed;display:none;pointer-events:auto;background:#fff;color:#1d2430;border:1px solid #e3e7ee;border-radius:10px;
+            box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;font:13px system-ui,sans-serif;width:230px}
+      .menu b{display:block;padding:4px 8px 6px;font-size:12px;color:#6b7584;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 8px;border-radius:6px;cursor:pointer;font:inherit;color:inherit}
+      .menu button:hover,.menu button:focus{background:#ece9ff;outline:none}
+      .mask{position:fixed;background:#9aa3b2;border-radius:4px;display:none}
+    </style>
+    <div class="badge" part="badge">● REC</div>
+    <div class="box"></div>
+    <div class="menu" role="menu"></div>`;
+  document.documentElement.appendChild(host);
+  const badge = root.querySelector('.badge') as HTMLElement;
+  const box = root.querySelector('.box') as HTMLElement;
+  const menu = root.querySelector('.menu') as HTMLElement;
+
+  let checkMode = false;
+  let hoverEl: Element | null = null;
+  const inputTimers = new Map<Element, number>();
+  const masks: HTMLElement[] = [];
+
+  const send = (msg: ContentToSw): Promise<unknown> => chrome.runtime.sendMessage(msg).catch(() => undefined);
+  const rectOf = (el: Element): Rect => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  const ours = (e: Event): boolean => e.composedPath().includes(host);
+
+  function showBox(el: Element | null, kind: 'rec' | 'check' = 'rec'): void {
+    if (!el) {
+      box.style.display = 'none';
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    Object.assign(box.style, { display: 'block', left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
+    box.classList.toggle('check', kind === 'check');
+  }
+
+  /** Grey boxes over password fields and [data-qa-mask] while the screenshot is taken. */
+  function applyMasks(): void {
+    for (const el of document.querySelectorAll('input[type="password"],[data-qa-mask]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const m = document.createElement('div');
+      m.className = 'mask';
+      Object.assign(m.style, { display: 'block', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      root.appendChild(m);
+      masks.push(m);
+    }
+  }
+  function clearMasks(): void {
+    masks.splice(0).forEach((m) => m.remove());
+  }
+
+  /** Highlight → ask the SW to record + screenshot → clear highlight. */
+  async function record(step: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>, el?: Element): Promise<void> {
+    if (el) showBox(el);
+    applyMasks();
+    // Let the outline and masks paint before the capture. Animation frames pause in background
+    // tabs, so never wait on them alone (that delayed steps and mixed up their order).
+    await new Promise<void>((r) => {
+      const t = setTimeout(r, 80);
+      requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(); }));
+    });
+    await send({ type: 'REC_EVENT', step, rect: el ? rectOf(el) : undefined });
+    clearMasks();
+    if (!checkMode) showBox(null);
+  }
+
+  const base = (): { url: string } => ({ url: location.href });
+
+  // ---- normal recording ----
+  function onClick(e: MouseEvent): void {
+    if (ours(e) || !e.isTrusted) return;
+    if (checkMode) return onCheckClick(e);
+    const raw = e.target as Element;
+    const el = interactiveTarget(raw);
+    const tag = el.tagName;
+    const type = (el as HTMLInputElement).type;
+    // Inputs/selects are recorded on change; label clicks are recorded via their control.
+    if (tag === 'SELECT' || (tag === 'INPUT' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes(type)) || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) return; // handled in onChange
+    if (tag === 'LABEL' && (el as HTMLLabelElement).control) return;
+    const { primary, fallbacks } = buildLocators(el);
+    void record({ type: 'click', ...base(), locator: primary, fallbacks }, el);
+  }
+
+  function onInput(e: Event): void {
+    if (ours(e) || !e.isTrusted || checkMode) return;
+    const el = e.target as HTMLInputElement | HTMLTextAreaElement;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+    if (el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)) return;
+    // Debounce typing: one "fill" step with the final value.
+    window.clearTimeout(inputTimers.get(el));
+    inputTimers.set(el, window.setTimeout(() => flushFill(el), 600));
+  }
+
+  function flushFill(el: HTMLInputElement | HTMLTextAreaElement): void {
+    if (!inputTimers.has(el)) return;
+    inputTimers.delete(el);
+    const masked = el instanceof HTMLInputElement && el.type === 'password';
+    const { primary, fallbacks } = buildLocators(el);
+    void record({ type: 'fill', ...base(), locator: primary, fallbacks, value: masked ? '' : el.value, masked }, el);
+  }
+
+  function onChange(e: Event): void {
+    if (ours(e) || !e.isTrusted || checkMode) return;
+    const el = e.target as Element;
+    if (el instanceof HTMLSelectElement) {
+      const { primary, fallbacks } = buildLocators(el);
+      const label = el.selectedOptions[0]?.label ?? el.value;
+      void record({ type: 'select', ...base(), locator: primary, fallbacks, value: label }, el);
+    } else if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+      const { primary, fallbacks } = buildLocators(el);
+      void record({ type: el.checked ? 'check' : 'uncheck', ...base(), locator: primary, fallbacks }, el);
+    } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      flushFill(el);
+    }
+  }
+
+  function onKeyDown(e: KeyboardEvent): void {
+    if (ours(e) || !e.isTrusted) return;
+    if (checkMode && e.key === 'Escape') return setCheckMode(false, true);
+    if (checkMode) return;
+    const el = e.target as Element;
+    if (e.key === 'Enter' && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+      if (el instanceof HTMLTextAreaElement) return;
+      flushFill(el); // make sure the typed value is recorded before Enter
+      const { primary, fallbacks } = buildLocators(el);
+      void record({ type: 'press', ...base(), locator: primary, fallbacks, value: 'Enter' }, el);
+    }
+  }
+
+  // ---- check mode (Alt+C) ----
+  function setCheckMode(on: boolean, notify = false): void {
+    checkMode = on;
+    badge.textContent = on ? '✓ CHECK: click an element (Esc to cancel)' : '● REC';
+    badge.classList.toggle('check', on);
+    hoverEl = null;
+    showBox(null);
+    menu.style.display = 'none';
+    if (!on && notify) void send({ type: 'REC_CHECK_EXIT' });
+  }
+
+  function onMove(e: MouseEvent): void {
+    if (!checkMode || menu.style.display === 'block' || ours(e)) return;
+    const el = e.target as Element;
+    if (el !== hoverEl) {
+      hoverEl = el;
+      showBox(el, 'check');
+    }
+  }
+
+  function onCheckClick(e: MouseEvent): void {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const el = e.target as Element;
+    hoverEl = el;
+    showBox(el, 'check');
+    openMenu(el, e.clientX, e.clientY);
+  }
+
+  function openMenu(el: Element, x: number, y: number): void {
+    const text = (el as HTMLElement).innerText?.replace(/\s+/g, ' ').trim().slice(0, 80) ?? '';
+    const value = (el as HTMLInputElement).value;
+    const { primary } = buildLocators(el);
+    const items: [string, CheckKind, string | undefined][] = [
+      ['✓ is visible', 'visible', undefined],
+      ...(text ? ([[`has text "${text.slice(0, 30)}"`, 'hasText', text]] as [string, CheckKind, string][]) : []),
+      ...(text ? ([[`contains text…`, 'containsText', text]] as [string, CheckKind, string][]) : []),
+      ...(value !== undefined && value !== '' ? ([[`has value "${value.slice(0, 30)}"`, 'hasValue', value]] as [string, CheckKind, string][]) : []),
+      [`URL contains "${location.pathname.slice(0, 30)}"`, 'urlContains', location.pathname],
+    ];
+    menu.innerHTML = `<b>Check on ${escapeHtml(primary.kind === 'role' ? `${primary.role} "${primary.name}"` : primary.kind === 'css' ? primary.css! : primary.name ?? primary.text ?? primary.testId ?? '')}</b>`;
+    for (const [label, check, v] of items) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        let val = v;
+        if (check === 'containsText') {
+          const typed = prompt('Text the element should contain:', text);
+          if (typed === null) return;
+          val = typed;
+        }
+        const { primary: loc, fallbacks } = buildLocators(el);
+        menu.style.display = 'none';
+        void record({ type: 'assert', ...base(), check, value: val, locator: check === 'urlContains' ? undefined : loc, fallbacks: check === 'urlContains' ? undefined : fallbacks }, el).then(() =>
+          setCheckMode(false, true),
+        );
+      };
+      menu.appendChild(b);
+    }
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.onclick = (ev) => {
+      ev.stopPropagation();
+      setCheckMode(false, true);
+    };
+    menu.appendChild(cancel);
+    Object.assign(menu.style, { display: 'block', left: `${Math.min(x + 8, innerWidth - 250)}px`, top: `${Math.min(y + 8, innerHeight - 230)}px` });
+    (menu.querySelector('button') as HTMLButtonElement)?.focus();
+  }
+
+  const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+  // ---- wiring ----
+  const opts = { capture: true };
+  addEventListener('click', onClick, opts);
+  addEventListener('input', onInput, opts);
+  addEventListener('change', onChange, opts);
+  addEventListener('keydown', onKeyDown, opts);
+  addEventListener('mousemove', onMove, opts);
+  // Flush pending typing before the page unloads (e.g. a link click right after typing).
+  addEventListener('pagehide', () => [...inputTimers.keys()].forEach((el) => flushFill(el as HTMLInputElement)), opts);
+
+  const onMessage = (msg: SwToContent, _sender: chrome.runtime.MessageSender, reply: (r?: unknown) => void): void => {
+    if (msg.type === 'REC_STOP') stop();
+    else if (msg.type === 'REC_CHECK_MODE') setCheckMode(msg.on);
+    else if (msg.type === 'REC_PING') reply({ alive: true, url: location.href });
+  };
+  chrome.runtime.onMessage.addListener(onMessage);
+
+  function stop(): void {
+    removeEventListener('click', onClick, opts);
+    removeEventListener('input', onInput, opts);
+    removeEventListener('change', onChange, opts);
+    removeEventListener('keydown', onKeyDown, opts);
+    removeEventListener('mousemove', onMove, opts);
+    chrome.runtime.onMessage.removeListener(onMessage);
+    host.remove();
+    delete window.__qaForgeRecorder;
+  }
+
+  window.__qaForgeRecorder = { stop };
+  void send({ type: 'REC_READY', url: location.href });
+})();

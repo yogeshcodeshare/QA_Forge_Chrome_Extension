@@ -1,0 +1,215 @@
+import { appendStep, attachNote, renumber, type Draft, type Step } from '../core/steps';
+import { db } from '../shared/db';
+import type { ContentToSw, PanelToSw, RecState, SwToContent, SwToPanel } from '../shared/messages';
+
+/**
+ * Recording session, owned by the service worker so it survives the side panel closing.
+ * State lives in chrome.storage.session (the SW itself can be suspended at any time).
+ */
+
+const KEY = 'recState';
+const uid = (p: string): string => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
+async function getState(): Promise<RecState | null> {
+  return ((await chrome.storage.session.get(KEY))[KEY] as RecState | undefined) ?? null;
+}
+async function setState(s: RecState | null): Promise<void> {
+  if (s) await chrome.storage.session.set({ [KEY]: s });
+  else await chrome.storage.session.remove(KEY);
+  broadcast({ type: 'REC_STATE', state: s });
+}
+
+function broadcast(msg: SwToPanel): void {
+  chrome.runtime.sendMessage(msg).catch(() => undefined); // no panel open is fine
+}
+
+function toTab(tabId: number, msg: SwToContent): Promise<unknown> {
+  return chrome.tabs.sendMessage(tabId, msg).catch(() => undefined);
+}
+
+async function inject(tabId: number): Promise<void> {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['recorder.js'] });
+}
+
+// captureVisibleTab is limited to ~2 calls/second: serialise and space captures.
+let lastShot = 0;
+let shotChain: Promise<unknown> = Promise.resolve();
+function capture(windowId: number, tabId: number): Promise<string | null> {
+  const run = async (): Promise<string | null> => {
+    const wait = Math.max(0, lastShot + 550 - Date.now());
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    // captureVisibleTab shoots whatever tab is in front. If the user switched to another tab,
+    // skip the screenshot rather than capture an unrelated (possibly private) page.
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab?.active || tab.windowId !== windowId) return null;
+    lastShot = Date.now();
+    try {
+      return await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 70 });
+    } catch (e) {
+      console.warn('[QA Forge] screenshot failed', e);
+      return null;
+    }
+  };
+  const p = shotChain.then(run, run);
+  shotChain = p;
+  return p;
+}
+
+// Updates to one draft are serialised so fast events never overwrite each other.
+let draftChain: Promise<unknown> = Promise.resolve();
+function updateDraft(id: string, fn: (d: Draft) => Draft | Promise<Draft>): Promise<Draft | undefined> {
+  const run = async (): Promise<Draft | undefined> => {
+    const d = await db.getDraft(id);
+    if (!d) return undefined;
+    const next = await fn(d);
+    await db.putDraft(next);
+    broadcast({ type: 'DRAFT_UPDATED', draftId: id });
+    return next;
+  };
+  const p = draftChain.then(run, run);
+  draftChain = p;
+  return p;
+}
+
+/**
+ * Append the step immediately (so the list and notes stay in real order), then take the
+ * screenshot and attach it. The caller (content script) waits for this to resolve before
+ * removing the highlight and password masks, so the capture always sees them.
+ */
+async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>, withShot: boolean): Promise<void> {
+  const id = uid('s');
+  await updateDraft(st.draftId, (d) => ({ ...d, steps: appendStep(d.steps, { ...partial, id, idx: 0, ts: Date.now() }) }));
+  if (!withShot || !st.screenshots) return;
+  const dataUrl = await capture(st.windowId, st.tabId);
+  if (!dataUrl) return;
+  const screenshotId = uid('shot');
+  await db.putShot({ id: screenshotId, draftId: st.draftId, dataUrl, w: 0, h: 0 });
+  await updateDraft(st.draftId, (d) => ({ ...d, steps: d.steps.map((s) => (s.id === id ? { ...s, screenshotId } : s)) }));
+}
+
+export async function handlePanel(msg: PanelToSw): Promise<unknown> {
+  switch (msg.type) {
+    case 'REC_STATUS':
+      return getState();
+
+    case 'REC_START': {
+      const existing = await getState();
+      if (existing) return { error: 'A recording is already running. Stop it first.' };
+      const tab = await chrome.tabs.get(msg.tabId);
+      if (!tab.url || !/^https?:/.test(tab.url)) return { error: 'Open the website you want to record in a normal tab first.' };
+      const now = Date.now();
+      const draft: Draft = {
+        id: uid('d'),
+        projectId: msg.projectId,
+        page: msg.page,
+        feature: msg.feature,
+        title: '',
+        status: 'recording',
+        startUrl: tab.url,
+        tabId: msg.tabId,
+        steps: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.putDraft(draft);
+      try {
+        await inject(msg.tabId);
+      } catch (e) {
+        await db.deleteDraft(draft.id);
+        return { error: `Can't record this tab: ${(e as Error).message}. Allow site access on Home first.` };
+      }
+      const st: RecState = { draftId: draft.id, tabId: msg.tabId, windowId: tab.windowId, projectId: msg.projectId, checkMode: false, startedAt: now, screenshots: msg.screenshots };
+      await setState(st);
+      await chrome.tabs.update(msg.tabId, { active: true });
+      await addStep(st, { type: 'navigate', url: tab.url }, true);
+      return { draftId: draft.id };
+    }
+
+    case 'REC_STOP': {
+      const st = await getState();
+      if (!st) return null;
+      await toTab(st.tabId, { type: 'REC_STOP' });
+      await updateDraft(st.draftId, (d) => ({ ...d, status: 'review' }));
+      await setState(null);
+      return { draftId: st.draftId };
+    }
+
+    case 'REC_CHECK_MODE': {
+      const st = await getState();
+      if (!st) return null;
+      await toTab(st.tabId, { type: 'REC_CHECK_MODE', on: msg.on });
+      await setState({ ...st, checkMode: msg.on });
+      return null;
+    }
+
+    case 'REC_MANUAL': {
+      const st = await getState();
+      if (!st) return null;
+      const tab = await chrome.tabs.get(st.tabId);
+      await addStep(st, { type: 'manual', url: tab.url ?? '', instruction: msg.instruction }, true);
+      return null;
+    }
+
+    case 'REC_NOTE': {
+      const st = await getState();
+      if (!st) return null;
+      await updateDraft(st.draftId, (d) => ({ ...d, steps: renumber(attachNote(d.steps, msg.note)) }));
+      return null;
+    }
+  }
+}
+
+export async function handleContent(msg: ContentToSw, sender: chrome.runtime.MessageSender): Promise<unknown> {
+  const st = await getState();
+  if (!st || sender.tab?.id !== st.tabId || sender.id !== chrome.runtime.id) return null; // only the recorded tab counts
+  switch (msg.type) {
+    case 'REC_EVENT':
+      await addStep(st, msg.step, true);
+      return { ok: true };
+    case 'REC_READY':
+      if (st.checkMode) await toTab(st.tabId, { type: 'REC_CHECK_MODE', on: true });
+      return null;
+    case 'REC_CHECK_EXIT':
+      await setState({ ...st, checkMode: false });
+      return null;
+  }
+}
+
+/** Keep recording across page loads: re-inject after each top-level navigation. */
+export function watchNavigation(): void {
+  chrome.webNavigation.onCompleted.addListener(async (d) => {
+    if (d.frameId !== 0) return;
+    const st = await getState();
+    if (!st || d.tabId !== st.tabId) return;
+    try {
+      await inject(d.tabId);
+    } catch (e) {
+      broadcast({ type: 'REC_ERROR', message: `Recording paused on this page: ${(e as Error).message}` });
+    }
+  });
+
+  // Address-bar navigations are real steps ("Open /cart"); link clicks are already recorded as clicks.
+  chrome.webNavigation.onCommitted.addListener(async (d) => {
+    if (d.frameId !== 0) return;
+    const st = await getState();
+    if (!st || d.tabId !== st.tabId) return;
+    if (d.transitionType === 'typed' || d.transitionType === 'auto_bookmark' || d.transitionQualifiers.includes('from_address_bar')) {
+      await addStep(st, { type: 'navigate', url: d.url }, false);
+    }
+  });
+
+  chrome.tabs.onRemoved.addListener(async (tabId) => {
+    const st = await getState();
+    if (st && st.tabId === tabId) {
+      await updateDraft(st.draftId, (d) => ({ ...d, status: 'review' }));
+      await setState(null);
+      broadcast({ type: 'REC_ERROR', message: 'The recorded tab was closed. The recording was stopped and saved as a draft.' });
+    }
+  });
+}
+
+/** Alt+C from anywhere: toggle check mode on the recorded tab. */
+export async function toggleCheckFromCommand(): Promise<void> {
+  const st = await getState();
+  if (st) await handlePanel({ type: 'REC_CHECK_MODE', on: !st.checkMode });
+}

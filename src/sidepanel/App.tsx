@@ -4,6 +4,8 @@ import { ProjectsScreen } from './screens/Projects';
 import { HomeScreen } from './screens/Home';
 import { LibraryScreen } from './screens/Library';
 import { SettingsScreen } from './screens/Settings';
+import { RecordScreen } from './screens/Record';
+import { ReviewScreen } from './screens/Review';
 
 export function App() {
   return (
@@ -13,10 +15,10 @@ export function App() {
   );
 }
 
-const NAV: { key: Screen | 'record' | 'run'; icon: string; label: string; soon?: string }[] = [
+const NAV: { key: Screen | 'run'; icon: string; label: string; soon?: string; needsRepo?: boolean }[] = [
   { key: 'home', icon: '⌂', label: 'Home' },
-  { key: 'record', icon: '●', label: 'Record', soon: 'Recording arrives in M3' },
-  { key: 'library', icon: '☰', label: 'Library' },
+  { key: 'record', icon: '●', label: 'Record' },
+  { key: 'library', icon: '☰', label: 'Library', needsRepo: true },
   { key: 'run', icon: '▶', label: 'Run', soon: 'Running arrives in M5' },
   { key: 'settings', icon: '⚙', label: 'Settings' },
 ];
@@ -26,22 +28,24 @@ function Shell() {
   if (!app.ready) {
     return (
       <div className="app">
-        <div className="body muted">
-          <span className="spin" /> Loading…
-        </div>
+        <div className="body muted"><span className="spin" /> Loading…</div>
       </div>
     );
   }
 
-  const signedIn = !!app.user;
-  const body = !signedIn ? (
+  const s = app.screen;
+  const body = !app.inApp ? (
     <ConnectScreen />
-  ) : app.screen === 'projects' || !app.active ? (
-    app.screen === 'settings' ? <SettingsScreen /> : <ProjectsScreen />
-  ) : app.screen === 'library' ? (
-    <LibraryScreen />
-  ) : app.screen === 'settings' ? (
+  ) : s === 'settings' ? (
     <SettingsScreen />
+  ) : s === 'projects' || !app.active ? (
+    <ProjectsScreen />
+  ) : s === 'library' ? (
+    <LibraryScreen />
+  ) : s === 'record' ? (
+    <RecordScreen />
+  ) : s === 'review' ? (
+    <ReviewScreen />
   ) : (
     <HomeScreen />
   );
@@ -51,27 +55,31 @@ function Shell() {
       <header className="head">
         <div className="logo" aria-hidden>QF</div>
         <span className="title">QA Forge</span>
-        {signedIn && (
-          <button className="btn sm proj" onClick={() => app.go('projects')} title="Switch project">
+        {app.rec && <span className="pill bad" title="Recording in progress">● REC</span>}
+        {app.inApp && (
+          <button className="btn sm proj" onClick={() => app.go('projects')} title="Switch project" disabled={!!app.rec}>
             {app.active ? app.active.name : 'Choose project'} ▾
           </button>
         )}
       </header>
       <main className="body">{body}</main>
-      {signedIn && (
+      {app.inApp && (
         <nav className="nav" aria-label="Main">
-          {NAV.map((n) => (
-            <button
-              key={n.key}
-              title={n.soon ?? n.label}
-              disabled={!!n.soon || (!app.active && n.key !== 'settings')}
-              aria-current={app.screen === n.key ? 'page' : undefined}
-              onClick={() => app.go(n.key as Screen)}
-            >
-              <i aria-hidden>{n.icon}</i>
-              {n.label}
-            </button>
-          ))}
+          {NAV.map((n) => {
+            const blocked = !!n.soon || (!app.active && n.key !== 'settings') || (n.needsRepo && !!app.active?.local);
+            return (
+              <button
+                key={n.key}
+                title={n.soon ?? (n.needsRepo && app.active?.local ? 'Connect GitHub to use the library' : n.label)}
+                disabled={blocked}
+                aria-current={s === n.key || (n.key === 'record' && s === 'review') ? 'page' : undefined}
+                onClick={() => app.go(n.key as Screen)}
+              >
+                <i aria-hidden>{n.icon}</i>
+                {n.label}
+              </button>
+            );
+          })}
         </nav>
       )}
     </div>

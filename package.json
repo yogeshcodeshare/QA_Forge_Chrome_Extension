@@ -1,19 +1,20 @@
 {
   "name": "qa-forge-extension",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "QA Forge Chrome side-panel extension: record, document and run website tests as Playwright suites in GitHub.",
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
-    "dev": "vite build --watch --mode development",
-    "build": "tsc --noEmit && vite build",
+    "dev": "vite build -c vite.content.config.ts && vite build --watch --mode development",
+    "build": "tsc --noEmit && vite build && vite build -c vite.content.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
     "verify": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
+    "jspdf": "^3.0.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

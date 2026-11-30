@@ -76,7 +76,7 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await panel.screenshot({ path: 'test-results/shots/home.png' });
 
   // Library, by page
-  await panel.getByRole('button', { name: /Open library/ }).click();
+  await panel.getByRole('button', { name: '☰ Library' }).click();
   await expect(panel.getByRole('heading', { name: 'home (6)' })).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'checkout (1)' })).toBeVisible();
 
