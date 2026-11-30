@@ -1,0 +1,165 @@
+import { useState } from 'react';
+import { parseRepoRef } from '../../core/github';
+import { createProjectRepo, loadProjectData, repoNameFor, TEMPLATE } from '../../core/project';
+import type { Project } from '../../core/types';
+import { originPattern, requestSiteAccess } from '../../shared/storage';
+import { useApp } from '../state';
+
+export function ProjectsScreen() {
+  const app = useApp();
+  const [mode, setMode] = useState<'none' | 'add' | 'new'>(app.projects.length ? 'none' : 'add');
+
+  return (
+    <div className="stack">
+      <div className="row">
+        <h2 style={{ margin: 0 }}>Projects</h2>
+        <button className="btn sm right" onClick={() => setMode(mode === 'add' ? 'none' : 'add')}>+ Add existing</button>
+        <button className="btn sm primary" onClick={() => setMode(mode === 'new' ? 'none' : 'new')}>+ New</button>
+      </div>
+
+      {app.projects.length > 0 && (
+        <div className="list">
+          {app.projects.map((p) => (
+            <div key={p.id} className="li click" onClick={() => void app.selectProject(p.id)} role="button" tabIndex={0}
+              onKeyDown={(e) => e.key === 'Enter' && void app.selectProject(p.id)}>
+              <div className="t">
+                <b>{p.name}</b>
+                <small>{p.id} · {hostOf(p.baseUrl)}</small>
+              </div>
+              {app.active?.id === p.id && <span className="pill brand">active</span>}
+              <button className="btn sm danger" title="Remove from this list (the repo is not deleted)"
+                onClick={(e) => { e.stopPropagation(); if (confirm(`Remove "${p.name}" from QA Forge? The GitHub repo is NOT deleted.`)) void app.removeProject(p.id); }}>
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {mode === 'add' && <AddExisting />}
+      {mode === 'new' && <NewProject />}
+      {!app.projects.length && mode === 'none' && <p className="muted">No projects yet. Add an existing project repo or create a new one from the template.</p>}
+    </div>
+  );
+}
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+function AddExisting() {
+  const app = useApp();
+  const [ref, setRef] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function add() {
+    const r = parseRepoRef(ref);
+    if (!r || !app.gh) return setErr('Use owner/repo or a github.com URL.');
+    setBusy(true);
+    setErr(null);
+    try {
+      const repo = await app.gh.getRepo(r.owner, r.repo);
+      const data = await loadProjectData(app.gh, repo.owner.login, repo.name, repo.default_branch);
+      if (!data.manifest) throw new Error('This repo has no qa-forge.project.json. Create it from the QA Forge template first.');
+      const p: Project = {
+        id: repo.full_name,
+        owner: repo.owner.login,
+        repo: repo.name,
+        name: data.manifest.project.name,
+        baseUrl: data.manifest.project.baseUrl,
+        defaultBranch: repo.default_branch,
+        addedAt: Date.now(),
+      };
+      // Site access is asked from Home ("Allow site access"): Chrome only shows its
+      // prompt directly after a click, and the network calls above lose that gesture.
+      await app.addProject(p);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="box stack">
+      <b>Add an existing project repo</b>
+      <label className="f">
+        Repository
+        <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="yogeshcodeshare/Lego_QA_Forge" spellCheck={false}
+          onKeyDown={(e) => e.key === 'Enter' && void add()} />
+      </label>
+      <button className="btn primary block" disabled={busy || !ref.trim()} onClick={add}>
+        {busy ? <span className="spin" /> : 'Add project'}
+      </button>
+      {err && <div className="alert bad">{err}</div>}
+    </div>
+  );
+}
+
+function NewProject() {
+  const app = useApp();
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('https://');
+  const [homePath, setHomePath] = useState('/');
+  const [isPrivate, setPrivate] = useState(false);
+  const [repoName, setRepoName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+
+  const finalRepo = repoName.trim() || repoNameFor(name || 'project');
+  const urlOk = !!originPattern(url);
+
+  async function create() {
+    if (!app.gh || !app.user) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      // Ask for site access first: it needs the click that started this action (user gesture).
+      setStep('Asking Chrome for access to the website…');
+      await requestSiteAccess(url);
+      setStep(`Creating ${app.user.login}/${finalRepo} from the template…`);
+      const r = await createProjectRepo(app.gh, { owner: app.user.login, name: finalRepo, projectName: name.trim(), baseUrl: url.trim(), homePath, private: isPrivate });
+      setStep('Loading project…');
+      await app.addProject({
+        id: `${r.owner}/${r.repo}`,
+        owner: r.owner,
+        repo: r.repo,
+        name: name.trim(),
+        baseUrl: url.trim().replace(/\/+$/, ''),
+        defaultBranch: r.defaultBranch,
+        addedAt: Date.now(),
+      });
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+      setStep('');
+    }
+  }
+
+  return (
+    <div className="box stack">
+      <b>New project from the standard template</b>
+      <label className="f">Project name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Shop" /></label>
+      <label className="f">Website URL<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.acme.com" spellCheck={false} /></label>
+      <label className="f">Home path<input value={homePath} onChange={(e) => setHomePath(e.target.value)} /></label>
+      <label className="f">Repository name<input value={repoName} onChange={(e) => setRepoName(e.target.value)} placeholder={finalRepo} spellCheck={false} /></label>
+      <div className="seg" role="group" aria-label="Repository visibility">
+        <button aria-pressed={!isPrivate} onClick={() => setPrivate(false)}>Public (unlimited free CI)</button>
+        <button aria-pressed={isPrivate} onClick={() => setPrivate(true)}>Private (2,000 min/month)</button>
+      </div>
+      <div className="muted">Creates <b>{app.user?.login}/{finalRepo}</b> from {TEMPLATE.owner}/{TEMPLATE.repo}, writes qa-forge.project.json and removes examples/.</div>
+      <button className="btn primary block" disabled={busy || !name.trim() || !urlOk} onClick={create}>
+        {busy ? <><span className="spin" /> {step}</> : 'Create project repo'}
+      </button>
+      {!urlOk && url.length > 8 && <div className="alert warn">Use an https:// address (http only for localhost).</div>}
+      {err && <div className="alert bad">{err}</div>}
+    </div>
+  );
+}

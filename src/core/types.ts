@@ -1,0 +1,69 @@
+/** Shapes of the files in a QA Forge project repo (see QA_Forge_Std_Template). */
+
+export type Priority = 'p0' | 'p1' | 'p2';
+export type SuiteTag = 'sanity' | 'smoke' | 'regression';
+export type Automation = 'automated' | 'manual' | 'planned';
+
+export interface TestCase {
+  id: string;
+  title: string;
+  page: string;
+  feature: string;
+  priority: Priority;
+  suites: SuiteTag[];
+  automation: Automation;
+  spec?: string;
+  preconditions?: string[];
+  steps: string[];
+  expected: string;
+  testData?: Record<string, unknown>;
+  notes?: string;
+  source?: string;
+  /** Repo path the case was read from (added by the loader). */
+  path?: string;
+}
+
+export interface SuiteDef {
+  description?: string;
+  grep: string;
+}
+
+export interface SuitesFile {
+  suites: Record<string, SuiteDef>;
+}
+
+export interface ProjectManifest {
+  templateVersion?: string;
+  project: {
+    name: string;
+    description?: string;
+    baseUrl: string;
+    homePath?: string;
+    locale?: string;
+    pageLoadSlaMs?: number;
+  };
+  pages?: string[];
+  features?: string[];
+  createdBy?: string;
+}
+
+/** A project as the extension stores it locally (pointer to a repo + cached data). */
+export interface Project {
+  id: string; // "owner/repo"
+  owner: string;
+  repo: string;
+  name: string;
+  baseUrl: string;
+  defaultBranch: string;
+  addedAt: number;
+}
+
+export interface ProjectData {
+  manifest: ProjectManifest | null;
+  testCases: TestCase[];
+  suites: SuitesFile;
+  headSha: string;
+  loadedAt: number;
+  /** Files that could not be parsed: shown as warnings, never fatal. */
+  problems: string[];
+}

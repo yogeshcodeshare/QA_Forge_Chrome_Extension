@@ -1,0 +1,116 @@
+import type { Project, ProjectData } from '../core/types';
+
+/**
+ * Where things live:
+ *  - token: chrome.storage.session (cleared when Chrome closes), or local when "remember me" is on
+ *  - projects, settings, cache: chrome.storage.local
+ * Falls back to an in-memory map when chrome.storage is missing (plain browser preview / tests).
+ */
+
+const mem = new Map<string, unknown>();
+const hasChrome = typeof chrome !== 'undefined' && !!chrome.storage?.local;
+
+async function get<T>(area: 'local' | 'session', key: string): Promise<T | undefined> {
+  if (!hasChrome) return mem.get(`${area}:${key}`) as T | undefined;
+  const store = area === 'session' && chrome.storage.session ? chrome.storage.session : chrome.storage.local;
+  return (await store.get(key))[key] as T | undefined;
+}
+
+async function set(area: 'local' | 'session', key: string, value: unknown): Promise<void> {
+  if (!hasChrome) {
+    mem.set(`${area}:${key}`, value);
+    return;
+  }
+  const store = area === 'session' && chrome.storage.session ? chrome.storage.session : chrome.storage.local;
+  await store.set({ [key]: value });
+}
+
+async function remove(area: 'local' | 'session', key: string): Promise<void> {
+  if (!hasChrome) {
+    mem.delete(`${area}:${key}`);
+    return;
+  }
+  const store = area === 'session' && chrome.storage.session ? chrome.storage.session : chrome.storage.local;
+  await store.remove(key);
+}
+
+export interface Settings {
+  oauthClientId: string;
+  rememberToken: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = { oauthClientId: '', rememberToken: false };
+
+export const storage = {
+  async getToken(): Promise<string | undefined> {
+    return (await get<string>('session', 'ghToken')) ?? (await get<string>('local', 'ghToken'));
+  },
+  async setToken(token: string, remember: boolean): Promise<void> {
+    await set('session', 'ghToken', token);
+    if (remember) await set('local', 'ghToken', token);
+    else await remove('local', 'ghToken');
+  },
+  async clearToken(): Promise<void> {
+    await remove('session', 'ghToken');
+    await remove('local', 'ghToken');
+  },
+
+  async getSettings(): Promise<Settings> {
+    return { ...DEFAULT_SETTINGS, ...((await get<Settings>('local', 'settings')) ?? {}) };
+  },
+  async setSettings(s: Settings): Promise<void> {
+    await set('local', 'settings', s);
+  },
+
+  async getProjects(): Promise<Project[]> {
+    return (await get<Project[]>('local', 'projects')) ?? [];
+  },
+  async saveProject(p: Project): Promise<void> {
+    const list = (await this.getProjects()).filter((x) => x.id !== p.id);
+    await set('local', 'projects', [...list, p]);
+  },
+  async removeProject(id: string): Promise<void> {
+    await set('local', 'projects', (await this.getProjects()).filter((x) => x.id !== id));
+    await remove('local', `cache:${id}`);
+  },
+
+  async getActiveProjectId(): Promise<string | undefined> {
+    return get<string>('local', 'activeProject');
+  },
+  async setActiveProjectId(id: string | undefined): Promise<void> {
+    if (id) await set('local', 'activeProject', id);
+    else await remove('local', 'activeProject');
+  },
+
+  async getCache(id: string): Promise<ProjectData | undefined> {
+    return get<ProjectData>('local', `cache:${id}`);
+  },
+  async setCache(id: string, data: ProjectData): Promise<void> {
+    await set('local', `cache:${id}`, data);
+  },
+};
+
+/** Ask Chrome for access to the project's website (per-project, never at install). */
+export async function requestSiteAccess(baseUrl: string): Promise<boolean> {
+  if (typeof chrome === 'undefined' || !chrome.permissions) return false;
+  const origin = originPattern(baseUrl);
+  if (!origin) return false;
+  if (await chrome.permissions.contains({ origins: [origin] })) return true;
+  return chrome.permissions.request({ origins: [origin] });
+}
+
+export async function hasSiteAccess(baseUrl: string): Promise<boolean> {
+  if (typeof chrome === 'undefined' || !chrome.permissions) return false;
+  const origin = originPattern(baseUrl);
+  return origin ? chrome.permissions.contains({ origins: [origin] }) : false;
+}
+
+export function originPattern(baseUrl: string): string | null {
+  try {
+    const u = new URL(baseUrl);
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname))) return null;
+    return `${u.protocol}//${u.hostname}/*`;
+  } catch {
+    return null;
+  }
+}
