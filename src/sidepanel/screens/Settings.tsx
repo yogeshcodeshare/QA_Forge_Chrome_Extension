@@ -11,6 +11,12 @@ export function SettingsScreen() {
       <h2>Settings</h2>
       <div className="box stack">
         <b>GitHub</b>
+        {!app.user && (
+          <div className="stack">
+            <div className="muted">Not connected: you're using QA Forge without GitHub (record &amp; document). Your recordings stay when you connect.</div>
+            <button className="btn primary block" onClick={() => void app.signOut()}>Connect GitHub</button>
+          </div>
+        )}
         {app.user && (
           <div className="row">
             <img className="avatar" src={app.user.avatar_url} alt="" />

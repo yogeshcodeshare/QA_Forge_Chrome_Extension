@@ -82,6 +82,19 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
     y += 12;
   }
 
+  // What the tester said (full transcript): the intent behind the steps, in their own words.
+  if (draft.transcript?.length) {
+    ensure(40);
+    y += 6;
+    text("What the tester said while recording", 14, { bold: true });
+    for (const t of draft.transcript) {
+      const s = Math.round(t.atMs / 1000);
+      const stamp = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}${t.stepIdx ? ` (after step ${t.stepIdx})` : ''}`;
+      text(stamp, 9, { color: [107, 117, 132] });
+      text(t.text, 11, { indent: 10 });
+    }
+  }
+
   // Footer with page numbers
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {

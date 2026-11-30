@@ -44,6 +44,12 @@ declare global {
   let checkMode = false;
   let hoverEl: Element | null = null;
   const inputTimers = new Map<Element, number>();
+  // Fields the user really typed/pasted into. Browser autofill (saved logins) fills fields
+  // without any key press; those values must never become recorded steps.
+  const userEdited = new WeakSet<Element>();
+  const markEdited = (e: Event): void => {
+    if (e.isTrusted && e.target instanceof Element) userEdited.add(e.target);
+  };
   const masks: HTMLElement[] = [];
 
   const send = (msg: ContentToSw): Promise<unknown> => chrome.runtime.sendMessage(msg).catch(() => undefined);
@@ -108,8 +114,24 @@ declare global {
     if (tag === 'SELECT' || (tag === 'INPUT' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes(type)) || tag === 'TEXTAREA') return;
     if (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) return; // handled in onChange
     if (tag === 'LABEL' && (el as HTMLLabelElement).control) return;
+    // Clicking plain content (text, an image that isn't a link) while reading a page is not an
+    // action. Only record it if the page treats it as clickable (pointer cursor / click handler).
+    if (!isInteractive(el) && !isClickable(el)) return;
     const { primary, fallbacks } = buildLocators(el);
     void record({ type: 'click', ...base(), locator: primary, fallbacks }, el);
+  }
+
+  /** Links, buttons, form controls and ARIA widgets are always real actions. */
+  function isInteractive(el: Element): boolean {
+    return el.matches('a[href],button,input,select,textarea,label,summary,[role="button"],[role="link"],[role="checkbox"],[role="tab"],[role="menuitem"],[role="option"],[contenteditable="true"]');
+  }
+
+  function isClickable(el: Element): boolean {
+    if (el.hasAttribute('onclick') || el.getAttribute('tabindex') === '0') return true;
+    for (let cur: Element | null = el; cur && cur !== document.body; cur = cur.parentElement) {
+      if (getComputedStyle(cur).cursor === 'pointer') return true;
+    }
+    return false;
   }
 
   function onInput(e: Event): void {
@@ -117,6 +139,9 @@ declare global {
     const el = e.target as HTMLInputElement | HTMLTextAreaElement;
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
     if (el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)) return;
+    if (!userEdited.has(el)) return; // autofill / script, not the user
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return; // hidden field (e.g. a closed login pop-up)
     // Debounce typing: one "fill" step with the final value.
     window.clearTimeout(inputTimers.get(el));
     inputTimers.set(el, window.setTimeout(() => flushFill(el), 600));
@@ -147,6 +172,7 @@ declare global {
 
   function onKeyDown(e: KeyboardEvent): void {
     if (ours(e) || !e.isTrusted) return;
+    if (!['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'Escape'].includes(e.key)) markEdited(e);
     if (checkMode && e.key === 'Escape') return setCheckMode(false, true);
     if (checkMode) return;
     const el = e.target as Element;
@@ -229,6 +255,24 @@ declare global {
     (menu.querySelector('button') as HTMLButtonElement)?.focus();
   }
 
+  /** What kind of page this is, for the automatic "Lands on …" step after a navigation. */
+  function describePage(): { kind: string; heading: string; title: string } {
+    const cls = document.body?.className ?? '';
+    const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '').join(' ');
+    const og = document.querySelector('meta[property="og:type"]')?.getAttribute('content') ?? '';
+    const kind = /catalog-product-view|product-page|pdp/.test(cls) || og === 'product' || /"@type"\s*:\s*"Product"/.test(ld)
+      ? 'product'
+      : /catalogsearch|search-results/.test(cls) || /\/search\//.test(location.pathname)
+        ? 'search results'
+        : /catalog-category-view|category-page|plp/.test(cls)
+          ? 'category'
+          : /cms-index-index|home-page/.test(cls)
+            ? 'home'
+            : 'page';
+    const h1 = (document.querySelector('h1') as HTMLElement | null)?.innerText?.replace(/\s+/g, ' ').trim() ?? '';
+    return { kind, heading: h1.slice(0, 120), title: document.title.slice(0, 120) };
+  }
+
   const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
   // ---- wiring ----
@@ -238,6 +282,7 @@ declare global {
   addEventListener('change', onChange, opts);
   addEventListener('keydown', onKeyDown, opts);
   addEventListener('mousemove', onMove, opts);
+  for (const t of ['paste', 'cut', 'drop', 'compositionend']) addEventListener(t, markEdited, opts);
   // Flush pending typing before the page unloads (e.g. a link click right after typing).
   addEventListener('pagehide', () => [...inputTimers.keys()].forEach((el) => flushFill(el as HTMLInputElement)), opts);
 
@@ -260,5 +305,5 @@ declare global {
   }
 
   window.__qaForgeRecorder = { stop };
-  void send({ type: 'REC_READY', url: location.href });
+  void send({ type: 'REC_READY', url: location.href, page: describePage() });
 })();

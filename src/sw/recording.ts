@@ -153,7 +153,12 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
     case 'REC_NOTE': {
       const st = await getState();
       if (!st) return null;
-      await updateDraft(st.draftId, (d) => ({ ...d, steps: renumber(attachNote(d.steps, msg.note)) }));
+      // Keep the full narration (transcript) and also attach it to the latest step.
+      await updateDraft(st.draftId, (d) => ({
+        ...d,
+        steps: renumber(attachNote(d.steps, msg.note)),
+        transcript: [...(d.transcript ?? []), { atMs: Date.now() - st.startedAt, text: msg.note.trim(), stepIdx: d.steps.at(-1)?.idx }],
+      }));
       return null;
     }
   }
@@ -166,9 +171,18 @@ export async function handleContent(msg: ContentToSw, sender: chrome.runtime.Mes
     case 'REC_EVENT':
       await addStep(st, msg.step, true);
       return { ok: true };
-    case 'REC_READY':
+    case 'REC_READY': {
       if (st.checkMode) await toTab(st.tabId, { type: 'REC_CHECK_MODE', on: true });
+      // A click or Enter opened a new page: record where it landed (with a screenshot), so the
+      // document reads "Click 'Adults gifts' → Lands on category page 'ADULTS GIFTS'".
+      const d = await db.getDraft(st.draftId);
+      const last = d?.steps.filter((x) => x.type !== 'note').at(-1);
+      const strip = (u: string): string => u.split('#')[0];
+      if (last && ['click', 'press'].includes(last.type) && strip(msg.url) !== strip(last.url)) {
+        await addStep(st, { type: 'landed', url: msg.url, value: msg.page?.heading || undefined, pageKind: msg.page?.kind }, true);
+      }
       return null;
+    }
     case 'REC_CHECK_EXIT':
       await setState({ ...st, checkMode: false });
       return null;

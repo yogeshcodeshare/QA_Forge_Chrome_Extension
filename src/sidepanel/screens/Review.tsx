@@ -106,6 +106,20 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
         ))}
       </ol>
 
+      {!!draft.transcript?.length && (
+        <section aria-label="Transcript">
+          <h3>What you said while recording</h3>
+          <ol className="transcript">
+            {draft.transcript.map((t, i) => (
+              <li key={i}>
+                <span className="muted">{fmtTime(t.atMs)}{t.stepIdx ? ` · after step ${t.stepIdx}` : ''}</span>
+                <div>{t.text}</div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+
       <div className="row">
         <button className="btn primary grow" onClick={exportPdf} disabled={busy || !draft.steps.length}>{busy ? <span className="spin" /> : '⬇ Export PDF'}</button>
         <button className="btn danger" onClick={async () => { if (confirm('Delete this recording and its screenshots?')) { await db.deleteDraft(draft.id); app.go('home'); } }}>Delete</button>
@@ -301,5 +315,10 @@ function FileRow({ f, open, onOpen }: { f: GeneratedFile; open: boolean; onOpen:
     </div>
   );
 }
+
+const fmtTime = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
 
 const fileSafe = (s: string): string => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'recording';

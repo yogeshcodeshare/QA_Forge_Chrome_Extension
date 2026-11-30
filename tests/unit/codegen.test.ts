@@ -67,7 +67,7 @@ describe('code generator', () => {
     expect(spec).toContain('await L.enterKeywordOrItemCombobox(page).fill(d.enterKeywordOrItem);');
     expect(spec).toContain('    // search box in the header');
     expect(spec).toContain("await L.enterKeywordOrItemCombobox(page).press('Enter');");
-    expect(spec).toContain("await expect(page).toHaveURL(new RegExp('/saudi\\\\-en/search/'));".replace('\\\\-', '-'));
+    expect(spec).toContain("await expect(page).toHaveURL(new RegExp('/saudi-en/search/'));");
     expect(spec).toContain("await expect(L.searchResultsForRetroCameraHeading(page)).toContainText('Retro Camera');");
     expect(spec).not.toMatch(/waitForTimeout|force: true/);
 
@@ -159,5 +159,20 @@ describe('save to GitHub', () => {
     expect(state.repos['tester/Lego_QA_Forge'].commits).toHaveLength(1); // main unchanged
     expect(state.pulls?.[0]).toMatchObject({ title: 'TC-SEARCH-004 Search by product name shows results', base: 'main' });
     expect(state.pulls?.[0].body).toContain('`tests/search/tc-search-004.spec.ts`');
+  });
+});
+
+describe('landed steps', () => {
+  it('turn into URL + heading checks', () => {
+    const d: Draft = { ...legoSearchDraft, steps: [st({ type: 'navigate' }), st({ type: 'click', locator: role('link', 'Adults gifts') }), st({ type: 'landed', url: `${BASE}/saudi-en/adults-gifts`, value: 'ADULTS GIFTS', pageKind: 'category' })] };
+    const spec = generate(d, draftToTestCase(d, legoMeta, 'TC-HOME-007'), BASE).files.find((f) => f.kind === 'spec')!.content;
+    expect(spec).toContain(`await visualStep(page, 'Lands on category page "ADULTS GIFTS"', async () => {`);
+    // The generated pattern must match the landing URL (also with a query string), but not a longer path.
+    const urlLine = spec.split('\n').find((l) => l.includes('toHaveURL('))!;
+    const pattern = new Function(`return ${urlLine.match(/new RegExp\((.*)\)\);/)![1]}`)() as string;
+    expect(new RegExp(pattern).test('https://lego.saudiblocks.com/saudi-en/adults-gifts?p=2')).toBe(true);
+    expect(new RegExp(pattern).test('https://lego.saudiblocks.com/saudi-en/adults-gifts')).toBe(true);
+    expect(new RegExp(pattern).test('https://lego.saudiblocks.com/saudi-en/adults-gifts-sale')).toBe(false);
+    expect(spec).toContain("await expect(page.locator('h1').first()).toContainText('ADULTS GIFTS', { ignoreCase: true });");
   });
 });

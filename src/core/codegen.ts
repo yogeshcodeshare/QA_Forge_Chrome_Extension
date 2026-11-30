@@ -227,6 +227,19 @@ export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: Repo
           default:
             return `await expect(${loc}).toBeVisible();`;
         }
+      case 'landed': {
+        const path = (() => {
+          try {
+            return new URL(s.url).pathname;
+          } catch {
+            return s.url;
+          }
+        })();
+        // Path must end there: "/adults-gifts" or "/adults-gifts?p=2", not "/adults-gifts-sale".
+        const url = `await expect(page).toHaveURL(new RegExp(${str(escapeRegex(path) + '(\\?|#|$)')}));`;
+        return s.value ? `${url}
+      await expect(page.locator('h1').first()).toContainText(${str(s.value)}, { ignoreCase: true });` : url;
+      }
       case 'note':
       case 'manual':
         return null;

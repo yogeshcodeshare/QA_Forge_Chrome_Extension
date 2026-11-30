@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { requestDeviceCode, waitForToken, type DeviceCode } from '../../core/deviceFlow';
 import { useApp } from '../state';
 
+const EXT_REPO = 'https://github.com/yogeshcodeshare/QA_Forge_Chrome_Extension';
+
 /**
- * Two ways to connect GitHub:
- *  1. Device flow (recommended): needs the Client ID of a GitHub OAuth App with Device Flow enabled.
- *  2. Token: the user pastes a fine-grained personal access token they created themselves.
+ * Sign-in screen. Explains WHEN GitHub is needed, then offers two ways to connect, each with a
+ * step-by-step guide:
+ *  - Access token (fine-grained PAT): quickest, recommended for one person.
+ *  - GitHub device code: needs a one-time OAuth App (Client ID only, no secret); best for a team.
  */
 export function ConnectScreen() {
   const app = useApp();
-  const [mode, setMode] = useState<'device' | 'token'>(app.settings.oauthClientId ? 'device' : 'token');
+  const [mode, setMode] = useState<'token' | 'device'>(app.settings.oauthClientId ? 'device' : 'token');
   const [clientId, setClientId] = useState(app.settings.oauthClientId);
   const [remember, setRemember] = useState(app.settings.rememberToken);
   const [code, setCode] = useState<DeviceCode | null>(null);
@@ -58,49 +61,51 @@ export function ConnectScreen() {
         Record, document and run website tests as <b>Playwright</b> suites stored in <b>your own GitHub</b>. There is no QA Forge server.
       </p>
 
+      <WhenGitHub onLocal={() => void app.useLocalOnly()} />
+
       <div className="seg" role="group" aria-label="Sign-in method">
-        <button aria-pressed={mode === 'device'} onClick={() => setMode('device')}>GitHub device code</button>
-        <button aria-pressed={mode === 'token'} onClick={() => setMode('token')}>Access token</button>
+        <button aria-pressed={mode === 'token'} onClick={() => setMode('token')}>Access token (quickest)</button>
+        <button aria-pressed={mode === 'device'} onClick={() => setMode('device')}>GitHub sign-in code</button>
       </div>
 
-      {mode === 'device' ? (
-        code ? (
-          <div className="box stack">
-            <b>Enter this code on GitHub</b>
-            <div className="code" aria-label="Device code">{code.user_code}</div>
-            <div className="row">
-              <button className="btn primary grow" onClick={() => { void navigator.clipboard?.writeText(code.user_code); window.open(code.verification_uri, '_blank'); }}>
-                Copy code & open GitHub
-              </button>
-              <button className="btn" onClick={() => abort.current?.abort()}>Cancel</button>
-            </div>
-            <div className="muted"><span className="spin" /> Waiting for you to approve on GitHub…</div>
-          </div>
-        ) : (
-          <div className="box stack">
-            <label className="f">
-              OAuth App Client ID
-              <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Ov23li…" spellCheck={false} />
-            </label>
-            <div className="muted">
-              One-time setup: GitHub → Settings → Developer settings → OAuth Apps → New, then tick <b>Enable Device Flow</b>. Only the Client ID is needed (no secret).
-            </div>
-            <button className="btn primary block" disabled={busy || !clientId.trim()} onClick={startDevice}>
-              {busy ? <span className="spin" /> : 'Get sign-in code'}
-            </button>
-          </div>
-        )
-      ) : (
+      {mode === 'token' ? (
         <div className="box stack">
+          <TokenGuide />
           <label className="f">
-            Personal access token
+            Paste your token
             <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_…" autoComplete="off" spellCheck={false} />
           </label>
-          <div className="muted">
-            Create a <b>fine-grained token</b> on GitHub limited to your test repos, with: Contents (read and write), Actions (read and write), Metadata (read). For "New project" it also needs Administration (write). You paste it here yourself; QA Forge never sends it anywhere except api.github.com.
-          </div>
           <button className="btn primary block" disabled={busy || token.trim().length < 20} onClick={useToken}>
             {busy ? <span className="spin" /> : 'Connect'}
+          </button>
+          <div className="muted">🔒 The token stays in this browser and is only sent to api.github.com.</div>
+        </div>
+      ) : code ? (
+        <div className="box stack">
+          <b>Step 2: enter this code on GitHub</b>
+          <div className="code" aria-label="Device code">{code.user_code}</div>
+          <div className="row">
+            <button className="btn primary grow" onClick={() => { void navigator.clipboard?.writeText(code.user_code); window.open(code.verification_uri, '_blank'); }}>
+              Copy code & open GitHub
+            </button>
+            <button className="btn" onClick={() => abort.current?.abort()}>Cancel</button>
+          </div>
+          <ol className="muted" style={{ margin: 0, paddingLeft: 18 }}>
+            <li>Paste the code on the GitHub page and press <b>Continue</b>.</li>
+            <li>Press <b>Authorize</b>. QA Forge asks for <code>repo</code> and <code>workflow</code>.</li>
+            <li>Come back here: this screen moves on by itself.</li>
+          </ol>
+          <div className="muted"><span className="spin" /> Waiting for you to approve on GitHub…</div>
+        </div>
+      ) : (
+        <div className="box stack">
+          <OAuthGuide />
+          <label className="f">
+            OAuth App Client ID
+            <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Ov23li…" spellCheck={false} />
+          </label>
+          <button className="btn primary block" disabled={busy || !clientId.trim()} onClick={startDevice}>
+            {busy ? <span className="spin" /> : 'Get sign-in code'}
           </button>
         </div>
       )}
@@ -111,12 +116,72 @@ export function ConnectScreen() {
       </label>
 
       {err && <div className="alert bad" role="alert">{err}</div>}
-      <div className="alert info">🔒 No website access is granted at install. Each project asks Chrome for access to its own site only.</div>
-      <div className="box stack">
-        <b>Just want to try it?</b>
-        <div className="muted">Use QA Forge without GitHub: record flows, get a step document with screenshots and export a PDF. Connect GitHub later to save test cases and run suites.</div>
-        <button className="btn block" onClick={() => void app.useLocalOnly()}>Continue without GitHub</button>
-      </div>
     </div>
+  );
+}
+
+/** When do I need GitHub? Recording alone doesn't. */
+function WhenGitHub({ onLocal }: { onLocal: () => void }) {
+  return (
+    <div className="box stack" aria-label="When to connect GitHub">
+      <b>Do I need GitHub?</b>
+      <div className="perm">
+        <span>Record a flow, step document with screenshots, PDF, replay in the tab</span><span className="pill ok">no</span>
+        <span>Save test cases + Playwright code, library, suites</span><span className="pill brand">yes</span>
+        <span>Run suites in GitHub Actions or on this PC, reports, history</span><span className="pill brand">yes</span>
+      </div>
+      <button className="btn block" onClick={onLocal}>Start without GitHub (record &amp; document only)</button>
+      <div className="muted">You can connect GitHub later in Settings; your recordings stay.</div>
+    </div>
+  );
+}
+
+function TokenGuide() {
+  return (
+    <details className="guide" open>
+      <summary>How to create the access token (2 minutes)</summary>
+      <ol>
+        <li>
+          Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">GitHub → New fine-grained token</a> (sign in if asked).
+        </li>
+        <li><b>Token name</b>: <code>QA Forge</code> · <b>Expiration</b>: 90 days (you'll make a new one then).</li>
+        <li><b>Resource owner</b>: your account (or the organisation that owns the test repos).</li>
+        <li>
+          <b>Repository access</b>: <i>Only select repositories</i>, then pick your project repos (e.g. <code>Lego_QA_Forge</code>).
+          To let QA Forge <b>create new project repos</b>, choose <i>All repositories</i> instead.
+        </li>
+        <li>
+          <b>Permissions → Repository permissions</b>, set:
+          <div className="perm">
+            <span>Contents</span><b>Read and write</b>
+            <span>Actions</span><b>Read and write</b>
+            <span>Pull requests</span><b>Read and write</b>
+            <span>Workflows</span><b>Read and write</b>
+            <span>Administration (only for "New project")</span><b>Read and write</b>
+            <span>Metadata</span><b>Read (automatic)</b>
+          </div>
+        </li>
+        <li>Press <b>Generate token</b>, copy it (starts with <code>github_pat_</code>) and paste it below. GitHub shows it only once.</li>
+      </ol>
+    </details>
+  );
+}
+
+function OAuthGuide() {
+  return (
+    <details className="guide" open>
+      <summary>Step 1: one-time OAuth App setup (for a team)</summary>
+      <ol>
+        <li>
+          Open <a href="https://github.com/settings/applications/new" target="_blank" rel="noreferrer">GitHub → Register a new OAuth app</a> (for an organisation: its Settings → Developer settings → OAuth Apps).
+        </li>
+        <li>
+          <b>Application name</b>: <code>QA Forge</code> · <b>Homepage URL</b> and <b>Authorization callback URL</b>: <code>{EXT_REPO}</code> (the callback isn't used, but GitHub requires one).
+        </li>
+        <li>Press <b>Register application</b>, then tick <b>Enable Device Flow</b> and press <b>Update application</b>.</li>
+        <li>Copy the <b>Client ID</b> (starts with <code>Ov23</code>) and paste it below. No client secret is needed; never paste a secret here.</li>
+        <li>Share the Client ID with your team: everyone signs in with their own GitHub account.</li>
+      </ol>
+    </details>
   );
 }

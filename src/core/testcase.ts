@@ -11,6 +11,7 @@ export interface CaseMeta {
   preconditions: string[];
 }
 
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 /** Next free id for a page: TC-HOME-007 when TC-HOME-001…006 exist. */
@@ -26,11 +27,12 @@ export function suggestMeta(d: Draft): Pick<CaseMeta, 'title' | 'expected'> {
   const asserts = d.steps.filter((s) => s.type === 'assert');
   const notes = d.steps.map((s) => s.note).filter(Boolean) as string[];
   const lastAction = actions[actions.length - 1];
-  const title =
-    d.title ||
-    (lastAction ? describeStep(lastAction).replace(/^(Click|Type|Select|Press)\s+/, (m) => m) : `Check ${pathOf(d.startUrl)}`).slice(0, 70);
-  const expected = asserts.length
-    ? asserts.map((a) => describeStep(a).replace(/^Check:\s*/, '')).join('; ')
+  // A readable default: "Banners on the home page" beats "Click link 'store logo'". The tester edits it.
+  const named = d.feature && d.feature !== 'general' ? `${cap(d.feature)} on the ${d.page} page` : '';
+  const title = (d.title || named || (lastAction ? describeStep(lastAction) : `Check ${pathOf(d.startUrl)}`)).slice(0, 70);
+  const landed = d.steps.filter((s) => s.type === 'landed');
+  const expected = asserts.length || landed.length
+    ? [...landed.map((l) => describeStep(l).replace(/^Lands/, 'lands')), ...asserts.map((a) => describeStep(a).replace(/^Check:\s*/, ''))].join('; ')
     : notes[notes.length - 1] ?? '';
   return { title, expected };
 }

@@ -15,7 +15,7 @@ export interface Locator {
 
 export type CheckKind = 'visible' | 'hasText' | 'containsText' | 'hasValue' | 'urlContains' | 'count';
 
-export type StepType = 'navigate' | 'click' | 'fill' | 'select' | 'check' | 'uncheck' | 'press' | 'assert' | 'manual' | 'note';
+export type StepType = 'navigate' | 'click' | 'fill' | 'select' | 'check' | 'uncheck' | 'press' | 'assert' | 'manual' | 'note' | 'landed';
 
 export interface Step {
   id: string;
@@ -31,6 +31,8 @@ export interface Step {
   check?: CheckKind;
   /** Voice or typed note from the tester. */
   note?: string;
+  /** After a click/Enter that opened a new page: what kind of page it is (category, product…). */
+  pageKind?: string;
   /** Free text for manual steps ("Enter the OTP"). */
   instruction?: string;
   screenshotId?: string;
@@ -59,6 +61,8 @@ export interface Draft {
     expected: string;
     preconditions: string[];
   };
+  /** Everything the tester said (voice) or typed as a note, in order, with the time since recording started. */
+  transcript?: { atMs: number; text: string; stepIdx?: number }[];
   /** Where this recording was saved in GitHub. */
   saved?: { id: string; mode: 'commit' | 'pr'; commitSha: string; prUrl?: string; files: string[]; at: number };
 }
@@ -122,6 +126,8 @@ export function describeStep(s: Step): string {
       return `Manual: ${s.instruction ?? 'tester action'}`;
     case 'note':
       return `Note: ${s.note ?? ''}`;
+    case 'landed':
+      return `Lands on ${s.pageKind && s.pageKind !== 'page' ? `${s.pageKind} page` : 'page'} ${s.value ? q(s.value) : pathOf(s.url)}`;
   }
 }
 

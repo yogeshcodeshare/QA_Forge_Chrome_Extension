@@ -150,6 +150,17 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
       return 'pause';
     case 'note':
       return null;
+    case 'landed': {
+      const path = new URL(s.url).pathname;
+      const end = Date.now() + STEP_TIMEOUT;
+      while (Date.now() < end) {
+        const t = await chrome.tabs.get(tabId);
+        if (t.url && new URL(t.url).pathname === path) return null;
+        await sleep(200);
+      }
+      const now = (await chrome.tabs.get(tabId)).url ?? '';
+      return `expected to land on ${path}, but the page is ${now ? new URL(now).pathname : 'unknown'}`;
+    }
   }
 }
 

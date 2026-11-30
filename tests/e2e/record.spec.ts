@@ -22,10 +22,11 @@ const PAGES: Record<string, string | (() => string)> = {
       <a href="/offers" class="cta">Shop now</a>
       <label>Store <select id="store"><option>Riyadh</option><option>Makkah Mall</option></select></label>
       <label>Password <input type="password" id="pw"></label>
+      <form id="login"><label>Email Address <input type="email" id="email"></label></form>
       <ul><li>Game Boy <button>Add to Cart</button></li><li>Retro Camera <button>Add to Cart</button></li></ul>
     </main></body></html>`,
   '/offers': () => `<!doctype html><html lang="en"><head><title>Offers</title></head><body style="font-family:sans-serif">
-    <main><h1>${OFFERS_TITLE}</h1><p>Up to 30% off</p></main></body></html>`,
+    <main><h1>${OFFERS_TITLE}</h1><p>Up to 30% off</p><a href="/">Back to home</a></main></body></html>`,
 };
 
 type Fx = { context: BrowserContext; extId: string; panel: Page; site: Page };
@@ -76,7 +77,7 @@ const test = base.extend<Fx>({
 
 test('local-only: record a flow → steps with screenshots → document, PDF and test case', async ({ panel, site }) => {
   // Local-only mode + local project (no GitHub).
-  await panel.getByRole('button', { name: 'Continue without GitHub' }).click();
+  await panel.getByRole('button', { name: /Start without GitHub/ }).click();
   await panel.getByLabel('Project name').fill('Demo Shop');
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
@@ -101,8 +102,12 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   // Keyboard, like a real user: selectOption() fires synthetic events, which the recorder ignores on purpose.
   await site.getByLabel('Store').focus();
   await site.keyboard.press('ArrowDown');
-  await site.getByLabel('Password').fill('secret-123');
+  await site.getByLabel('Password').pressSequentially('secret-123', { delay: 10 });
   await site.getByLabel('Password').blur();
+  // Like Chrome's password autofill: value changes without any key press → must not become a step.
+  await site.getByLabel('Email Address').fill('lego.yogesh1@mailinator.com');
+  // Reading the page: clicking plain text is not an action.
+  await site.getByRole('heading', { name: 'Holiday picks' }).click();
   await site.getByRole('listitem').filter({ hasText: 'Retro Camera' }).getByRole('button', { name: 'Add to Cart' }).click();
 
   // Note + manual step from the panel.
@@ -136,6 +141,9 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await expect(cart).toContainText('No unique, stable locator');
   await expect(steps.filter({ hasText: 'Manual: Enter the OTP' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Click link "Shop now"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'Lands on page "Brick Friday offers"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: 'mailinator' })).toHaveCount(0); // autofill ignored
+  await expect(steps.filter({ hasText: 'Holiday picks' })).toHaveCount(0); // reading clicks ignored
   await expect(steps.filter({ hasText: 'Check: heading "Brick Friday offers" is visible' })).toHaveCount(1);
   await panel.screenshot({ path: 'test-results/shots/recording.png' });
 
@@ -143,7 +151,9 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await panel.getByRole('button', { name: '■ Stop & review' }).click();
   await expect(panel.getByRole('tab', { name: 'Document' })).toBeVisible();
   const docSteps = panel.getByTestId('doc-step');
-  await expect(docSteps).toHaveCount(10);
+  await expect(docSteps).toHaveCount(11);
+  // Full narration is kept as a transcript.
+  await expect(panel.getByRole('region', { name: 'Transcript' }).or(panel.getByLabel('Transcript'))).toContainText('second product, ambiguous button');
   // Steps done while the website tab was in front have a screenshot (images load from IndexedDB).
   // The manual step was added while the panel page was in front, so it has none, by design.
   await expect.poll(() => panel.locator('.doc img.shot').count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(8);
@@ -177,7 +187,7 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
 });
 
 test('recording keeps going across page loads and stops cleanly when the tab closes', async ({ panel, site, context }) => {
-  await panel.getByRole('button', { name: 'Continue without GitHub' }).click();
+  await panel.getByRole('button', { name: /Start without GitHub/ }).click();
   await panel.getByLabel('Project name').fill('Demo');
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
@@ -189,9 +199,10 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await site.getByRole('link', { name: 'Shop now' }).click();
   await expect(site).toHaveURL(`${DEMO}/offers`);
   // After the page load the recorder is re-injected: clicks on the new page are still recorded.
+  await expect(panel.getByTestId('step').filter({ hasText: 'Lands on page' })).toHaveCount(1);
   await expect(async () => {
-    await site.getByText('Up to 30% off').click();
-    await expect(panel.getByTestId('step').filter({ hasText: 'Up to 30% off' })).toHaveCount(1, { timeout: 1500 });
+    await site.getByRole('link', { name: 'Back to home' }).click();
+    await expect(panel.getByTestId('step').filter({ hasText: 'Back to home' })).toHaveCount(1, { timeout: 1500 });
   }).toPass({ timeout: 15_000 });
 
   await site.close();
@@ -216,8 +227,8 @@ test('GitHub project: record → generated code preview → save to main', async
     await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) }); // binary-safe (artifact zips)
   });
 
-  await panel.getByRole('button', { name: 'Access token' }).click();
-  await panel.getByLabel('Personal access token').fill(state.token);
+  await panel.getByRole('button', { name: /Access token/ }).click();
+  await panel.getByLabel('Paste your token').fill(state.token);
   await panel.getByRole('button', { name: 'Connect', exact: true }).click();
   await panel.getByLabel('Repository').fill('tester/demo-tests');
   await panel.getByRole('button', { name: 'Add project' }).click();
@@ -270,7 +281,7 @@ test('GitHub project: record → generated code preview → save to main', async
 });
 
 test('Live replay: runs the recording in the tab, pauses for a manual step, then catches a changed page', async ({ panel, site }) => {
-  await panel.getByRole('button', { name: 'Continue without GitHub' }).click();
+  await panel.getByRole('button', { name: /Start without GitHub/ }).click();
   await panel.getByLabel('Project name').fill('Demo Shop');
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();

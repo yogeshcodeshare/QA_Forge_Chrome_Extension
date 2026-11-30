@@ -21,7 +21,7 @@ export type PanelToSw =
 // recorder (content script) → service worker
 export type ContentToSw =
   | { type: 'REC_EVENT'; step: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>; rect?: Rect }
-  | { type: 'REC_READY'; url: string }
+  | { type: 'REC_READY'; url: string; page?: { kind: string; heading: string; title: string } }
   | { type: 'REC_CHECK_EXIT' };
 
 // service worker → recorder

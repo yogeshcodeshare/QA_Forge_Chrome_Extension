@@ -49,13 +49,14 @@ const test = base.extend<Fixtures>({
 });
 
 async function connect(panel: Page, token: string): Promise<void> {
-  await panel.getByRole('button', { name: 'Access token' }).click();
-  await panel.getByLabel('Personal access token').fill(token);
+  await panel.getByRole('button', { name: /Access token/ }).click();
+  await panel.getByLabel('Paste your token').fill(token);
   await panel.getByRole('button', { name: 'Connect', exact: true }).click();
 }
 
 test('rejects a bad token with a clear message', async ({ panel }) => {
   await expect(panel.getByRole('heading', { name: 'Welcome to QA Forge' })).toBeVisible();
+  await panel.screenshot({ path: 'test-results/shots/connect.png', fullPage: true });
   await connect(panel, 'definitely-not-a-valid-token-123');
   await expect(panel.getByRole('alert')).toContainText('That token did not work');
 });

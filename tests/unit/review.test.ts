@@ -33,7 +33,10 @@ describe('test case from a recording', () => {
   });
 
   it('suggests title and expected from actions and checks', () => {
-    expect(suggestMeta(draft)).toEqual({ title: 'Click link "Shop now"', expected: 'heading "Brick Friday" is visible' });
+    expect(suggestMeta(draft)).toEqual({ title: 'Banner on the home page', expected: 'heading "Brick Friday" is visible' });
+    // Landing pages read as expectations too.
+    const withLanding = { ...draft, steps: [...draft.steps, step({ type: 'landed', url: 'https://lego.test/saudi-en/adults-gifts', value: 'ADULTS GIFTS', pageKind: 'category' }, 5)] };
+    expect(suggestMeta(withLanding).expected).toBe('lands on category page "ADULTS GIFTS"; heading "Brick Friday" is visible');
   });
 
   it('produces JSON that passes the template schema', () => {
