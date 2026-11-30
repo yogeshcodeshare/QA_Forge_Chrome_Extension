@@ -1,0 +1,232 @@
+import { unzipSync, strFromU8 } from 'fflate';
+import type { GhJob, GhRun, GitHubClient } from './github';
+import { matchesGrep } from './library';
+import type { Project, SuitesFile, TestCase } from './types';
+
+/**
+ * Running suites in the project's GitHub Actions workflow (template: .github/workflows/playwright.yml).
+ * Flow: consent → dispatch (with a unique run_label) → find the run by its name → poll → read the artifact.
+ */
+
+export const WORKFLOW = 'playwright.yml';
+export const PROD_EXCLUDE = '@destructive|@payment';
+
+export type RunStatus = 'starting' | 'queued' | 'in_progress' | 'completed' | 'error';
+
+export interface CaseResult {
+  id: string;
+  title: string;
+  project: string;
+  tags: string[];
+  status: 'passed' | 'failed' | 'flaky' | 'skipped';
+  durationMs: number;
+  error?: string;
+  aiNote?: string;
+  /** Step titles with their status and (if captured) screenshot data URL. */
+  steps: { title: string; ok: boolean; shot?: string }[];
+  /** Screenshot taken by Playwright at the moment of failure. */
+  failureShot?: string;
+}
+
+export interface RunRecord {
+  id: string;
+  projectId: string;
+  suite: string;
+  grep: string;
+  grepInvert: string;
+  baseUrl: string;
+  environment: 'production' | 'test';
+  expectedCases: number;
+  label: string;
+  status: RunStatus;
+  ghRunId?: number;
+  htmlUrl?: string;
+  conclusion?: GhRun['conclusion'];
+  /** Current GitHub job step, e.g. "Install deps" / "Run tests". */
+  phase?: string;
+  startedAt: number;
+  finishedAt?: number;
+  results?: { totals: Totals; cases: CaseResult[]; commit?: string };
+  error?: string;
+}
+
+export interface Totals {
+  total: number;
+  passed: number;
+  failed: number;
+  flaky: number;
+  skipped: number;
+}
+
+// ---------- consent: what will run, where ----------
+
+const TEST_HOST = /(^|[.-])(staging|stage|stg|dev|develop|qa|test|testing|uat|preview|sandbox|demo)([.-]|$)|^localhost$|^127\.0\.0\.1$|\.(test|local|localhost)$/i;
+
+/** Anything that doesn't look like a test environment is treated as production (safe default). */
+export function environmentOf(url: string): 'production' | 'test' {
+  try {
+    return TEST_HOST.test(new URL(url).hostname) ? 'test' : 'production';
+  } catch {
+    return 'production';
+  }
+}
+
+export interface RunPlan {
+  suite: string;
+  grep: string;
+  grepInvert: string;
+  baseUrl: string;
+  environment: 'production' | 'test';
+  automated: TestCase[];
+  manual: TestCase[];
+  /** Cases left out on production because they change data or pay. */
+  excluded: TestCase[];
+}
+
+const tagsOf = (tc: TestCase): string[] => [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`];
+
+export function planRun(cases: TestCase[], suites: SuitesFile, suite: string, baseUrl: string, allowDestructive = false): RunPlan {
+  const def = suites.suites[suite];
+  if (!def) throw new Error(`Unknown suite "${suite}"`);
+  const environment = environmentOf(baseUrl);
+  const inSuite = cases.filter((tc) => matchesGrep(tc, def.grep));
+  const risky = (tc: TestCase): boolean => tagsOf(tc).some((t) => (allowDestructive ? t === '@payment' : t === '@payment' || t === '@destructive'));
+  const excluded = environment === 'production' ? inSuite.filter(risky) : [];
+  const runnable = inSuite.filter((tc) => !excluded.includes(tc));
+  return {
+    suite,
+    grep: def.grep,
+    // Payment is never run on production; destructive only with explicit confirmation.
+    grepInvert: environment === 'production' ? (allowDestructive ? '@payment' : PROD_EXCLUDE) : '',
+    baseUrl,
+    environment,
+    automated: runnable.filter((t) => t.automation === 'automated'),
+    manual: runnable.filter((t) => t.automation !== 'automated'),
+    excluded,
+  };
+}
+
+// ---------- dispatch + find + poll ----------
+
+export function newLabel(suite: string): string {
+  return `QA Forge · ${suite} · ${new Date().toISOString().slice(0, 16).replace('T', ' ')} · ${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export async function startRun(gh: GitHubClient, p: Project, plan: RunPlan, label: string): Promise<void> {
+  await gh.dispatchWorkflow(p.owner, p.repo, WORKFLOW, p.defaultBranch, {
+    suite: plan.suite,
+    grep: '',
+    grep_invert: plan.grepInvert,
+    base_url: plan.baseUrl === '' ? '' : plan.baseUrl,
+    run_label: label,
+  });
+}
+
+/** The dispatch API returns no id: find our run by its name (run-name = run_label). */
+export async function findRun(gh: GitHubClient, p: Project, label: string, since: number): Promise<GhRun | null> {
+  const iso = new Date(since - 60_000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const runs = await gh.listWorkflowRuns(p.owner, p.repo, WORKFLOW, iso);
+  return runs.find((r) => r.display_title === label) ?? null;
+}
+
+/** Human phase from the job list: "Waiting for a runner", "Installing", "Running tests"… */
+export function phaseOf(jobs: GhJob[]): string {
+  const test = jobs.find((j) => j.name === 'test');
+  const verify = jobs.find((j) => j.name === 'verify');
+  if (test?.status === 'in_progress') {
+    const step = test.steps?.find((s) => s.status === 'in_progress')?.name ?? '';
+    if (/playwright install|npm ci|setup|checkout/i.test(step)) return 'Preparing browser';
+    if (/run tests/i.test(step)) return 'Running tests';
+    if (/summar|upload/i.test(step)) return 'Collecting results';
+    return step || 'Running';
+  }
+  if (verify?.status === 'in_progress') return 'Checking test cases (verify)';
+  if (verify?.conclusion === 'failure') return 'Verify failed: test cases and specs are out of sync';
+  if (test?.status === 'queued' || verify?.status === 'queued') return 'Waiting for a GitHub runner';
+  return '';
+}
+
+// ---------- results ----------
+
+type PwAttachment = { name: string; contentType: string; path?: string; body?: string };
+type PwStep = { title: string; error?: unknown; steps?: PwStep[] };
+type PwResult = { status: string; duration: number; error?: { message?: string }; retry: number; steps?: PwStep[]; attachments?: PwAttachment[] };
+type PwTest = { projectName: string; results: PwResult[]; status: string };
+type PwSpec = { title: string; tags?: string[]; tests: PwTest[] };
+type PwSuite = { specs?: PwSpec[]; suites?: PwSuite[] };
+
+// eslint-disable-next-line no-control-regex
+const stripAnsi = (s = ''): string => s.replace(/\u001b\[[0-9;]*m/g, '');
+
+/** Read the workflow's artifact zip: summary.json (totals, AI notes) + results.json (steps, screenshots). */
+export function parseArtifact(zip: Uint8Array): { totals: Totals; cases: CaseResult[] } {
+  const files = unzipSync(zip);
+  const text = (name: string): string | null => {
+    const key = Object.keys(files).find((k) => k === name || k.endsWith(`/${name}`));
+    return key ? strFromU8(files[key]) : null;
+  };
+  const resultsJson = text('results/results.json');
+  if (!resultsJson) throw new Error('The run produced no results (results/results.json missing). Open the run on GitHub to see why.');
+  const report = JSON.parse(resultsJson) as { suites: PwSuite[] };
+  const summary = (() => {
+    const s = text('results/summary.json');
+    return s ? (JSON.parse(s) as { rows: { title: string; project: string; aiNote?: string }[] }) : null;
+  })();
+
+  const fileData = (absPath: string): string | undefined => {
+    const i = absPath.replace(/\\/g, '/').lastIndexOf('test-results/');
+    if (i < 0) return undefined;
+    const rel = absPath.replace(/\\/g, '/').slice(i);
+    const key = Object.keys(files).find((k) => k.endsWith(rel));
+    return key ? `data:image/png;base64,${b64(files[key])}` : undefined;
+  };
+
+  const cases: CaseResult[] = [];
+  const walk = (s: PwSuite): void => {
+    for (const spec of s.specs ?? []) {
+      for (const t of spec.tests) {
+        const last = t.results[t.results.length - 1];
+        const status: CaseResult['status'] = t.status === 'skipped' ? 'skipped' : t.status === 'flaky' ? 'flaky' : t.status === 'expected' ? 'passed' : 'failed';
+        const shots = (last?.attachments ?? []).filter((a) => a.name.startsWith('step: ') && a.body);
+        const topSteps = (last?.steps ?? []).filter((st) => !/^(Before|After) Hooks$/.test(st.title));
+        const steps = topSteps.map((st) => {
+          const shot = shots.find((a) => a.name === `step: ${st.title}`);
+          return { title: st.title, ok: !st.error, shot: shot?.body ? `data:${shot.contentType};base64,${shot.body}` : undefined };
+        });
+        const failAtt = (last?.attachments ?? []).find((a) => a.name === 'screenshot' && a.contentType.startsWith('image/'));
+        cases.push({
+          id: spec.title.match(/^TC-[A-Z]+-\d{3}/)?.[0] ?? '',
+          title: spec.title,
+          project: t.projectName,
+          // Playwright's JSON report lists tags without the "@".
+          tags: (spec.tags ?? []).map((t) => (t.startsWith('@') ? t : `@${t}`)),
+          status,
+          durationMs: t.results.reduce((a, r) => a + r.duration, 0),
+          error: status === 'failed' ? stripAnsi(last?.error?.message).split('\n').slice(0, 8).join('\n') : undefined,
+          aiNote: summary?.rows.find((r) => r.title === spec.title && r.project === t.projectName)?.aiNote,
+          steps,
+          failureShot: failAtt ? (failAtt.body ? `data:${failAtt.contentType};base64,${failAtt.body}` : failAtt.path ? fileData(failAtt.path) : undefined) : undefined,
+        });
+      }
+    }
+    for (const c of s.suites ?? []) walk(c);
+  };
+  report.suites.forEach(walk);
+
+  const count = (st: CaseResult['status']): number => cases.filter((c) => c.status === st).length;
+  return { totals: { total: cases.length, passed: count('passed'), failed: count('failed'), flaky: count('flaky'), skipped: count('skipped') }, cases };
+}
+
+function b64(u8: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** Download and parse the results of a completed run. */
+export async function fetchResults(gh: GitHubClient, p: Project, runId: number): Promise<{ totals: Totals; cases: CaseResult[] }> {
+  const arts = await gh.listRunArtifacts(p.owner, p.repo, runId);
+  const art = arts.find((a) => a.name === 'qa-forge-results' && !a.expired);
+  if (!art) throw new Error('No results artifact on this run (it may have failed before the tests, or expired after 14 days).');
+  return parseArtifact(await gh.downloadArtifact(p.owner, p.repo, art.id));
+}

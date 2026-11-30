@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { filterCases, groupCases, type GroupBy } from '../../core/library';
+import { grepForIds, saveSuite, validSuiteName } from '../../core/suites';
 import type { Priority, TestCase } from '../../core/types';
 import { useApp } from '../state';
 
@@ -13,6 +14,14 @@ export function LibraryScreen() {
   const [prio, setPrio] = useState<Priority[]>([]);
   const [auto, setAuto] = useState<'all' | 'automated' | 'manual'>('all');
   const [open, setOpen] = useState<TestCase | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const toggle = (ids: string[], on: boolean): void =>
+    setPicked((cur) => {
+      const n = new Set(cur);
+      ids.forEach((id) => (on ? n.add(id) : n.delete(id)));
+      return n;
+    });
 
   const groups = useMemo(() => {
     if (!d) return [];
@@ -46,14 +55,27 @@ export function LibraryScreen() {
           <option value="manual">Manual</option>
         </select>
       </div>
-      <div className="muted">{shown} of {d.testCases.length} cases</div>
+      <div className="row">
+        <span className="muted grow">{shown} of {d.testCases.length} cases</span>
+        <button className={`btn sm ${picking ? 'primary' : ''}`} onClick={() => { setPicking(!picking); setPicked(new Set()); }} aria-pressed={picking}>
+          {picking ? 'Cancel selection' : '☑ Build a suite'}
+        </button>
+      </div>
 
       {groups.map((g) => (
         <section key={g.key}>
-          <h3>{g.key} ({g.cases.length})</h3>
+          <h3 className="row">
+            {picking && (
+              <input type="checkbox" aria-label={`Select all in ${g.key}`} checked={g.cases.every((c) => picked.has(c.id))} onChange={(e) => toggle(g.cases.map((c) => c.id), e.target.checked)} />
+            )}
+            {g.key} ({g.cases.length})
+          </h3>
           <div className="list">
             {g.cases.map((tc) => (
-              <div key={`${g.key}-${tc.id}`} className="li click" role="button" tabIndex={0} onClick={() => setOpen(tc)} onKeyDown={(e) => e.key === 'Enter' && setOpen(tc)}>
+              <div key={`${g.key}-${tc.id}`} className="li click" role="button" tabIndex={0}
+                onClick={() => (picking ? toggle([tc.id], !picked.has(tc.id)) : setOpen(tc))}
+                onKeyDown={(e) => e.key === 'Enter' && (picking ? toggle([tc.id], !picked.has(tc.id)) : setOpen(tc))}>
+                {picking && <input type="checkbox" aria-label={`Select ${tc.id}`} checked={picked.has(tc.id)} onChange={() => undefined} tabIndex={-1} />}
                 <div className="t">
                   <b>{tc.id} {tc.title}</b>
                   <small>{by === 'page' ? tc.feature : tc.page} · {tc.priority}</small>
@@ -69,7 +91,47 @@ export function LibraryScreen() {
         </section>
       ))}
       {groups.length === 0 && <p className="muted">No cases match.</p>}
-      <div className="muted">Saving suites and running them arrive in M5.</div>
+      {picking && <SuiteBar ids={[...picked]} onDone={() => { setPicking(false); setPicked(new Set()); }} />}
+    </div>
+  );
+}
+
+function SuiteBar({ ids, onDone }: { ids: string[]; onDone: () => void }) {
+  const app = useApp();
+  const [name, setName] = useState('');
+  const [desc, setDesc] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const exists = !!app.data?.suites.suites[name];
+  const nameErr = name ? validSuiteName(name) : null;
+
+  async function save(): Promise<void> {
+    if (!app.gh || !app.active) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await saveSuite(app.gh, app.active, name, { description: desc.trim() || `${ids.length} selected cases`, grep: grepForIds(ids) });
+      await app.refresh();
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="box stack suitebar" role="region" aria-label="New suite">
+      <b>{ids.length} selected</b>
+      <label className="f">Suite name<input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="release-sanity" spellCheck={false} /></label>
+      <label className="f">Description<input value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What this suite is for" /></label>
+      {nameErr && <div className="alert warn">{nameErr}</div>}
+      {exists && !nameErr && <div className="alert warn">A suite called "{name}" exists: saving replaces it.</div>}
+      {err && <div className="alert bad" role="alert">{err}</div>}
+      <button className="btn primary block" disabled={busy || !ids.length || !name || !!nameErr} onClick={() => void save()}>
+        {busy ? <span className="spin" /> : `Save suite to GitHub (${ids.length})`}
+      </button>
+      <div className="muted">Writes suites.json in the project repo (one commit). Runs pick it up by name.</div>
     </div>
   );
 }

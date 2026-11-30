@@ -210,7 +210,7 @@ test('GitHub project: record → generated code preview → save to main', async
   await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
     const req = route.request();
     const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
-    await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
+    await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) }); // binary-safe (artifact zips)
   });
 
   await panel.getByRole('button', { name: 'Access token' }).click();

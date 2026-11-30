@@ -1,3 +1,4 @@
+import type { RunRecord } from '../core/runs';
 import type { Draft } from '../core/steps';
 
 /**
@@ -5,7 +6,7 @@ import type { Draft } from '../core/steps';
  * side panel (same extension origin). Screenshots are stored as data URLs (JPEG).
  */
 const DB_NAME = 'qa-forge';
-const VERSION = 1;
+const VERSION = 2; // v2: runs
 
 let dbp: Promise<IDBDatabase> | null = null;
 
@@ -16,6 +17,7 @@ function open(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains('drafts')) db.createObjectStore('drafts', { keyPath: 'id' }).createIndex('projectId', 'projectId');
       if (!db.objectStoreNames.contains('shots')) db.createObjectStore('shots', { keyPath: 'id' }).createIndex('draftId', 'draftId');
+      if (!db.objectStoreNames.contains('runs')) db.createObjectStore('runs', { keyPath: 'id' }).createIndex('projectId', 'projectId');
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -59,4 +61,15 @@ export const db = {
   putShot: (s: Shot) => tx<IDBValidKey>('shots', 'readwrite', (st) => st.put(s)),
   getShot: (id: string) => tx<Shot | undefined>('shots', 'readonly', (s) => s.get(id)),
   deleteShot: (id: string) => tx('shots', 'readwrite', (s) => void s.delete(id)),
+
+  putRun: (r: RunRecord) => tx<IDBValidKey>('runs', 'readwrite', (s) => s.put(r)),
+  getRun: (id: string) => tx<RunRecord | undefined>('runs', 'readonly', (s) => s.get(id)),
+  /** Newest first; keeps the last 50 per project. */
+  async listRuns(projectId: string): Promise<RunRecord[]> {
+    const all = (await tx<RunRecord[]>('runs', 'readonly', (s) => s.index('projectId').getAll(projectId))).sort((a, b) => b.startedAt - a.startedAt);
+    const old = all.slice(50);
+    if (old.length) await tx('runs', 'readwrite', (s) => void old.forEach((r) => s.delete(r.id)));
+    return all.slice(0, 50);
+  },
+  deleteRun: (id: string) => tx('runs', 'readwrite', (s) => void s.delete(id)),
 };

@@ -1,0 +1,379 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { GitHubError } from '../../core/github';
+import { fetchResults, findRun, newLabel, phaseOf, planRun, startRun, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
+import { db } from '../../shared/db';
+import { useApp } from '../state';
+
+type View = { kind: 'home' } | { kind: 'consent'; suite: string } | { kind: 'run'; id: string };
+
+/** Poll interval; tests shorten it via localStorage. */
+const pollMs = (): number => {
+  try {
+    return Number(localStorage.getItem('qfPollMs')) || 4000;
+  } catch {
+    return 4000;
+  }
+};
+
+export function RunScreen() {
+  const [view, setView] = useState<View>({ kind: 'home' });
+  if (view.kind === 'consent') return <Consent suite={view.suite} onCancel={() => setView({ kind: 'home' })} onStarted={(id) => setView({ kind: 'run', id })} />;
+  if (view.kind === 'run') return <RunView id={view.id} onBack={() => setView({ kind: 'home' })} />;
+  return <RunHome onRun={(suite) => setView({ kind: 'consent', suite })} onOpen={(id) => setView({ kind: 'run', id })} />;
+}
+
+function useRuns(projectId: string, tick: unknown): RunRecord[] {
+  const [runs, setRuns] = useState<RunRecord[]>([]);
+  useEffect(() => {
+    void db.listRuns(projectId).then(setRuns);
+  }, [projectId, tick]);
+  return runs;
+}
+
+function RunHome({ onRun, onOpen }: { onRun: (s: string) => void; onOpen: (id: string) => void }) {
+  const app = useApp();
+  const d = app.data!;
+  const runs = useRuns(app.active!.id, d);
+  const suites = Object.entries(d.suites.suites);
+
+  return (
+    <div className="stack">
+      <h2>Run a suite</h2>
+      <p className="muted">Runs the project's Playwright tests in GitHub Actions. You confirm what runs and where before anything starts.</p>
+      <div className="list">
+        {suites.map(([name, def]) => {
+          let plan: RunPlan | null = null;
+          try {
+            plan = planRun(d.testCases, d.suites, name, app.active!.baseUrl);
+          } catch {
+            /* unknown */
+          }
+          return (
+            <div key={name} className="li">
+              <div className="t">
+                <b>{name}</b>
+                <small>{def.description ?? def.grep} · {plan?.automated.length ?? 0} automated{plan?.manual.length ? ` · ${plan.manual.length} manual` : ''}</small>
+              </div>
+              <button className="btn sm primary" onClick={() => onRun(name)} disabled={!plan?.automated.length} aria-label={`Run ${name}`}>▶ Run</button>
+            </div>
+          );
+        })}
+        {!suites.length && <div className="li muted">No suites yet. Build one in the Library.</div>}
+      </div>
+
+      <h3>Recent runs</h3>
+      {!runs.length && <p className="muted">No runs yet.</p>}
+      <div className="list">
+        {runs.slice(0, 15).map((r) => (
+          <div key={r.id} className="li click" role="button" tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}>
+            <div className="t">
+              <b>{r.suite}</b>
+              <small>{new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || app.active!.baseUrl)}</small>
+            </div>
+            <StatusPill r={r} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function StatusPill({ r }: { r: RunRecord }) {
+  if (r.status === 'completed' && r.results) {
+    const t = r.results.totals;
+    return <span className={`pill ${t.failed ? 'bad' : t.flaky ? 'warn' : 'ok'}`}>{t.passed}/{t.total} passed</span>;
+  }
+  if (r.status === 'completed') return <span className={`pill ${r.conclusion === 'success' ? 'ok' : 'bad'}`}>{r.conclusion}</span>;
+  if (r.status === 'error') return <span className="pill bad">error</span>;
+  return <span className="pill brand"><span className="spin" /> {r.status.replace('_', ' ')}</span>;
+}
+
+const hostOf = (u: string): string => {
+  try {
+    return new URL(u).host;
+  } catch {
+    return u;
+  }
+};
+
+/** Permission screen: nothing runs until the user confirms exactly what and where. */
+function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () => void; onStarted: (id: string) => void }) {
+  const app = useApp();
+  const p = app.active!;
+  const d = app.data!;
+  const [target, setTarget] = useState(p.baseUrl);
+  const [allowDestructive, setAllowDestructive] = useState(false);
+  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const plan = useMemo(() => planRun(d.testCases, d.suites, suite, target, allowDestructive), [d, suite, target, allowDestructive]);
+  const prod = plan.environment === 'production';
+
+  async function start(): Promise<void> {
+    if (!app.gh) return;
+    setBusy(true);
+    setErr(null);
+    const label = newLabel(suite);
+    const rec: RunRecord = {
+      id: `run_${Date.now().toString(36)}`,
+      projectId: p.id,
+      suite,
+      grep: plan.grep,
+      grepInvert: plan.grepInvert,
+      baseUrl: target === p.baseUrl ? '' : target,
+      environment: plan.environment,
+      expectedCases: plan.automated.length,
+      label,
+      status: 'starting',
+      startedAt: Date.now(),
+    };
+    try {
+      await startRun(app.gh, p, { ...plan, baseUrl: rec.baseUrl }, label);
+      await db.putRun(rec);
+      onStarted(rec.id);
+    } catch (e) {
+      const m = (e as Error).message;
+      setErr(
+        e instanceof GitHubError && (e.status === 403 || e.status === 404)
+          ? `GitHub refused to start the workflow (${e.status}). Check the token has Actions: read & write, and that .github/workflows/playwright.yml exists on ${p.defaultBranch}.`
+          : m,
+      );
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <button className="linkbtn" onClick={onCancel}>← Suites</button>
+      <h2>Run “{suite}”?</h2>
+      <div className="box stack">
+        <div className="row"><span className="muted" style={{ width: 96 }}>Tests</span><b>{plan.automated.length} automated</b></div>
+        {plan.manual.length > 0 && (
+          <div className="row"><span className="muted" style={{ width: 96 }}>Manual</span><span>{plan.manual.length} skipped in the cloud ({plan.manual.map((m) => m.id).join(', ')})</span></div>
+        )}
+        <div className="row">
+          <span className="muted" style={{ width: 96 }}>Website</span>
+          <b className="grow">{hostOf(target)}</b>
+          <span className={`pill ${prod ? 'bad' : 'ok'}`}>{prod ? 'production' : 'test environment'}</span>
+        </div>
+        <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>GitHub Actions in {p.id} (headless; video + trace kept for failures)</span></div>
+      </div>
+
+      <label className="f">
+        Target URL (change to run against staging)
+        <input value={target} onChange={(e) => { setTarget(e.target.value); setOk(false); }} spellCheck={false} />
+      </label>
+
+      {prod ? (
+        <div className="alert warn">
+          🛡 Production guard: tests tagged <b>@payment</b> never run here{allowDestructive ? '' : <>, and tests tagged <b>@destructive</b> (they change real data) are left out</>}.
+          {plan.excluded.length > 0 && <> Excluded: {plan.excluded.map((t) => t.id).join(', ')}.</>} Real orders are never placed.
+        </div>
+      ) : (
+        <div className="alert info">Test environment: all tests in the suite run.</div>
+      )}
+      {prod && (
+        <label className="chk">
+          <input type="checkbox" checked={allowDestructive} onChange={(e) => setAllowDestructive(e.target.checked)} />
+          Also run @destructive tests on production (they change real data)
+        </label>
+      )}
+
+      <label className="chk">
+        <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+        I confirm running {plan.automated.length} test{plan.automated.length === 1 ? '' : 's'} against {hostOf(target)}
+      </label>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+      <div className="row">
+        <button className="btn grow" onClick={onCancel}>Cancel</button>
+        <button className="btn primary grow" disabled={!ok || busy || !plan.automated.length} onClick={() => void start()}>
+          {busy ? <span className="spin" /> : '▶ Start run'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Live progress (polls GitHub) and then results. Resumes polling if the panel was closed. */
+function RunView({ id, onBack }: { id: string; onBack: () => void }) {
+  const app = useApp();
+  const p = app.active!;
+  const [r, setR] = useState<RunRecord | null>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    void db.getRun(id).then((x) => alive.current && setR(x ?? null));
+    return () => {
+      alive.current = false;
+    };
+  }, [id]);
+
+  const status = r?.status;
+  useEffect(() => {
+    if (!r || !app.gh || status === 'completed' || status === 'error') return;
+    const gh = app.gh;
+    let stop = false;
+    const update = async (patch: Partial<RunRecord>): Promise<void> => {
+      const cur = (await db.getRun(id)) ?? r;
+      const next = { ...cur, ...patch };
+      await db.putRun(next);
+      if (alive.current) setR(next);
+    };
+    (async () => {
+      while (!stop && alive.current) {
+        const cur = (await db.getRun(id))!;
+        try {
+          if (!cur.ghRunId) {
+            const found = await findRun(gh, p, cur.label, cur.startedAt);
+            if (found) await update({ ghRunId: found.id, htmlUrl: found.html_url, status: found.status === 'in_progress' ? 'in_progress' : 'queued' });
+            else if (Date.now() - cur.startedAt > 3 * 60_000) await update({ status: 'error', error: 'GitHub accepted the request but no run appeared within 3 minutes. Check the Actions tab of the repo.' });
+          } else {
+            const run = await gh.getRun(p.owner, p.repo, cur.ghRunId);
+            if (run.status === 'completed') {
+              await update({ status: 'completed', conclusion: run.conclusion, phase: 'Collecting results', finishedAt: Date.now() });
+              try {
+                const results = await fetchResults(gh, p, cur.ghRunId);
+                await update({ results: { ...results, commit: run.head_sha }, phase: '' });
+              } catch (e) {
+                await update({ error: (e as Error).message, phase: '' });
+              }
+              break;
+            }
+            const jobs = await gh.getRunJobs(p.owner, p.repo, cur.ghRunId);
+            await update({ status: run.status === 'in_progress' ? 'in_progress' : 'queued', phase: phaseOf(jobs) });
+          }
+        } catch (e) {
+          if (e instanceof GitHubError && e.code === 'GH_AUTH') {
+            await update({ status: 'error', error: 'GitHub sign-in expired while waiting. Reconnect in Settings; the run keeps going on GitHub.' });
+            break;
+          }
+          // Transient network error: keep polling.
+        }
+        await new Promise((res) => setTimeout(res, pollMs()));
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // `!!r`: start polling once the run record has loaded (it's null on the first render).
+  }, [id, !!r, status === 'completed' || status === 'error', app.gh]);
+
+  if (!r) return <p className="muted"><span className="spin" /> Loading run…</p>;
+  const done = r.status === 'completed' || r.status === 'error';
+
+  return (
+    <div className="stack">
+      <button className="linkbtn" onClick={onBack}>← Suites & runs</button>
+      <div className="row">
+        <h2 className="grow" style={{ margin: 0 }}>{r.suite}</h2>
+        <StatusPill r={r} />
+      </div>
+      <div className="muted">
+        {new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || p.baseUrl)} ({r.environment})
+        {r.htmlUrl && <> · <a href={r.htmlUrl} target="_blank" rel="noreferrer">open on GitHub</a></>}
+      </div>
+
+      {!done && (
+        <div className="box stack" aria-live="polite">
+          <div className="row"><span className="spin" /> <b>{r.phase || (r.ghRunId ? r.status.replace('_', ' ') : 'Starting the workflow…')}</b></div>
+          <div className="bar"><i className="indeterminate" /></div>
+          <div className="muted">GitHub runs the browser on its servers. Results, step screenshots, and video/trace for failures appear here when it finishes (usually 2–4 minutes). You can close the panel; this resumes when you come back.</div>
+          {r.ghRunId && (
+            <button className="btn sm danger" onClick={async () => { await app.gh!.cancelRun(p.owner, p.repo, r.ghRunId!).catch(() => undefined); }}>■ Cancel run</button>
+          )}
+        </div>
+      )}
+
+      {r.error && <div className="alert bad" role="alert">{r.error}</div>}
+      {r.results && <Results r={r} />}
+      {r.status === 'completed' && !r.results && !r.error && <p className="muted"><span className="spin" /> Downloading results…</p>}
+    </div>
+  );
+}
+
+function Results({ r }: { r: RunRecord }) {
+  const app = useApp();
+  const res = r.results!;
+  const t = res.totals;
+  const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
+  const [open, setOpen] = useState<string | null>(res.cases.find((c) => c.status === 'failed')?.title ?? null);
+  const [busy, setBusy] = useState(false);
+
+  async function pdf(): Promise<void> {
+    setBusy(true);
+    try {
+      const { buildRunReportPdf } = await import('../../core/report');
+      buildRunReportPdf({ run: r, projectName: app.active!.name, repo: app.active!.id, defaultBaseUrl: app.active!.baseUrl }).save(`${r.suite}-${new Date(r.startedAt).toISOString().slice(0, 10)}.pdf`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="stack">
+      <div className="row">
+        <div className="donut" style={{ background: `conic-gradient(var(--ok) 0 ${(t.passed / Math.max(1, t.total)) * 100}%, var(--warn) 0 ${((t.passed + t.flaky) / Math.max(1, t.total)) * 100}%, var(--bad) 0 100%)` }} aria-label={`${pct}% passed`}>
+          <span>{pct}%</span>
+        </div>
+        <div className="stack grow" style={{ marginTop: 0 }}>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <span className="pill ok">{t.passed} passed</span>
+            {t.flaky > 0 && <span className="pill warn">{t.flaky} flaky</span>}
+            {t.failed > 0 && <span className="pill bad">{t.failed} failed</span>}
+            {t.skipped > 0 && <span className="pill">{t.skipped} skipped</span>}
+          </div>
+          <div className="muted">{r.finishedAt ? `${Math.round((r.finishedAt - r.startedAt) / 1000)} s` : ''}{res.commit ? ` · commit ${res.commit.slice(0, 7)}` : ''}</div>
+        </div>
+      </div>
+
+      <div className="list" aria-label="Results">
+        {res.cases.map((c) => (
+          <CaseRow key={`${c.title}-${c.project}`} c={c} open={open === c.title} onToggle={() => setOpen(open === c.title ? null : c.title)} />
+        ))}
+      </div>
+
+      <div className="row">
+        <button className="btn primary grow" onClick={() => void pdf()} disabled={busy}>{busy ? <span className="spin" /> : '⬇ PDF report'}</button>
+        {r.htmlUrl && <a className="btn grow" style={{ textAlign: 'center', textDecoration: 'none' }} href={r.htmlUrl} target="_blank" rel="noreferrer">HTML report & trace (GitHub)</a>}
+      </div>
+    </div>
+  );
+}
+
+function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle: () => void }) {
+  const icon = { passed: '✓', failed: '✗', flaky: '≈', skipped: '⏭' }[c.status];
+  const cls = { passed: 'ok', failed: 'bad', flaky: 'warn', skipped: '' }[c.status];
+  return (
+    <div data-testid="result-row">
+      <div className={`li click ${c.status === 'failed' ? 'failrow' : ''}`} role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={(e) => e.key === 'Enter' && onToggle()}>
+        <span className={`pill ${cls}`}>{icon}</span>
+        <div className="t">
+          <b>{c.title}</b>
+          <small>{c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
+        </div>
+      </div>
+      {open && (
+        <div className="casedetail stack">
+          {c.error && <pre className="json" aria-label="Error">{c.error}</pre>}
+          {c.aiNote && <div className="alert info">🤖 {c.aiNote}</div>}
+          {c.failureShot && (
+            <figure>
+              <figcaption className="muted">Screen at failure</figcaption>
+              <img className="shot" src={c.failureShot} alt={`Screen when ${c.id} failed`} />
+            </figure>
+          )}
+          {c.steps.map((s, i) => (
+            <figure key={i}>
+              <figcaption className={s.ok ? 'muted' : 'warntext'}>{i + 1}. {s.title} {s.ok ? '✓' : '✗'}</figcaption>
+              {s.shot && <img className="shot" src={s.shot} alt="" loading="lazy" />}
+            </figure>
+          ))}
+          {!c.steps.length && !c.failureShot && <div className="muted">No step screenshots for this test.</div>}
+        </div>
+      )}
+    </div>
+  );
+}

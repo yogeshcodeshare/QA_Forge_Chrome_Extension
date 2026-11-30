@@ -1,4 +1,5 @@
 import { test as base, expect, chromium, type BrowserContext, type Page } from '@playwright/test';
+import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -35,7 +36,7 @@ const test = base.extend<Fixtures>({
     await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
       const req = route.request();
       const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
-      await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() });
+      await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) }); // binary-safe (artifact zips)
     });
     await use(state);
   },
@@ -129,4 +130,59 @@ test('new project from template writes manifest and removes examples', async ({ 
   expect(JSON.parse(repo.files['qa-forge.project.json']).project.name).toBe('Acme Shop');
   expect(await panel.evaluate(() => (window as unknown as { __asked: unknown[] }).__asked)).toEqual([{ origins: ['https://staging.acme.test/*'] }]);
   await panel.screenshot({ path: 'test-results/shots/new-project.png' });
+});
+
+test('suite builder → permission screen → run in GitHub Actions → results → PDF', async ({ panel, gh }) => {
+  // Real artifact from a LEGO smoke run on GitHub Actions; runs advance quickly in the fake.
+  gh.artifactZip = new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip')));
+  await panel.evaluate(() => localStorage.setItem('qfPollMs', '200'));
+  await connect(panel, gh.token);
+  await panel.getByLabel('Repository').fill('tester/Lego_QA_Forge');
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
+
+  // Build a suite from two cases.
+  await panel.getByRole('button', { name: '☰ Library' }).click();
+  await panel.getByRole('button', { name: '☑ Build a suite' }).click();
+  await panel.getByRole('button', { name: /TC-HOME-001 Home page loads/ }).click();
+  await panel.getByRole('button', { name: /TC-SEARCH-001 Search with full product name/ }).click();
+  await panel.getByLabel('Suite name').fill('release-sanity');
+  await panel.getByLabel('Description').fill('Release gate');
+  await panel.getByRole('button', { name: 'Save suite to GitHub (2)' }).click();
+  await expect(panel.getByRole('button', { name: '☑ Build a suite' })).toBeVisible();
+  const suites = JSON.parse(gh.repos['tester/Lego_QA_Forge'].files['suites.json']);
+  expect(suites.suites['release-sanity']).toEqual({ description: 'Release gate', grep: String.raw`\b(TC-HOME-001|TC-SEARCH-001)\b` });
+  expect(suites.suites.sanity).toBeDefined(); // other suites kept
+
+  // Run it: permission screen first.
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run release-sanity' }).click();
+  await expect(panel.getByRole('heading', { name: 'Run “release-sanity”?' })).toBeVisible();
+  await expect(panel.getByText('2 automated', { exact: true })).toBeVisible();
+  await expect(panel.getByText('production', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Production guard/)).toBeVisible();
+  const start = panel.getByRole('button', { name: '▶ Start run' });
+  await expect(start).toBeDisabled(); // nothing runs without the confirmation
+  await panel.screenshot({ path: 'test-results/shots/consent.png', fullPage: true });
+  await panel.getByLabel(/I confirm running 2 tests against lego\.saudiblocks\.com/).check();
+  await start.click();
+
+  // Progress → results.
+  await expect(panel.getByRole('heading', { name: 'release-sanity' })).toBeVisible();
+  expect(gh.dispatches?.[0]).toMatchObject({ ref: 'main', inputs: { suite: 'release-sanity', grep_invert: '@destructive|@payment', base_url: '' } });
+  await expect(panel.getByText('2/2 passed')).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByTestId('result-row')).toHaveCount(2);
+  await panel.getByRole('button', { name: /TC-SEARCH-001 Search with full product name/ }).click();
+  await expect(panel.getByText('1. Search "Game Boy" ✓')).toBeVisible();
+  await expect(panel.locator('.casedetail img.shot')).toHaveCount(2);
+  await panel.screenshot({ path: 'test-results/shots/results.png', fullPage: true });
+
+  const [pdf] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('button', { name: '⬇ PDF report' }).click()]);
+  const bytes = fs.readFileSync((await pdf.path())!);
+  expect(bytes.subarray(0, 5).toString()).toBe('%PDF-');
+  expect(pdf.suggestedFilename()).toMatch(/^release-sanity-\d{4}-\d{2}-\d{2}\.pdf$/);
+
+  // History keeps the run.
+  await panel.getByRole('button', { name: '← Suites & runs' }).click();
+  await expect(panel.getByRole('button', { name: /release-sanity.*2\/2 passed/ })).toBeVisible();
 });

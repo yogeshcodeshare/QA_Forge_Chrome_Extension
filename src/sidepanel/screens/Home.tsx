@@ -52,7 +52,8 @@ export function HomeScreen() {
 
       <div className="row">
         <button className="btn rec grow" onClick={() => app.go('record')}>● Record</button>
-        {!p.local && <button className="btn primary grow" onClick={() => app.go('library')}>☰ Library</button>}
+        {!p.local && <button className="btn primary grow" onClick={() => app.go('run')}>▶ Run</button>}
+        {!p.local && <button className="btn grow" onClick={() => app.go('library')}>☰ Library</button>}
       </div>
 
       {drafts.length > 0 && (

@@ -2,7 +2,7 @@
 
 Side-panel extension that records, documents and runs website tests as Playwright suites in **your own GitHub repos** (one repo per project, created from [QA_Forge_Std_Template](https://github.com/yogeshcodeshare/QA_Forge_Std_Template)).
 
-**Status: M4 (code generation + save).** Connect GitHub (or use local-only mode), projects, library, recording (steps, checks, notes, screenshots, Scribe-style PDF) and now **Playwright code generation** with **Save to GitHub** (one commit to main, or a pull request). Running suites (M5/M6) comes next.
+**Status: M5 (suites + cloud runs).** Connect GitHub (or local-only mode), projects, library, recording with Scribe-style PDF, Playwright code generation + Save to GitHub, and now **suites** (build from the library) and **runs in GitHub Actions** with a permission screen, live progress, results with step screenshots, run history and a PDF report. Local and live-in-tab runs (M6) come next.
 
 ## Install (unpacked)
 ```bash
@@ -60,6 +60,15 @@ Deterministic (no AI): the same recording always produces the same code. Files f
 Cases with a manual step (OTP, CAPTCHA, payment) are saved as test-case JSON only. Brittle locators (CSS path, not unique) and recordings without any check are flagged before saving. All files land in **one commit**; if the branch moved meanwhile, QA Forge regenerates against the new head and retries once.
 
 Verified: a generated LEGO search test passes the project's `npm run verify` and ran green 3/3 against the live site.
+
+## Running suites (M5)
+1. **Library → ☑ Build a suite**: tick cases (or whole groups), name it (e.g. `release-sanity`) → saved to `suites.json` in one commit.
+2. **Run → ▶ Run** on a suite opens the **permission screen**: number of tests, manual cases (skipped in the cloud), target website and whether it looks like **production**, optional staging URL. Nothing starts until you tick *I confirm…*.
+3. On production, `@payment` tests never run and `@destructive` tests are left out unless you explicitly allow them (sent to the workflow as `--grep-invert`).
+4. QA Forge starts the project's `playwright.yml` workflow with a unique run label, finds that run, and shows progress (waiting for runner → verify → preparing browser → running tests → collecting results). You can close the panel; it resumes.
+5. When it finishes, the `qa-forge-results` artifact is downloaded and shown: pass rate, a row per test, and for each test its steps with screenshots, the screen at failure, the error and the AI note. **⬇ PDF report** and a link to the GitHub run (HTML report, videos, traces). The last 50 runs per project are kept in this browser.
+
+Token needs **Actions: read & write** to start runs and download results.
 
 ## Permissions
 Always: `sidePanel`, `storage`, `unlimitedStorage`, `scripting` (inject the recorder), `webNavigation` (keep recording across page loads); host access to `api.github.com` / `github.com`.

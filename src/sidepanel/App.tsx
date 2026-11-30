@@ -6,6 +6,7 @@ import { LibraryScreen } from './screens/Library';
 import { SettingsScreen } from './screens/Settings';
 import { RecordScreen } from './screens/Record';
 import { ReviewScreen } from './screens/Review';
+import { RunScreen } from './screens/Run';
 
 export function App() {
   return (
@@ -15,11 +16,11 @@ export function App() {
   );
 }
 
-const NAV: { key: Screen | 'run'; icon: string; label: string; soon?: string; needsRepo?: boolean }[] = [
+const NAV: { key: Screen; icon: string; label: string; soon?: string; needsRepo?: boolean }[] = [
   { key: 'home', icon: '⌂', label: 'Home' },
   { key: 'record', icon: '●', label: 'Record' },
   { key: 'library', icon: '☰', label: 'Library', needsRepo: true },
-  { key: 'run', icon: '▶', label: 'Run', soon: 'Running arrives in M5' },
+  { key: 'run', icon: '▶', label: 'Run', needsRepo: true },
   { key: 'settings', icon: '⚙', label: 'Settings' },
 ];
 
@@ -46,6 +47,8 @@ function Shell() {
     <RecordScreen />
   ) : s === 'review' ? (
     <ReviewScreen />
+  ) : s === 'run' && !app.active.local && app.data ? (
+    <RunScreen />
   ) : (
     <HomeScreen />
   );
@@ -70,7 +73,7 @@ function Shell() {
             return (
               <button
                 key={n.key}
-                title={n.soon ?? (n.needsRepo && app.active?.local ? 'Connect GitHub to use the library' : n.label)}
+                title={n.soon ?? (n.needsRepo && app.active?.local ? 'Needs a GitHub project' : n.label)}
                 disabled={blocked}
                 aria-current={s === n.key || (n.key === 'record' && s === 'review') ? 'page' : undefined}
                 onClick={() => app.go(n.key as Screen)}

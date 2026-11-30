@@ -112,3 +112,15 @@ textarea { display: block; width: 100%; margin-top: 3px; border: 1px solid var(-
 
 /* M4: generated code preview */
 .json.codeview { white-space: pre; word-break: normal; overflow: auto; max-height: 340px; text-align: left; letter-spacing: 0; font-weight: 400; }
+.suitebar { position: sticky; bottom: 0; background: var(--bg); box-shadow: 0 -4px 12px rgba(0,0,0,.06); }
+h3.row { display: flex; }
+
+/* M5: runs */
+.donut { width: 86px; height: 86px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.donut span { width: 60px; height: 60px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; font-weight: 800; }
+.failrow { background: var(--bad-bg); }
+.casedetail { padding: 8px 10px 12px; border-bottom: 1px solid var(--line); background: var(--soft); }
+.casedetail figure { margin: 0; }
+.bar i.indeterminate { width: 35%; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar i.indeterminate { animation: none; width: 100%; opacity: .5; } }

@@ -5,7 +5,7 @@ import type { Project, ProjectData } from '../core/types';
 import type { RecState, SwToPanel } from '../shared/messages';
 import { DEFAULT_SETTINGS, storage, type Settings } from '../shared/storage';
 
-export type Screen = 'connect' | 'projects' | 'home' | 'library' | 'settings' | 'record' | 'review';
+export type Screen = 'connect' | 'projects' | 'home' | 'library' | 'settings' | 'record' | 'review' | 'run';
 
 interface AppState {
   ready: boolean;

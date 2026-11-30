@@ -132,6 +132,51 @@ export class GitHubClient {
     });
   }
 
+  // ---- GitHub Actions (M5) ----
+
+  async dispatchWorkflow(owner: string, repo: string, workflow: string, ref: string, inputs: Record<string, string>): Promise<void> {
+    await this.request('POST', `/repos/${owner}/${repo}/actions/workflows/${workflow}/dispatches`, { ref, inputs });
+  }
+
+  async listWorkflowRuns(owner: string, repo: string, workflow: string, createdAfterIso: string): Promise<GhRun[]> {
+    const r = await this.request<{ workflow_runs: GhRun[] }>(
+      'GET',
+      `/repos/${owner}/${repo}/actions/workflows/${workflow}/runs?event=workflow_dispatch&per_page=20&created=${encodeURIComponent(`>=${createdAfterIso}`)}`,
+    );
+    return r.workflow_runs;
+  }
+
+  getRun(owner: string, repo: string, runId: number): Promise<GhRun> {
+    return this.request('GET', `/repos/${owner}/${repo}/actions/runs/${runId}`);
+  }
+
+  async getRunJobs(owner: string, repo: string, runId: number): Promise<GhJob[]> {
+    return (await this.request<{ jobs: GhJob[] }>('GET', `/repos/${owner}/${repo}/actions/runs/${runId}/jobs`)).jobs;
+  }
+
+  async listRunArtifacts(owner: string, repo: string, runId: number): Promise<GhArtifact[]> {
+    return (await this.request<{ artifacts: GhArtifact[] }>('GET', `/repos/${owner}/${repo}/actions/runs/${runId}/artifacts`)).artifacts;
+  }
+
+  async cancelRun(owner: string, repo: string, runId: number): Promise<void> {
+    await this.request('POST', `/repos/${owner}/${repo}/actions/runs/${runId}/cancel`);
+  }
+
+  /** Artifact zip bytes. GitHub answers with a redirect to blob storage; fetch drops the token on that hop. */
+  async downloadArtifact(owner: string, repo: string, artifactId: number): Promise<Uint8Array> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${API}/repos/${owner}/${repo}/actions/artifacts/${artifactId}/zip`, {
+        headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${this.token}`, 'X-GitHub-Api-Version': '2022-11-28' },
+        redirect: 'follow',
+      });
+    } catch (e) {
+      throw new GitHubError(0, `Network error downloading results: ${(e as Error).message}`, 'GH_NETWORK');
+    }
+    if (!res.ok) throw new GitHubError(res.status, `Download results → ${res.status}`, res.status === 410 ? 'GH_NOT_FOUND' : 'GH_HTTP');
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   async createBranch(owner: string, repo: string, branch: string, fromSha: string): Promise<void> {
     await this.request('POST', `/repos/${owner}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: fromSha });
   }
@@ -166,6 +211,32 @@ export class GitHubClient {
     await this.request('PATCH', `${base}/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
     return commit.sha;
   }
+}
+
+export interface GhRun {
+  id: number;
+  display_title: string;
+  status: 'queued' | 'in_progress' | 'completed' | 'waiting' | 'requested' | 'pending';
+  conclusion: 'success' | 'failure' | 'cancelled' | 'timed_out' | 'skipped' | 'neutral' | 'action_required' | null;
+  html_url: string;
+  created_at: string;
+  run_started_at?: string;
+  updated_at: string;
+  head_sha: string;
+}
+
+export interface GhJob {
+  name: string;
+  status: string;
+  conclusion: string | null;
+  steps?: { name: string; status: string; conclusion: string | null; number: number }[];
+}
+
+export interface GhArtifact {
+  id: number;
+  name: string;
+  size_in_bytes: number;
+  expired: boolean;
 }
 
 export interface GhPull {
