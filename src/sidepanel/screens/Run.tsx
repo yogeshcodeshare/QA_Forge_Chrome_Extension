@@ -121,6 +121,12 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
 
   const plan = useMemo(() => (sel ? planSelection(d.testCases, sel, target, allowDestructive) : planRun(d.testCases, d.suites, suite, target, allowDestructive)), [d, suite, sel, target, allowDestructive]);
   const prod = plan.environment === 'production';
+  // Tests that would change real data: only these are affected by the "@destructive" option.
+  const destructive = useMemo(() => {
+    const mk = (allow: boolean): RunPlan => (sel ? planSelection(d.testCases, sel, target, allow) : planRun(d.testCases, d.suites, suite, target, allow));
+    const withAllow = new Set(mk(true).excluded.map((t) => t.id));
+    return mk(false).excluded.filter((t) => !withAllow.has(t.id));
+  }, [d, sel, suite, target]);
 
   async function start(): Promise<void> {
     if (!app.gh) return;
@@ -202,10 +208,10 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       ) : (
         <div className="alert info">Test environment: all tests in the suite run.</div>
       )}
-      {prod && (
+      {prod && destructive.length > 0 && (
         <label className="chk">
           <input type="checkbox" checked={allowDestructive} onChange={(e) => setAllowDestructive(e.target.checked)} />
-          Also run @destructive tests on production (they change real data)
+          Also run the {destructive.length} test{destructive.length > 1 ? 's' : ''} tagged @destructive ({destructive.map((t) => t.id).join(', ')}): they create or change real data on the live site (e.g. account details, saved addresses, reviews). Leave this off unless you mean it.
         </label>
       )}
 

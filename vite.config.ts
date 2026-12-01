@@ -6,6 +6,8 @@ import { resolve } from 'path';
 // public/manifest.json and icons are copied as-is into dist/.
 export default defineConfig({
   plugins: [react()],
+  // The folder this build came from, so the panel can show the exact runner install command.
+  define: { __QF_EXT_DIR__: JSON.stringify(process.cwd()) },
   base: '',
   build: {
     outDir: 'dist',

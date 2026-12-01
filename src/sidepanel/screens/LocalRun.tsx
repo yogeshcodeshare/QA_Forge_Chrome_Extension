@@ -40,6 +40,9 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [pull, setPull] = useState(false);
   const [headed, setHeaded] = useState(true);
+  const [copied, setCopied] = useState(false);
+  // The command includes the folder this extension was built from, so it works from any terminal folder.
+  const installCmd = `cd "${typeof __QF_EXT_DIR__ === 'string' ? __QF_EXT_DIR__.replace(/\//g, '\\') : '<QA Forge extension folder>'}"; node runner/install.mjs ${chrome.runtime.id}`;
   const [useChrome, setUseChrome] = useState(true);
 
   useEffect(() => {
@@ -49,12 +52,6 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
 
   async function connect(): Promise<void> {
     setState('connecting');
-    // Chrome asks once; must come straight from this click.
-    const granted = await chrome.permissions.request({ permissions: ['nativeMessaging'] }).catch(() => false);
-    if (!granted) {
-      setState('missing');
-      return setInfo('Allow "communicate with cooperating native applications" to use the runner.');
-    }
     try {
       const h = await runner.hello();
       setState('ok');
@@ -62,7 +59,8 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
       if (path) await doCheck(path);
     } catch (e) {
       setState('missing');
-      setInfo((e as Error).message);
+      const m = (e as Error).message;
+      setInfo(/native messaging host not found|not found|forbidden/i.test(m) ? 'The QA Forge Runner is not installed on this PC yet (one-time setup below).' : m);
     }
   }
 
@@ -83,10 +81,11 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
       </div>
       {info && <div className={state === 'ok' ? 'muted' : 'alert warn'}>{info}</div>}
       {state === 'missing' && (
-        <div className="muted">
-          One-time install (needs Node.js 20+). In the QA Forge extension folder run:
-          <pre className="json" style={{ whiteSpace: 'pre-wrap' }}>node runner/install.mjs {chrome.runtime.id}</pre>
-          then reload the extension and press Connect.
+        <div className="stack">
+          <div className="muted">One-time setup (needs Node.js 20+, no admin rights). Open <b>PowerShell</b>, paste this and press Enter:</div>
+          <pre className="json" style={{ whiteSpace: 'pre-wrap' }} aria-label="Runner install command">{installCmd}</pre>
+          <button className="btn sm" onClick={() => void navigator.clipboard.writeText(installCmd).then(() => setCopied(true))}>{copied ? '✓ Copied' : '📋 Copy command'}</button>
+          <div className="muted">It should print "QA Forge Runner installed". Then press <b>Connect</b> again (no reload needed).</div>
         </div>
       )}
       {state === 'ok' && (

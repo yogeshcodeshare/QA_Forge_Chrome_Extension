@@ -199,6 +199,21 @@ test('Local mode: runner setup → run on this PC with live progress → results
   await panel.getByRole('button', { name: 'Add project' }).click();
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
 
+  // The real panel (nothing faked yet) can talk to native apps: the permission is part of the manifest.
+  // (As an optional permission, Chrome only added connectNative after a reload: "connectNative is not a function".)
+  expect(await panel.evaluate(() => typeof chrome.runtime.connectNative)).toBe('function');
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: /Run smoke|▶ Run/ }).first().click();
+  await panel.getByRole('button', { name: /On this PC/ }).click();
+  await panel.getByRole('button', { name: 'Connect' }).click();
+  // Either the real runner answers (installed on this machine) or the panel explains how to install it.
+  await expect(panel.getByText(/Runner \d+\.\d+\.\d+ · Node|not installed on this PC yet/).first()).toBeVisible();
+  if (await panel.getByText('not installed on this PC yet').isVisible()) {
+    await expect(panel.getByLabel('Runner install command')).toContainText(/^cd ".*qa-forge-extension"; node runner\/install\.mjs [a-p]{32}$/);
+  }
+  await panel.reload(); // drop that connection before the stand-in below
+  await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
+
   // Stand-in for the native runner: same messages as runner/host.mjs (the real host is tested in runner.test.ts).
   await panel.evaluate((resultsJson) => {
     const w = window as unknown as { __sent: unknown[] };

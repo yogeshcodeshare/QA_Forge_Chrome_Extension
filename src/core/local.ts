@@ -52,6 +52,9 @@ export class LocalRunner {
   private connect(): Port {
     if (this.port) return this.port;
     this.disconnectReason = null;
+    if (typeof chrome.runtime.connectNative !== 'function') {
+      throw new Error('Chrome has not enabled the runner connection for this version of QA Forge yet. Reload QA Forge in chrome://extensions (↻), reopen the panel and press Connect again.');
+    }
     const port = chrome.runtime.connectNative(HOST_NAME);
     port.onMessage.addListener((m: Record<string, unknown>) => this.listeners.forEach((l) => l(m)));
     port.onDisconnect.addListener(() => {

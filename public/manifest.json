@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "QA Forge",
   "short_name": "QA Forge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Record, document and run website tests as Playwright suites in your GitHub.",
   "minimum_chrome_version": "116",
   "icons": {
@@ -29,7 +29,8 @@
     "storage",
     "scripting",
     "webNavigation",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://api.github.com/*",
@@ -50,7 +51,6 @@
     }
   },
   "optional_permissions": [
-    "debugger",
-    "nativeMessaging"
+    "debugger"
   ]
 }
