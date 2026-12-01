@@ -63,7 +63,7 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.8.0' });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.9.0' });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });
@@ -119,5 +119,40 @@ describe('runner: Playwright agents through Claude Code', () => {
     expect(agentLine({ type: 'system', subtype: 'init', model: 'claude-x', tools: ['Read', 'mcp__playwright-test__test_run', 'mcp__playwright-test__test_debug'] })).toBe('Claude Code started (claude-x) with 2 Playwright tools');
     expect(agentLine({ type: 'assistant', message: { content: [{ type: 'text', text: 'Running the test' }, { type: 'tool_use', name: 'mcp__playwright-test__test_run', input: { grep: 'TC-HOME-902' } }] } })).toBe('Running the test\n▸ test_run {"grep":"TC-HOME-902"}');
     expect(agentLine({ type: 'user' })).toBeNull();
+  });
+});
+
+describe('runner: setting up a PC (browser tools, folder, clone)', () => {
+  it('finds which Playwright downloads a project needs and whether they are on this PC', async () => {
+    // @ts-expect-error plain JS module
+    const { playwrightTools } = await import('../../runner/setup.mjs');
+    const fs = await import('fs');
+    const os = await import('os');
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-proj-'));
+    const pw = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-pw-'));
+    fs.mkdirSync(path.join(proj, 'node_modules', 'playwright-core'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'node_modules', 'playwright-core', 'browsers.json'), JSON.stringify({ browsers: [{ name: 'chromium', revision: '1255' }, { name: 'ffmpeg', revision: '1013' }, { name: 'webkit', revision: '1' }] }));
+    fs.mkdirSync(path.join(pw, 'chromium-1255'));
+    // Like the tester's PC: Chrome-for-testing present, ffmpeg missing → every test failed "requires ffmpeg".
+    expect(playwrightTools(proj, pw)).toEqual({ chromium: { revision: '1255', installed: true }, ffmpeg: { revision: '1013', installed: false } });
+  });
+
+  it('clones with fixed commands only and rejects odd repo names', async () => {
+    // @ts-expect-error plain JS module
+    const { REPO, cloneSteps } = await import('../../runner/setup.mjs');
+    expect(REPO.test('yogesh/Lego_QA_Forge')).toBe(true);
+    expect(REPO.test('a/b; rm -rf /')).toBe(false);
+    expect(REPO.test('https://evil.example/x')).toBe(false);
+    const { target, steps } = cloneSteps(path.resolve('/work'), 'owner/project-tests');
+    expect(target).toBe(path.join(path.resolve('/work'), 'project-tests'));
+    expect(steps[0]).toMatchObject({ cmd: 'git', args: ['clone', 'https://github.com/owner/project-tests.git', target] });
+    expect(steps.at(-1).args.slice(-2)).toEqual(['install', 'ffmpeg']);
+  });
+
+  it('recognises setup failures (so the panel offers "Install browser tools", not the healer)', async () => {
+    const { SETUP_ERROR } = await import('../../src/sidepanel/screens/LocalRun');
+    expect(SETUP_ERROR.test("Error: browserContext.newPage: Executable doesn't exist at C:/Users/x/ms-playwright/ffmpeg-1013/ffmpeg-win64.exe")).toBe(true);
+    expect(SETUP_ERROR.test('Error: browserType.launch: Executable doesn\'t exist at chrome-headless-shell.exe')).toBe(true);
+    expect(SETUP_ERROR.test('expect(locator).toBeVisible() failed')).toBe(false);
   });
 });

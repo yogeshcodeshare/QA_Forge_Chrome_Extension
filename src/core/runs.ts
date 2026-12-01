@@ -40,6 +40,12 @@ export interface RunRecord {
   label: string;
   /** cloud = GitHub Actions; local = QA Forge Runner on this PC. */
   mode?: 'cloud' | 'local';
+  /** A selection run (raw grep, not a suite in suites.json). */
+  rawGrep?: boolean;
+  /** Local runs: how it ran, so "Run again" does the same. */
+  localOpts?: { headed: boolean; useChrome: boolean };
+  /** Things the runner told us (e.g. videos off because ffmpeg is missing). */
+  notices?: string[];
   status: RunStatus;
   ghRunId?: number;
   htmlUrl?: string;

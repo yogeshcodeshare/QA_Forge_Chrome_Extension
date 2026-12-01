@@ -13,6 +13,7 @@ export type RunnerEvent =
   | { type: 'event'; ev: 'testEnd'; title: string; status: string; outcome: 'expected' | 'unexpected' | 'flaky' | 'skipped'; retry: number; durationMs: number; error?: string }
   | { type: 'event'; ev: 'end'; status: string }
   | { type: 'log'; text: string }
+  | { type: 'notice'; kind?: string; text: string }
   | { type: 'done'; code: number | null; results: PwReport | null }
   | { type: 'error'; message: string }
   | { type: 'stopped' };
@@ -40,6 +41,8 @@ export interface ProjectCheck {
   chrome?: boolean;
   /** The project's playwright.config.ts honours PW_CHANNEL (template 2026-12-01+). */
   channelSupport?: boolean;
+  /** Playwright downloads this project needs, and whether they are on this PC. */
+  tools?: Record<string, { revision: string; installed: boolean }>;
 }
 
 type Port = chrome.runtime.Port;
@@ -118,6 +121,32 @@ export class LocalRunner {
     };
     this.listeners.add(on);
     port.postMessage({ type: 'run', ...opts });
+  }
+
+  /** The operating system's folder dialog (runner side): the extension can't see real folder paths. */
+  pickFolder(title: string): Promise<string | null> {
+    return this.ask<{ path: string | null }>({ type: 'pick-folder', title }, 'folder', 300_000).then((r) => r.path);
+  }
+
+  /** Long setup jobs (install browser tools, clone a project): log lines until setup-done. */
+  setup(msg: { type: 'install-tools'; projectPath: string; chromium?: boolean } | { type: 'clone'; parentPath: string; repo: string }, onLog: (t: string) => void): Promise<{ code: number; path?: string; error?: string }> {
+    return new Promise((resolve) => {
+      let port: chrome.runtime.Port;
+      try {
+        port = this.connect();
+      } catch (e) {
+        return resolve({ code: 1, error: (e as Error).message });
+      }
+      const on = (m: Record<string, unknown>): void => {
+        if (m.type === 'setup-log') return onLog(String(m.text));
+        if (m.type === 'setup-done' || m.type === 'error' || m.type === '__disconnected__') {
+          this.listeners.delete(on);
+          resolve(m.type === 'setup-done' ? { code: Number(m.code), path: m.path as string | undefined, error: m.error as string | undefined } : { code: 1, error: String(m.message) });
+        }
+      };
+      this.listeners.add(on);
+      port.postMessage(msg);
+    });
   }
 
   /** Run a Playwright agent (healer / planner / generator) through Claude Code in the project folder. */

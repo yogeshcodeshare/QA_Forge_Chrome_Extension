@@ -19,6 +19,11 @@
  *   → {type:'agent', projectPath, agent:'healer'|'planner'|'generator', target?}
  *        runs the project's Playwright agent through Claude Code (see agents.mjs)
  *        ← {type:'agent-log', text} … ← {type:'agent-done', code, summary, changed:[{status, file}]}
+ *   → {type:'install-tools', projectPath, chromium?}  installs Playwright's ffmpeg (+ chromium) for that project
+ *        ← {type:'setup-log', text} … ← {type:'setup-done', code}
+ *   → {type:'pick-folder', title?}                     ← {type:'folder', path|null}   (the OS folder dialog)
+ *   → {type:'clone', parentPath, repo:'owner/name'}    git clone + npm ci + ffmpeg into parentPath/name
+ *        ← {type:'setup-log', text} … ← {type:'setup-done', code, path}
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -26,8 +31,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
+import { REPO, cloneSteps, pickFolder, playwrightTools } from './setup.mjs';
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -65,7 +71,7 @@ export function checkProject(projectPath) {
   const p = path.resolve(projectPath);
   if (!existsSync(path.join(p, 'qa-forge.project.json'))) return { ok: false, reason: 'Not a QA Forge project folder (qa-forge.project.json missing). Clone the project repo and point to that folder.' };
   const cli = path.join(p, 'node_modules', '@playwright', 'test', 'cli.js');
-  if (!existsSync(cli)) return { ok: false, reason: 'Dependencies not installed. In that folder run: npm ci && npx playwright install chromium' };
+  if (!existsSync(cli)) return { ok: false, reason: 'Packages are not installed in this folder yet. In that folder run: npm ci' };
   let branch = '', commit = '', dirty = false;
   try {
     branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: p, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -86,7 +92,7 @@ export function checkProject(projectPath) {
   } catch {
     /* ignore */
   }
-  return { ok: true, path: p, cli, branch, commit, dirty, name, chrome: !!findChrome(), channelSupport };
+  return { ok: true, path: p, cli, branch, commit, dirty, name, chrome: !!findChrome(), channelSupport, tools: playwrightTools(p) };
 }
 
 /** The installed Google Chrome, if any (used for visible runs when Playwright's Chromium can't start). */
@@ -145,7 +151,18 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     delete env.BASE_URL;
     if (msg.baseUrl) env.BASE_URL = String(msg.baseUrl);
     delete env.PW_CHANNEL;
-    if (msg.useChrome && chk.chrome && chk.channelSupport) env.PW_CHANNEL = 'chrome';
+    const useChrome = msg.useChrome && chk.chrome && chk.channelSupport;
+    if (useChrome) env.PW_CHANNEL = 'chrome';
+    // Without Playwright's ffmpeg, every test fails before it starts ("Video rendering requires ffmpeg").
+    // Run without video instead, and say so; the panel offers to install it.
+    if (chk.tools.ffmpeg && !chk.tools.ffmpeg.installed) {
+      env.PW_VIDEO = 'off';
+      send({ type: 'notice', kind: 'ffmpeg', text: 'Videos of failed tests are off: Playwright\'s video recorder (ffmpeg) is not installed on this PC. Press "Install browser tools" to add it.' });
+    }
+    const pwBrowser = msg.headed !== false ? chk.tools.chromium : chk.tools['chromium-headless-shell'];
+    if (!useChrome && pwBrowser && !pwBrowser.installed) {
+      return send({ type: 'error', message: 'Playwright\'s own browser is not installed on this PC. Tick "Use my installed Google Chrome", or press "Install browser tools".' });
+    }
 
     if (DEBUG) process.stderr.write(`[runner] spawn ${process.execPath} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(process.execPath, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false });
@@ -195,6 +212,9 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     if (!claude) return send({ type: 'error', message: 'Claude Code is not installed on this PC (the "claude" command). Install it and sign in once, then try again.' });
     const env = { ...process.env, FORCE_COLOR: '0' };
     delete env.BASE_URL;
+    // The healer replays tests too: same browser choice as local runs (installed Chrome when the project allows it).
+    if (chk.chrome && chk.channelSupport) env.PW_CHANNEL = 'chrome';
+    if (chk.tools.ffmpeg && !chk.tools.ffmpeg.installed) env.PW_VIDEO = 'off';
     const args = agentArgs(msg.agent, target);
     if (DEBUG) process.stderr.write(`[runner] spawn ${claude} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(claude, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -233,18 +253,68 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     });
   }
 
+  /** Run fixed commands one after another, streaming their output; stop at the first failure. */
+  function runSteps(steps, extra = {}) {
+    let i = 0;
+    const next = () => {
+      if (i >= steps.length) {
+        child = null;
+        return send({ type: 'setup-done', code: 0, ...extra });
+      }
+      const s = steps[i++];
+      send({ type: 'setup-log', text: `▸ ${s.label}` });
+      child = spawn(s.cmd, s.args, { cwd: s.cwd, env: { ...process.env, FORCE_COLOR: '0' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      const out = (d) => String(d).split(/\r?\n/).filter((l) => l.trim()).forEach((l) => send({ type: 'setup-log', text: l.slice(0, 300) }));
+      child.stdout.on('data', out);
+      child.stderr.on('data', out);
+      child.on('error', (e) => {
+        child = null;
+        send({ type: 'setup-done', code: 1, error: `${s.label} failed: ${e.message}` });
+      });
+      child.on('close', (code) => {
+        if (code === 0) return next();
+        child = null;
+        send({ type: 'setup-done', code, error: `${s.label} failed (exit ${code}). See the log above.` });
+      });
+    };
+    next();
+  }
+
+  function installTools(msg) {
+    if (child) return send({ type: 'error', message: 'Something is already running.' });
+    const chk = checkProject(msg.projectPath);
+    if (!chk.ok) return send({ type: 'error', message: chk.reason });
+    const what = ['ffmpeg', ...(msg.chromium ? ['chromium'] : [])];
+    runSteps([{ label: `Installing Playwright ${what.join(' + ')}`, cmd: process.execPath, args: [chk.cli, 'install', ...what], cwd: chk.path }]);
+  }
+
+  function clone(msg) {
+    if (child) return send({ type: 'error', message: 'Something is already running.' });
+    if (typeof msg.parentPath !== 'string' || !path.isAbsolute(msg.parentPath) || !existsSync(msg.parentPath)) return send({ type: 'error', message: 'Choose an existing folder to put the project in.' });
+    if (typeof msg.repo !== 'string' || !REPO.test(msg.repo)) return send({ type: 'error', message: 'Invalid repository.' });
+    const { target, steps } = cloneSteps(path.resolve(msg.parentPath), msg.repo);
+    if (existsSync(target)) return send({ type: 'error', message: `${target} already exists. Use it as the project folder, or choose another place.` });
+    runSteps(steps, { path: target });
+  }
+
   const handle = (msg) => {
     switch (msg?.type) {
       case 'hello':
         return send({ type: 'hello', version: VERSION, node: process.version, platform: process.platform });
       case 'check': {
         const c = checkProject(msg.projectPath);
-        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name, chrome: c.chrome, channelSupport: c.channelSupport });
+        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name, chrome: c.chrome, channelSupport: c.channelSupport, tools: c.tools });
       }
       case 'run':
         return run(msg);
       case 'agent':
         return agent(msg);
+      case 'install-tools':
+        return installTools(msg);
+      case 'clone':
+        return clone(msg);
+      case 'pick-folder':
+        return void pickFolder(typeof msg.title === 'string' ? msg.title.slice(0, 80) : 'Choose a folder').then((p) => send({ type: 'folder', path: p }));
       case 'stop':
         if (child) child.kill();
         return send({ type: 'stopped' });

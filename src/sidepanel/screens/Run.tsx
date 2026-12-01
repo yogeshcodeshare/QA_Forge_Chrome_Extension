@@ -3,7 +3,7 @@ import { GitHubError } from '../../core/github';
 import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
 import { db } from '../../shared/db';
 import { useApp } from '../state';
-import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, startLocal, useSession } from './LocalRun';
+import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
 import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
@@ -27,7 +27,7 @@ export function RunScreen() {
     }
   }, [app.pendingRun, app]);
   if (view.kind === 'consent') return <Consent suite={view.suite} sel={view.sel} onCancel={() => setView({ kind: 'home' })} onStarted={(id) => setView({ kind: 'run', id })} />;
-  if (view.kind === 'run') return <RunView id={view.id} onBack={() => setView({ kind: 'home' })} />;
+  if (view.kind === 'run') return <RunView key={view.id} id={view.id} onBack={() => setView({ kind: 'home' })} onOpen={(id) => setView({ kind: 'run', id })} />;
   return <RunHome onRun={(suite) => setView({ kind: 'consent', suite })} onOpen={(id) => setView({ kind: 'run', id })} />;
 }
 
@@ -144,6 +144,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       expectedCases: plan.automated.length,
       label,
       mode,
+      rawGrep: !!plan.rawGrep,
       status: 'starting',
       startedAt: Date.now(),
     };
@@ -231,7 +232,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
 }
 
 /** Live progress (polls GitHub) and then results. Resumes polling if the panel was closed. */
-function RunView({ id, onBack }: { id: string; onBack: () => void }) {
+function RunView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpen: (id: string) => void }) {
   const app = useApp();
   const p = app.active!;
   const [r, setR] = useState<RunRecord | null>(null);
@@ -329,7 +330,9 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         </div>
       )}
 
+      {(r.notices ?? []).map((n, i) => <div key={i} className="alert warn">{n}</div>)}
       {r.error && <div className="alert bad" role="alert">{r.error}</div>}
+      {done && <RunAgain r={r} onOpen={onOpen} />}
       {r.results && <Results r={r} />}
       {r.status === 'completed' && !r.results && !r.error && <p className="muted"><span className="spin" /> Downloading results…</p>}
     </div>
@@ -342,6 +345,8 @@ function Results({ r }: { r: RunRecord }) {
   const t = res.totals;
   const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
   const [open, setOpen] = useState<string | null>(res.cases.find((c) => c.status === 'failed')?.title ?? null);
+  const failedCases = res.cases.filter((c) => c.status === 'failed');
+  const setupOnly = failedCases.length > 0 && failedCases.every((c) => SETUP_ERROR.test(c.error ?? ''));
   const [busy, setBusy] = useState(false);
 
   async function pdf(): Promise<void> {
@@ -377,7 +382,14 @@ function Results({ r }: { r: RunRecord }) {
         ))}
       </div>
 
-      {t.failed > 0 && <HealPanel projectId={r.projectId} failedTitles={res.cases.filter((c) => c.status === 'failed').map((c) => c.title)} />}
+      {t.failed > 0 && (setupOnly ? (
+        <div className="alert warn stack" role="note" aria-label="Setup problem">
+          <b>This is a setup problem on this PC, not a test problem.</b>
+          <div>Every failure says Playwright couldn't start its browser or video recorder, so no test step ran and the healer can't help. Open <b>Run → 🖥 On this PC</b>: tick <b>Use my installed Google Chrome</b> and press <b>Install browser tools</b>, then <b>↻ Run again</b>.</div>
+        </div>
+      ) : (
+        <HealPanel projectId={r.projectId} failedTitles={res.cases.filter((c) => c.status === 'failed').map((c) => c.title)} />
+      ))}
 
       <div className="row">
         <button className="btn primary grow" onClick={() => void pdf()} disabled={busy}>{busy ? <span className="spin" /> : '⬇ PDF report'}</button>
@@ -424,6 +436,45 @@ function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle
           {!c.steps.length && !c.failureShot && <div className="muted">No step screenshots for this test.</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Same tests, same place, same settings: after fixing something (or after the healer), run it again. */
+function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void }) {
+  const app = useApp();
+  const p = app.active!;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const local = r.mode === 'local';
+
+  async function again(): Promise<void> {
+    setBusy(true);
+    setErr(null);
+    try {
+      const plan = { suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, automated: [], manual: [], excluded: [], rawGrep: r.rawGrep } as RunPlan;
+      const rec: RunRecord = { id: `run_${Date.now().toString(36)}`, projectId: r.projectId, suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, expectedCases: r.expectedCases, label: newLabel(r.suite), mode: r.mode, rawGrep: r.rawGrep, status: 'starting', startedAt: Date.now() };
+      if (local) {
+        const path = await storage.getLocalPath(p.id);
+        if (!path) throw new Error('Set the project folder first (Run → 🖥 On this PC).');
+        await startLocal(rec, plan, { path, pull: false, headed: r.localOpts?.headed ?? true, useChrome: r.localOpts?.useChrome ?? true });
+      } else {
+        if (!app.gh) throw new Error('Connect GitHub first.');
+        await startRun(app.gh, p, plan, rec.label);
+        await db.putRun(rec);
+      }
+      onOpen(rec.id);
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="row" style={{ flexWrap: 'wrap' }}>
+      <button className="btn primary" onClick={() => void again()} disabled={busy}>{busy ? <span className="spin" /> : `↻ Run again ${local ? 'on this PC' : 'in GitHub Actions'}`}</button>
+      <span className="muted grow">Same {r.expectedCases} test{r.expectedCases === 1 ? '' : 's'}, same settings.</span>
+      {err && <div className="alert bad" role="alert" style={{ width: '100%' }}>{err}</div>}
     </div>
   );
 }

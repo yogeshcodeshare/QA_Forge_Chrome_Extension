@@ -92,6 +92,11 @@ function main() {
     if (!c.ok) bad(c.reason, 'Clone the project repo (git clone …), then in it: npm ci && npx playwright install chromium');
     else {
       ok(`${c.name || 'QA Forge project'}`, `${c.branch || '?'} @ ${c.commit || '?'}${c.dirty ? ', has local changes' : ''}`);
+      const ff = c.tools?.ffmpeg;
+      if (ff && !ff.installed) bad(`Playwright video recorder (ffmpeg ${ff.revision}) not installed: tests run, but without videos`, `In that folder run: npx playwright install ffmpeg   (or press "Install browser tools" in QA Forge)`);
+      else if (ff) ok('Playwright video recorder (ffmpeg)');
+      const cr = c.tools?.chromium;
+      if (cr && !cr.installed) info(`Playwright's own Chromium ${cr.revision} not installed: fine when you use "Use my installed Google Chrome"`);
       if (c.channelSupport) ok('Can run in your installed Chrome (PW_CHANNEL)');
       else bad('playwright.config.ts has no PW_CHANNEL switch', 'git pull (the template change is in the project repo) or copy playwright.config.ts from the standard template');
       if (existsSync(path.join(c.path, '.claude', 'agents', 'playwright-test-healer.md')) && existsSync(path.join(c.path, '.mcp.json'))) ok('Playwright agents (planner / generator / healer)');
