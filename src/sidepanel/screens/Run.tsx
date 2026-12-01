@@ -109,7 +109,7 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<'cloud' | 'local'>('cloud');
-  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean }>({ path: '', ok: false, pull: false, headed: true });
+  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: false, headed: true, useChrome: true });
   const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
   const plan = useMemo(() => planRun(d.testCases, d.suites, suite, target, allowDestructive), [d, suite, target, allowDestructive]);

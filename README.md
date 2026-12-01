@@ -11,6 +11,8 @@ npm run build          # → dist/
 ```
 Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → choose `dist/`. Pin QA Forge and click it: the side panel opens on the right.
 
+**Setup check:** `npm run doctor -- "<path to your project clone>"` checks Node, Git, Chrome, Claude Code, the build, the runner registration for this `dist/` folder's extension id, and the project folder (read-only; prints the fix for anything missing). Step-by-step test script: `QA-Forge/docs/TESTING_GUIDE.md`.
+
 ## Sign in
 - **Access token:** create a fine-grained token on GitHub (repo access: your test repos; permissions: Contents RW, Actions RW, Metadata R, plus Administration W for "New project"). Paste it in the panel.
 - **Device code:** create a GitHub OAuth App with **Enable Device Flow** ticked, and paste its Client ID. No secret is needed.
@@ -79,6 +81,7 @@ Token needs **Actions: read & write** to start runs and download results.
 | **GitHub Actions** (Run → ☁) | GitHub's servers | progress in the panel, then results + screenshots | skipped |
 
 - **Live replay** asks once for the `debugger` permission; Chrome shows a "QA Forge started debugging this browser" bar while it runs (closing it stops the replay). Actions may fall back to an alternative locator; **checks never do**, so a changed page fails the check instead of passing on a different element. Stops at the first failure with the reason.
+- **Use my installed Google Chrome** (on by default when Chrome is installed and the project's `playwright.config.ts` has the template's `PW_CHANNEL` switch): visible runs use your Chrome instead of Playwright's Chromium, for PCs where that one won't start.
 - **On this PC** needs the one-time runner install: see [runner/README.md](runner/README.md). Then set the project's local folder (a clone with `npm ci` done), optionally *git pull first*, and choose whether to show the browser.
 
 ## One test case or a whole feature

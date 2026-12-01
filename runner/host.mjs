@@ -27,7 +27,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -80,7 +80,24 @@ export function checkProject(projectPath) {
   } catch {
     /* ignore */
   }
-  return { ok: true, path: p, cli, branch, commit, dirty, name };
+  let channelSupport = false;
+  try {
+    channelSupport = readFileSync(path.join(p, 'playwright.config.ts'), 'utf8').includes('PW_CHANNEL');
+  } catch {
+    /* ignore */
+  }
+  return { ok: true, path: p, cli, branch, commit, dirty, name, chrome: !!findChrome(), channelSupport };
+}
+
+/** The installed Google Chrome, if any (used for visible runs when Playwright's Chromium can't start). */
+export function findChrome() {
+  const c =
+    process.platform === 'win32'
+      ? [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean).map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+      : process.platform === 'darwin'
+        ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+        : ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'];
+  return c.find((f) => existsSync(f)) ?? null;
 }
 
 /** Results without embedded screenshots (Chrome limits a host message to 1 MB). */
@@ -127,6 +144,8 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     // .env / qa-forge.project.json decide, unless QA Forge explicitly sends a target URL.
     delete env.BASE_URL;
     if (msg.baseUrl) env.BASE_URL = String(msg.baseUrl);
+    delete env.PW_CHANNEL;
+    if (msg.useChrome && chk.chrome && chk.channelSupport) env.PW_CHANNEL = 'chrome';
 
     if (DEBUG) process.stderr.write(`[runner] spawn ${process.execPath} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(process.execPath, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false });
@@ -220,7 +239,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         return send({ type: 'hello', version: VERSION, node: process.version, platform: process.platform });
       case 'check': {
         const c = checkProject(msg.projectPath);
-        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name });
+        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name, chrome: c.chrome, channelSupport: c.channelSupport });
       }
       case 'run':
         return run(msg);

@@ -33,18 +33,19 @@ export function useSession(): Session | null {
 }
 
 /** Runner status + project folder, shown in the permission screen when "On this PC" is chosen. */
-export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean }) => void }) {
+export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }) => void }) {
   const [state, setState] = useState<'unknown' | 'connecting' | 'ok' | 'missing'>('unknown');
   const [info, setInfo] = useState('');
   const [path, setPath] = useState('');
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [pull, setPull] = useState(false);
   const [headed, setHeaded] = useState(true);
+  const [useChrome, setUseChrome] = useState(true);
 
   useEffect(() => {
     void storage.getLocalPath(projectId).then(setPath);
   }, [projectId]);
-  useEffect(() => onReady({ path, ok: state === 'ok' && !!check?.ok, pull, headed }), [path, state, check, pull, headed, onReady]);
+  useEffect(() => onReady({ path, ok: state === 'ok' && !!check?.ok, pull, headed, useChrome: useChrome && !!check?.chrome && !!check?.channelSupport }), [path, state, check, pull, headed, useChrome, onReady]);
 
   async function connect(): Promise<void> {
     setState('connecting');
@@ -101,6 +102,11 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
             <div className="alert bad">{check.reason}</div>
           ))}
           <label className="chk"><input type="checkbox" checked={headed} onChange={(e) => setHeaded(e.target.checked)} /> Show the browser window (watch it run)</label>
+          {check?.ok && check.chrome && (check.channelSupport ? (
+            <label className="chk"><input type="checkbox" checked={useChrome} onChange={(e) => setUseChrome(e.target.checked)} /> Use my installed Google Chrome (recommended if Playwright's own browser doesn't open on this PC)</label>
+          ) : (
+            <div className="muted">To run in your installed Chrome, update <code>playwright.config.ts</code> from the standard template (PW_CHANNEL).</div>
+          ))}
           <label className="chk"><input type="checkbox" checked={pull} onChange={(e) => setPull(e.target.checked)} /> Get the latest tests first (git pull --ff-only)</label>
         </>
       )}
@@ -108,11 +114,11 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
   );
 }
 
-export async function startLocal(rec: RunRecord, plan: RunPlan, opts: { path: string; pull: boolean; headed: boolean }): Promise<void> {
+export async function startLocal(rec: RunRecord, plan: RunPlan, opts: { path: string; pull: boolean; headed: boolean; useChrome?: boolean }): Promise<void> {
   session = { runId: rec.id, projectPath: opts.path, tests: [], total: 0, log: [], done: false };
   emit();
   await db.putRun({ ...rec, mode: 'local', status: 'in_progress', phase: 'Starting the browser' });
-  runner.run({ projectPath: opts.path, grep: plan.grep, grepInvert: plan.grepInvert || undefined, baseUrl: rec.baseUrl || undefined, headed: opts.headed, pull: opts.pull }, (e: RunnerEvent) => void onEvent(rec.id, e));
+  runner.run({ projectPath: opts.path, grep: plan.grep, grepInvert: plan.grepInvert || undefined, baseUrl: rec.baseUrl || undefined, headed: opts.headed, pull: opts.pull, useChrome: opts.useChrome }, (e: RunnerEvent) => void onEvent(rec.id, e));
 }
 
 async function onEvent(runId: string, e: RunnerEvent): Promise<void> {

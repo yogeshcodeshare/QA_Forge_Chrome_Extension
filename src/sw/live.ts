@@ -51,26 +51,48 @@ function cdp<T = unknown>(tabId: number, method: string, params?: object): Promi
   return chrome.debugger.sendCommand({ tabId }, method, params) as Promise<T>;
 }
 
-async function waitForLoad(tabId: number, timeoutMs = 20000): Promise<void> {
+/**
+ * After an action that may navigate: wait up to `startWithinMs` for a navigation to start (tab loading or URL
+ * changed from `before`), then for the page to finish loading. If nothing starts, the action didn't navigate.
+ * (A fixed short sleep was not enough on a busy machine: the replay continued on the old page.)
+ */
+async function waitForLoad(tabId: number, before: string | undefined, timeoutMs = 20000, startWithinMs = 1200): Promise<void> {
+  const startEnd = Date.now() + startWithinMs;
+  let started = false;
+  while (Date.now() < startEnd) {
+    const t = await chrome.tabs.get(tabId);
+    if (t.status === 'loading' || (before !== undefined && t.url !== before)) {
+      started = true;
+      break;
+    }
+    await sleep(60);
+  }
+  if (!started) return;
+  await waitComplete(tabId, timeoutMs);
+}
+
+async function waitComplete(tabId: number, timeoutMs = 20000): Promise<void> {
   const end = Date.now() + timeoutMs;
-  await sleep(250); // let a navigation start
   while (Date.now() < end) {
     const t = await chrome.tabs.get(tabId);
     if (t.status === 'complete') return;
-    await sleep(150);
+    await sleep(100);
   }
 }
 
+const urlOf = async (tabId: number): Promise<string | undefined> => (await chrome.tabs.get(tabId)).url;
+
 async function toPlayer<T>(tabId: number, msg: PlayerMsg): Promise<T> {
   // (Re)inject after page loads: a new document has no player yet.
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const r = await chrome.tabs.sendMessage(tabId, msg);
       if (r !== undefined) return r as T;
     } catch {
-      /* not injected yet */
+      /* not injected yet, or the document was being replaced */
     }
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['player.js'] });
+    await waitComplete(tabId, 10000);
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['player.js'] }).catch(() => undefined);
   }
   return (await chrome.tabs.sendMessage(tabId, msg)) as T;
 }
@@ -103,13 +125,14 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
   switch (s.type) {
     case 'navigate':
       await chrome.tabs.update(tabId, { url: s.url });
-      await waitForLoad(tabId);
+      await waitForLoad(tabId, undefined, 20000, 3000);
       return null;
     case 'click': {
       const l = await locate(tabId, s);
       if (!l.found) return l.info;
+      const before = await urlOf(tabId);
       await mouseClick(tabId, l.x, l.y);
-      await waitForLoad(tabId, 10000);
+      await waitForLoad(tabId, before, 10000);
       return null;
     }
     case 'check':
@@ -135,8 +158,9 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
     case 'press': {
       const l = await locate(tabId, s);
       if (!l.found) return l.info;
+      const before = await urlOf(tabId);
       await pressKey(tabId, s.value ?? 'Enter');
-      await waitForLoad(tabId, 10000);
+      await waitForLoad(tabId, before, 10000);
       return null;
     }
     case 'assert': {
@@ -155,7 +179,10 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
       const end = Date.now() + STEP_TIMEOUT;
       while (Date.now() < end) {
         const t = await chrome.tabs.get(tabId);
-        if (t.url && new URL(t.url).pathname === path) return null;
+        if (t.url && new URL(t.url).pathname === path) {
+          await waitComplete(tabId, STEP_TIMEOUT);
+          return null;
+        }
         await sleep(200);
       }
       const now = (await chrome.tabs.get(tabId)).url ?? '';
