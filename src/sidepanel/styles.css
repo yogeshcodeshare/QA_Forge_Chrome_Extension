@@ -190,3 +190,10 @@ select option { color: var(--ink); background: var(--bg); }
 .aisteps li.now { color: var(--ink); font-weight: 700; }
 .aisteps li.now span { background: var(--brand); color: #fff; border-color: var(--brand); }
 .aitodo { margin-top: 6px; font-size: 12.5px; }
+/* Proposed test cases: one line per case, expand for details */
+.proposal .casehead { gap: 6px; }
+.casetoggle { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; color: var(--ink); min-width: 0; }
+.casetitle { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.caseno { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--brand-2); color: var(--brand); }
+.chev { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; color: var(--muted); flex: none; }
+.proposal.saved { opacity: .75; }

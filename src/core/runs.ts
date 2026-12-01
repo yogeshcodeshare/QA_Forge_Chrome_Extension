@@ -83,6 +83,21 @@ export interface RunPlan {
   manual: TestCase[];
   /** Cases left out on production because they change data or pay. */
   excluded: TestCase[];
+  /** A selection (not a suite in suites.json): the workflow gets the grep directly. */
+  rawGrep?: boolean;
+}
+
+/** A run of chosen test cases (e.g. the cases just saved, or one feature from the Library). */
+export interface Selection {
+  name: string;
+  ids: string[];
+}
+
+export const idsGrep = (ids: string[]): string => `\\b(${ids.map((i) => i.replace(/[^\w-]/g, '')).join('|')})\\b`;
+
+export function planSelection(cases: TestCase[], sel: Selection, baseUrl: string, allowDestructive = false): RunPlan {
+  const suites: SuitesFile = { suites: { [sel.name]: { description: 'selected test cases', grep: idsGrep(sel.ids) } } };
+  return { ...planRun(cases, suites, sel.name, baseUrl, allowDestructive), rawGrep: true };
 }
 
 const tagsOf = (tc: TestCase): string[] => [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`];
@@ -116,8 +131,8 @@ export function newLabel(suite: string): string {
 
 export async function startRun(gh: GitHubClient, p: Project, plan: RunPlan, label: string): Promise<void> {
   await gh.dispatchWorkflow(p.owner, p.repo, WORKFLOW, p.defaultBranch, {
-    suite: plan.suite,
-    grep: '',
+    suite: plan.rawGrep ? 'sanity' : plan.suite,
+    grep: plan.rawGrep ? plan.grep : '',
     grep_invert: plan.grepInvert,
     base_url: plan.baseUrl === '' ? '' : plan.baseUrl,
     run_label: label,

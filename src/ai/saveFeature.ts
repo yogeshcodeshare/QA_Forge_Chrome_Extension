@@ -116,7 +116,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       expected: c.expected,
       source: input.saveDoc ? 'feature-recording' : 'ai-proposal',
       ...(input.saveDoc ? { recording: readmePath } : {}),
-      notes: `Proposed by AI from a feature recording and approved by the tester. Covers: ${c.covers.join(', ') || '-'}. Plan: ${pPath} scenario ${scenarioNo}.${c.automation === 'manual' ? ' Needs a person to verify.' : automated ? ' Playwright code generated from the plan (rule-based).' : ' No valid plan yet: automation planned.'}`,
+      notes: `Proposed by AI from a feature recording and approved by the tester. Covers: ${c.covers.join(', ') || '-'}. Plan: ${pPath} scenario ${scenarioNo}.${c.knownBug ? ` Known bug: ${c.knownBug} (test checks the expected behaviour; marked test.fail).` : ''}${c.automation === 'manual' ? ' Needs a person to verify.' : automated ? ' Playwright code generated from the plan (rule-based).' : ' No valid plan yet: automation planned.'}`,
     };
     const path = `testcases/${c.page}/${id}.json`;
     cases.push({ id, title: c.title, path });
@@ -126,7 +126,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       anySpec = true;
       const usesData = c.plan!.some((x) => x.do === 'fill' && /^\{\{\w+\}\}$/.test(x.value));
       if (usesData && Object.keys(c.testData).length) aiData[id] = c.testData;
-      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData }) });
+      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData, knownBug: c.knownBug }) });
     }
   }
 

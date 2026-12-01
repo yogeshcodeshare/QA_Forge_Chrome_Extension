@@ -68,7 +68,11 @@ export function LibraryScreen() {
             {picking && (
               <input type="checkbox" aria-label={`Select all in ${g.key}`} checked={g.cases.every((c) => picked.has(c.id))} onChange={(e) => toggle(g.cases.map((c) => c.id), e.target.checked)} />
             )}
-            {g.key} ({g.cases.length})
+            <span className="grow">{g.key} ({g.cases.length})</span>
+            {!picking && !app.active?.local && g.cases.some((c) => c.automation === 'automated') && (
+              <button className="btn sm" title={`Run the automated cases of ${g.key}`} aria-label={`Run ${g.key}`}
+                onClick={() => app.runCases({ name: `${g.key} (${by})`, ids: g.cases.filter((c) => c.automation === 'automated').map((c) => c.id) })}>▶ Run</button>
+            )}
           </h3>
           <div className="list">
             {g.cases.map((tc) => (
@@ -91,6 +95,9 @@ export function LibraryScreen() {
         </section>
       ))}
       {groups.length === 0 && <p className="muted">No cases match.</p>}
+      {picking && picked.size > 0 && !app.active?.local && (
+        <button className="btn block" onClick={() => app.runCases({ name: `${picked.size} selected case${picked.size > 1 ? 's' : ''}`, ids: [...picked] })}>▶ Run the {picked.size} selected now (no suite needed)</button>
+      )}
       {picking && <SuiteBar ids={[...picked]} onDone={() => { setPicking(false); setPicked(new Set()); }} />}
     </div>
   );

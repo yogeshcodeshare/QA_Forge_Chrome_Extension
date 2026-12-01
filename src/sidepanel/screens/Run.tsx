@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitHubError } from '../../core/github';
-import { fetchResults, findRun, newLabel, phaseOf, planRun, startRun, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
+import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
 import { db } from '../../shared/db';
 import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, startLocal, useSession } from './LocalRun';
 import { storage } from '../../shared/storage';
 
-type View = { kind: 'home' } | { kind: 'consent'; suite: string } | { kind: 'run'; id: string };
+type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
 
 /** Poll interval; tests shorten it via localStorage. */
 const pollMs = (): number => {
@@ -18,8 +18,15 @@ const pollMs = (): number => {
 };
 
 export function RunScreen() {
-  const [view, setView] = useState<View>({ kind: 'home' });
-  if (view.kind === 'consent') return <Consent suite={view.suite} onCancel={() => setView({ kind: 'home' })} onStarted={(id) => setView({ kind: 'run', id })} />;
+  const app = useApp();
+  const [view, setView] = useState<View>(() => (app.pendingRun ? { kind: 'consent', suite: app.pendingRun.name, sel: app.pendingRun } : { kind: 'home' }));
+  useEffect(() => {
+    if (app.pendingRun) {
+      setView({ kind: 'consent', suite: app.pendingRun.name, sel: app.pendingRun });
+      app.runCases(null);
+    }
+  }, [app.pendingRun, app]);
+  if (view.kind === 'consent') return <Consent suite={view.suite} sel={view.sel} onCancel={() => setView({ kind: 'home' })} onStarted={(id) => setView({ kind: 'run', id })} />;
   if (view.kind === 'run') return <RunView id={view.id} onBack={() => setView({ kind: 'home' })} />;
   return <RunHome onRun={(suite) => setView({ kind: 'consent', suite })} onOpen={(id) => setView({ kind: 'run', id })} />;
 }
@@ -99,7 +106,7 @@ const hostOf = (u: string): string => {
 };
 
 /** Permission screen: nothing runs until the user confirms exactly what and where. */
-function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () => void; onStarted: (id: string) => void }) {
+function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Selection; onCancel: () => void; onStarted: (id: string) => void }) {
   const app = useApp();
   const p = app.active!;
   const d = app.data!;
@@ -112,7 +119,7 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
   const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: false, headed: true, useChrome: true });
   const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
-  const plan = useMemo(() => planRun(d.testCases, d.suites, suite, target, allowDestructive), [d, suite, target, allowDestructive]);
+  const plan = useMemo(() => (sel ? planSelection(d.testCases, sel, target, allowDestructive) : planRun(d.testCases, d.suites, suite, target, allowDestructive)), [d, suite, sel, target, allowDestructive]);
   const prod = plan.environment === 'production';
 
   async function start(): Promise<void> {
@@ -164,7 +171,7 @@ function Consent({ suite, onCancel, onStarted }: { suite: string; onCancel: () =
       <button className="linkbtn" onClick={onCancel}>← Suites</button>
       <h2>Run “{suite}”?</h2>
       <div className="box stack">
-        <div className="row"><span className="muted" style={{ width: 96 }}>Tests</span><b>{plan.automated.length} automated</b></div>
+        <div className="row"><span className="muted" style={{ width: 96 }}>Tests</span><span><b>{plan.automated.length} automated</b>{plan.automated.length > 0 && plan.automated.length <= 15 && <span className="muted"> ({plan.automated.map((t) => t.id).join(', ')})</span>}</span></div>
         {plan.manual.length > 0 && (
           <div className="row"><span className="muted" style={{ width: 96 }}>Manual</span><span>{plan.manual.length} skipped in the cloud ({plan.manual.map((m) => m.id).join(', ')})</span></div>
         )}

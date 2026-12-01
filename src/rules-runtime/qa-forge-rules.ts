@@ -1,4 +1,4 @@
-// qa-forge-rules v1
+// qa-forge-rules v2
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
@@ -40,7 +40,15 @@ export async function open(page: Page, path: string): Promise<void> {
  */
 export async function target(page: Page, text: string, within?: string): Promise<Locator> {
   const byText = (scope: Page | Locator): Locator =>
-    scope.getByRole('link', { name: text, exact: true }).or(scope.getByRole('button', { name: text, exact: true })).filter({ visible: true }).first();
+    scope
+      .getByRole('link', { name: text, exact: true })
+      .or(scope.getByRole('button', { name: text, exact: true }))
+      // a text box can be "clicked" too (e.g. a search box that opens when clicked)
+      .or(scope.getByRole('combobox', { name: text, exact: true }))
+      .or(scope.getByRole('textbox', { name: text, exact: true }))
+      .or(scope.getByRole('searchbox', { name: text, exact: true }))
+      .filter({ visible: true })
+      .first();
   if (!within) return byText(page);
   await page.evaluate(
     ({ text, within }) => {
@@ -77,6 +85,20 @@ export async function fill(page: Page, field: string, value: string): Promise<vo
 export async function press(page: Page, key: string): Promise<void> {
   await page.keyboard.press(key);
   await page.waitForLoadState('domcontentloaded');
+}
+
+/** Visible on the page as text, a placeholder (e.g. a search box hint), or a button/link/field name. */
+export async function visible(page: Page, text: string): Promise<void> {
+  const any = page
+    .getByText(text, { exact: false })
+    .or(page.getByPlaceholder(text))
+    .or(page.getByRole('button', { name: text }))
+    .or(page.getByRole('link', { name: text }))
+    .or(page.getByRole('combobox', { name: text }))
+    .or(page.getByRole('textbox', { name: text }))
+    .filter({ visible: true })
+    .first();
+  await expect(any, `"${text}" should be visible`).toBeVisible();
 }
 
 // ---------- page facts ----------

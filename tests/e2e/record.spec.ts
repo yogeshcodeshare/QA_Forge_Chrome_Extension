@@ -415,6 +415,12 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
     if (system.includes('connection test')) return reply('OK');
     if (prompt.includes('TASK: Understand')) return reply(JSON.stringify({ summary: 'The hero banner button opens the offers page.', rules: [{ id: 'R1', text: 'Clicking "Shop now" opens a page whose heading names the offer', quote: 'it should open the offers page' }], questions: [{ id: 'Q1', text: 'Should mobile be tested too?', why: 'Banners differ on mobile' }] }));
     if (prompt.includes('TASK: Search the web')) return reply(JSON.stringify({ checks: [{ id: 'C1', title: 'Banner image loads', why: 'Broken images hide the offer' }, { id: 'C2', title: 'Link is not broken', why: '404 loses sales' }] }), { groundingMetadata: { groundingChunks: [{ web: { uri: 'https://example.org/banner-testing', title: 'Banner testing guide' } }] } });
+    if (prompt.includes('TASK: Write test cases ONLY for points in the extra information')) {
+      return reply(JSON.stringify({ testCases: [
+        { title: 'Shop now opens the offers page', steps: ['dup'], expected: 'dup', automation: 'automated' },
+        { title: 'Arabic page shows the banner', scenario: 'Arabic storefront', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['Open the Arabic home page'], expected: 'Banner is visible', automation: 'manual' },
+      ] }));
+    }
     if (prompt.includes('TASK: Write the test cases')) {
       return reply(JSON.stringify({ testCases: [
         { title: 'Shop now opens the offers page', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated',
@@ -471,6 +477,9 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   expect(writePrompt).toContain('answer: Desktop only for now');
   expect(writePrompt).toContain('C1: Banner image loads');
   expect(writePrompt).toContain('forEachBannerButton');
+  // One line per case; open them all to see the details.
+  await expect(panel.getByRole('article').nth(0).getByLabel('Test case title')).toHaveCount(0);
+  await panel.getByRole('button', { name: '▾ Expand all' }).click();
   const plan1 = panel.getByRole('article').nth(0).getByRole('group', { name: 'Automation plan 1' });
   await plan1.locator('summary').click();
   await expect(plan1).toContainText('Automation plan: 3 steps');
@@ -484,10 +493,29 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await cards.nth(1).getByLabel('Test case title').fill('Hero banner image loads');
   await cards.nth(1).getByRole('button', { name: '✓ Approve' }).click();
   await cards.nth(2).getByRole('button', { name: '✕ Delete' }).click();
-  await expect(panel.getByText('2 approved')).toBeVisible();
+  await expect(panel.getByText('2 approved and not saved yet')).toBeVisible();
   await expect(panel.getByLabel(/Also save this feature/)).toBeChecked();
+
+  // Add more from extra info: only what isn't covered yet is added (the duplicate title is dropped).
+  await panel.getByLabel('Suggestion for the AI').fill('Arabic storefront banner\nShop now opens the offers page');
+  await panel.getByRole('button', { name: '➕ Add more test cases' }).click();
+  await expect(panel.getByRole('status').filter({ hasText: 'Added 1 new test case' })).toBeVisible();
+  await expect(panel.getByRole('article')).toHaveCount(4);
+  expect(prompts.find((p) => p.includes('TEST CASES ALREADY WRITTEN'))).toContain('1. Shop now opens the offers page');
+
+  // Saving asks first.
   await panel.getByRole('button', { name: 'Save to main' }).click();
+  await expect(panel.getByRole('alertdialog', { name: 'Confirm save' })).toContainText('2 test cases, 1 Playwright spec, the plan file and the feature document');
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  expect(state.repos['tester/demo-tests'].commits).toHaveLength(1); // nothing saved
+  await panel.getByRole('button', { name: 'Save to main' }).click();
+  await panel.getByRole('button', { name: 'Yes, commit to main' }).click();
   await expect(panel.getByRole('status').filter({ hasText: 'Saved TC-HOME-001, TC-HOME-002' })).toBeVisible({ timeout: 20_000 });
+  // Saved cases are marked; the new (unsaved) one can still be approved and saved later.
+  await expect(panel.getByRole('article').nth(0)).toContainText('saved TC-HOME-001');
+  await panel.getByRole('button', { name: '▶ Run these 2 test cases now' }).click();
+  await expect(panel.getByRole('heading', { name: 'Run “banner: 2 new cases”?' })).toBeVisible();
+  await expect(panel.locator('body')).toContainText('TC-HOME-001'); // the permission screen lists what will run
 
   const repo = state.repos['tester/demo-tests'];
   const docs = Object.keys(repo.files).filter((p) => p.startsWith('docs/features/banner/'));

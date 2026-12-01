@@ -11,6 +11,9 @@ interface AppState {
   ready: boolean;
   screen: Screen;
   go: (s: Screen) => void;
+  /** Open Run with these test cases selected (from "Run these" buttons). */
+  pendingRun: import('../core/runs').Selection | null;
+  runCases: (sel: import('../core/runs').Selection | null) => void;
   user: GhUser | null;
   gh: GitHubClient | null;
   /** Signed in to GitHub OR using local-only mode. */
@@ -52,6 +55,7 @@ const hasRuntime = typeof chrome !== 'undefined' && !!chrome.runtime?.id;
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [screen, setScreen] = useState<Screen>('connect');
+  const [pendingRun, setPendingRun] = useState<import('../core/runs').Selection | null>(null);
   const [user, setUser] = useState<GhUser | null>(null);
   const [gh, setGh] = useState<GitHubClient | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -218,6 +222,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ready,
     screen,
     go: setScreen,
+    pendingRun,
+    runCases: (sel) => {
+      setPendingRun(sel);
+      if (sel) setScreen('run');
+    },
     user,
     gh,
     inApp: !!user || settings.localOnly,

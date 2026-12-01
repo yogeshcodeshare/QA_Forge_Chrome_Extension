@@ -59,7 +59,7 @@ describe('Playwright agent formats', () => {
     const code = generateSpec({ id: 'TC-SEARCH-009', title: 'T', page: 'search', feature: 'search', priority: 'p1', suites: ['smoke'], section: 'S', scenarioNo: '1.1', plan: p, testData: { keyword: 'Game Boy' } });
     expect(code).toContain(`import data from '../../test-data/data.json';`);
     expect(code).toContain(`await R.fill(page, "Search", d.keyword);`);
-    expect(code).toContain(`import { test, expect }`);
+    expect(code).toContain(`await R.visible(page, "Results");`);
   });
 
   it('plan markdown uses the planner layout', () => {
@@ -101,7 +101,7 @@ describe('save: specs + plan + rules in one commit', () => {
     expect(repo.files['tests/home/tc-home-007.spec.ts']).toContain('R.eachBannerButton(page');
     expect(repo.files['tests/home/tc-home-009.spec.ts']).toBeUndefined();
     expect(repo.files['specs/banner.plan.md']).toContain('#### 1.4 TC-HOME-010 Picture matches');
-    expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v1/);
+    expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v2/);
     expect(JSON.parse(repo.files['test-data/data.json']).ai).toEqual({ 'TC-HOME-008': { keyword: 'Game Boy' } });
     expect(JSON.parse(repo.files['test-data/data.json']).search).toEqual({ keyword: 'x' }); // existing data kept
     expect(repo.commits[1].message).toContain('(2 automated)');
@@ -119,5 +119,49 @@ describe('save: specs + plan + rules in one commit', () => {
     expect(md).toContain('### 2. banner (2026-12-01)');
     expect(md).toContain('#### 2.1 TC-HOME-008');
     expect(repo.files['tests/home/tc-home-008.spec.ts']).toContain('// Plan scenario 2.1.');
+  });
+});
+
+describe('AI quality rules (from the first real feature save)', () => {
+  it('drops clicks/fills on names never seen while recording (the AI invented "Search icon at the right Upper side corner")', async () => {
+    const { checkPlan: cp } = await import('../../src/ai/plan');
+    const known = new Set(['Enter Keyword or Item', 'Clear Field', 'LEGO® Lotus Flowers']);
+    const { plan, problems } = cp([
+      { do: 'open', path: '/saudi-en/', say: 'Open' },
+      { do: 'click', text: 'Search icon at the right Upper side corner', say: 'Click the search icon' },
+      { do: 'click', text: 'Enter Keyword or Item', say: 'Click the search box' },
+      { do: 'fill', field: 'Enter Keyword or Item', value: 'bum', say: 'Type bum' },
+      { do: 'click', text: 'LEGO Lotus Flowers', say: 'Open the product' },
+    ], known);
+    expect(plan.map((p) => p.do)).toEqual(['open', 'click', 'fill', 'click']);
+    expect(problems).toEqual(['step 2 (click): no element named "Search icon at the right Upper side corner" was seen while recording']);
+  });
+
+  it('a known bug becomes test.fail() + @known-bug, checking the expected behaviour', () => {
+    const { plan } = checkPlan([{ do: 'open', path: '/', say: 'Open' }, { do: 'landsOnPath', path: '/saudi-en/', say: 'Nothing is searched' }]);
+    const code = generateSpec({ id: 'TC-HOME-008', title: 'Short search does nothing', page: 'home', feature: 'search', priority: 'p1', suites: ['regression'], section: 'search', scenarioNo: '1.2', plan, knownBug: '1-2 characters open a results page' });
+    expect(code).toContain(`test.fail(true, "Known bug: 1-2 characters open a results page");`);
+    expect(code).toContain('"@known-bug"');
+  });
+
+  it('knownBug and plans come through checkProposal; names come from steps and page facts', async () => {
+    const { knownNames } = await import('../../src/ai/feature');
+    const d = { steps: [{ locator: { kind: 'role', role: 'combobox', name: 'Enter Keyword or Item', unique: true } }], pageFacts: [{ links: [{ text: 'Shop now', href: '/x' }], products: ['LEGO® Lotus Flowers'] }] } as unknown as Draft;
+    expect([...knownNames(d)]).toEqual(['Enter Keyword or Item', 'Shop now', 'LEGO® Lotus Flowers']);
+    const [c] = checkProposal({ testCases: [{ title: 'T', steps: ['s'], expected: 'e', automation: 'automated', knownBug: 'opens results', plan: [{ do: 'click', text: 'Made up', say: 'x' }] }] }, { page: 'home', feature: 'search' }, knownNames(d));
+    expect(c.knownBug).toBe('opens results');
+    expect(c.planProblems?.[0]).toContain('no element named "Made up"');
+  });
+});
+
+describe('run a selection of test cases (no suite needed)', () => {
+  it('grep for ids; the workflow gets the raw grep', async () => {
+    const { idsGrep, planSelection } = await import('../../src/core/runs');
+    expect(idsGrep(['TC-HOME-007', 'TC-HOME-008'])).toBe('\\b(TC-HOME-007|TC-HOME-008)\\b');
+    const tc = (id: string, automation = 'automated') => ({ id, title: 't', page: 'home', feature: 'search', priority: 'p1', suites: ['regression'], automation, steps: [], expected: '' }) as never;
+    const plan = planSelection([tc('TC-HOME-007'), tc('TC-HOME-008'), tc('TC-HOME-017'), tc('TC-HOME-009', 'manual')], { name: 'search: 3 new', ids: ['TC-HOME-007', 'TC-HOME-008', 'TC-HOME-009'] }, 'https://lego.test');
+    expect(plan.rawGrep).toBe(true);
+    expect(plan.automated.map((t) => t.id)).toEqual(['TC-HOME-007', 'TC-HOME-008']);
+    expect(plan.manual.map((t) => t.id)).toEqual(['TC-HOME-009']);
   });
 });

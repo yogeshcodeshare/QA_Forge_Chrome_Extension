@@ -40,6 +40,10 @@ export interface ProposedCase {
   plan?: PlanStep[];
   /** Plan steps the AI got wrong and that were dropped. */
   planProblems?: string[];
+  /** The site does not behave as expected today (from the tester's answers): the test still checks the expected behaviour. */
+  knownBug?: string;
+  /** Already saved to the repo as this TC id (when more cases are added later, only new ones are saved). */
+  savedId?: string;
 }
 
 export interface AiState {
@@ -135,11 +139,22 @@ TASK: Search the web for what QA teams commonly verify for this kind of feature 
 Return ONLY JSON: {"checks":[{"id":"C1","title":"short check","why":"why it matters"}]} with at most 8 checks, most valuable first.`;
 }
 
+/** Shared rules for writing test cases + plans (used for the first proposal, revisions and "add more"). */
+function planRules(): string {
+  return `Use "manual" automation only for things a program cannot verify (e.g. whether a picture matches a campaign).
+For every automated case also give a "plan": the same test as machine steps, using ONLY these actions and exact texts/paths seen in the input.
+Element names in click/fill MUST be names that appear in the STEPS (e.g. combobox "Enter Keyword or Item") or PAGE FACTS links/products; never describe an element in words ("the search icon at the top right").
+Checks MUST assert the EXPECTED behaviour from the tester's rules and answers, never the current behaviour when the tester says it is wrong. If the site does not behave as expected today, still assert the expected behaviour and set "knownBug" to a short description of the current wrong behaviour.
+Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
+${PLAN_VOCAB}
+Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
+}
+
 function proposePrompt(bundle: string, s: AiState, revise: boolean): string {
   const u = s.understanding!;
   const answers = u.questions.map((q) => `${q.id}: ${q.text}\n   answer: ${s.answers[q.id]?.trim() || '(not answered: use your best judgement and say so in the description)'}`).join('\n');
   const checks = (s.checks ?? []).filter((c) => s.chosenChecks.includes(c.id)).map((c) => `${c.id}: ${c.title}`).join('\n');
-  const prev = revise && s.proposal ? `\nPREVIOUS PROPOSAL:\n${JSON.stringify(s.proposal.filter((_, i) => s.decisions[i] !== 'deleted'))}\nTESTER FEEDBACK (apply it): ${s.feedback.at(-1)?.text ?? ''}\n` : '';
+  const prev = revise && s.proposal ? `\nPREVIOUS PROPOSAL:\n${JSON.stringify(s.proposal.filter((_, i) => s.decisions[i] !== 'deleted').map((c) => ({ title: c.title, steps: c.steps, expected: c.expected, automation: c.automation })))}\nTESTER FEEDBACK (apply it): ${s.feedback.at(-1)?.text ?? ''}\n` : '';
   return `${bundle}
 
 FEATURE SUMMARY: ${u.summary}
@@ -152,11 +167,7 @@ ${checks || '(none)'}
 ${prev}
 TASK: ${revise ? 'Revise the test cases using the feedback.' : 'Write the test cases for this feature.'}
 Cover every rule and every extra check. Prefer one case per rule/variation; a case may cover several items. Steps must be concrete for this site (button texts, pages).
-Use "manual" automation only for things a program cannot verify (e.g. whether a picture matches a campaign).
-For every automated case also give a "plan": the same test as machine steps, using ONLY these actions and exact texts/paths seen in the input.
-Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
-${PLAN_VOCAB}
-Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
+${planRules()}`;
 }
 
 // ---------- validation ----------
@@ -183,7 +194,18 @@ export function checkChecks(raw: unknown): SuggestedCheck[] {
   }).filter((c) => c.title);
 }
 
-export function checkProposal(raw: unknown, fallback: { page: string; feature: string }): ProposedCase[] {
+/** Element names really seen while recording: recorded steps' locators and the page facts' links and products. */
+export function knownNames(d: Draft): Set<string> {
+  const out = new Set<string>();
+  for (const s of d.steps) for (const l of [s.locator, ...(s.fallbacks ?? [])]) if (l) for (const v of [l.name, l.text]) if (v) out.add(v);
+  for (const p of d.pageFacts ?? []) {
+    for (const l of p.links) if (l.text) out.add(l.text);
+    for (const x of p.products ?? []) out.add(x);
+  }
+  return out;
+}
+
+export function checkProposal(raw: unknown, fallback: { page: string; feature: string }, known?: Set<string>): ProposedCase[] {
   const arr = (raw as { testCases?: unknown[] })?.testCases;
   if (!Array.isArray(arr) || !arr.length) throw new Error('The AI answer did not contain test cases. Try again.');
   return arr.slice(0, 30).map((c): ProposedCase => {
@@ -192,10 +214,12 @@ export function checkProposal(raw: unknown, fallback: { page: string; feature: s
     const suites = (Array.isArray(o.suites) ? o.suites : []).map(String).filter((s): s is SuiteTag => ['sanity', 'smoke', 'regression'].includes(s));
     const td = o.testData && typeof o.testData === 'object' ? Object.fromEntries(Object.entries(o.testData as Record<string, unknown>).slice(0, 20).map(([k, v]) => [k.replace(/[^\w]/g, '_').slice(0, 40), String(v).slice(0, 200)])) : {};
     const automation = o.automation === 'manual' ? 'manual' : 'automated';
-    const checked = automation === 'automated' ? checkPlan(o.plan) : { plan: [], problems: [] };
+    const checked = automation === 'automated' ? checkPlan(o.plan, known) : { plan: [], problems: [] };
+    const knownBug = str(o.knownBug, 200).replace(/^\(optional\)$/, '');
     return {
       ...(checked.plan.length ? { plan: checked.plan } : {}),
       ...(checked.problems.length ? { planProblems: checked.problems } : {}),
+      ...(knownBug ? { knownBug } : {}),
       title: str(o.title, 120),
       scenario: str(o.scenario, 240),
       description: str(o.description, 600),
@@ -227,5 +251,27 @@ export async function research(cfg: AiConfig, d: Draft, u: Understanding, fetchI
 
 export async function propose(cfg: AiConfig, d: Draft, s: AiState, images: string[], revise = false, fetchImpl?: typeof fetch): Promise<ProposedCase[]> {
   const r = await callAi(cfg, { system: SYSTEM, user: proposePrompt(featureBundle(d), s, revise), images: revise ? [] : images, json: true, maxTokens: 12000 }, fetchImpl);
-  return checkProposal(parseJson(r.text), { page: d.page, feature: d.feature });
+  return checkProposal(parseJson(r.text), { page: d.page, feature: d.feature }, knownNames(d));
+}
+
+/**
+ * Add MORE cases from extra information (e.g. a checklist the tester pastes). Existing cases are sent as titles
+ * only (short prompt, no truncation); the AI returns only cases that are not already covered.
+ */
+export async function proposeMore(cfg: AiConfig, d: Draft, s: AiState, info: string, fetchImpl?: typeof fetch): Promise<ProposedCase[]> {
+  const have = (s.proposal ?? []).filter((_, i) => s.decisions[i] !== 'deleted').map((c, i) => `${i + 1}. ${c.title}`).join('\n');
+  const user = `${featureBundle(d)}
+
+FEATURE SUMMARY: ${s.understanding?.summary ?? ''}
+TEST CASES ALREADY WRITTEN (do NOT repeat or rephrase these):
+${have || '(none)'}
+
+EXTRA INFORMATION FROM THE TESTER (a checklist or notes):
+${info}
+
+TASK: Write test cases ONLY for points in the extra information that the existing test cases do not cover. If a point is already covered, skip it.
+For points that can't be automated from what was recorded (e.g. typing speed, keyboard navigation without recorded names), use "manual" automation.
+${planRules()}`;
+  const r = await callAi(cfg, { system: SYSTEM, user, json: true, maxTokens: 12000 }, fetchImpl);
+  return checkProposal(parseJson(r.text), { page: d.page, feature: d.feature }, knownNames(d));
 }
