@@ -1,3 +1,4 @@
+import type { ClickContext, PageFacts } from './facts';
 /** Recorded steps: the shared shape between recorder, panel, document and (M4) code generator. */
 
 export type LocatorKind = 'role' | 'label' | 'placeholder' | 'text' | 'testid' | 'css';
@@ -31,6 +32,8 @@ export interface Step {
   check?: CheckKind;
   /** Voice or typed note from the tester. */
   note?: string;
+  /** For clicks: text and images around the clicked element (e.g. the banner of a button). */
+  context?: ClickContext;
   /** After a click/Enter that opened a new page: what kind of page it is (category, product…). */
   pageKind?: string;
   /** Free text for manual steps ("Enter the OTP"). */
@@ -68,8 +71,12 @@ export interface Draft {
     expected: string;
     preconditions: string[];
   };
+  /** Page facts per visited page (latest per URL), for the AI. */
+  pageFacts?: PageFacts[];
   /** Everything the tester said (voice) or typed as a note, in order, with the time since recording started. */
   transcript?: { atMs: number; text: string; stepIdx?: number }[];
+  /** Whole-feature AI flow state (understanding, answers, checks, proposal, decisions). */
+  ai?: import('../ai/feature').AiState;
   /** Where this recording was saved in GitHub. */
   saved?: { id: string; mode: 'commit' | 'pr'; commitSha: string; prUrl?: string; files: string[]; at: number };
 }

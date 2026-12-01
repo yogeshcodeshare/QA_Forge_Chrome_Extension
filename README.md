@@ -2,7 +2,7 @@
 
 Side-panel extension that records, documents and runs website tests as Playwright suites in **your own GitHub repos** (one repo per project, created from [QA_Forge_Std_Template](https://github.com/yogeshcodeshare/QA_Forge_Std_Template)).
 
-**Status: M6 (watch runs).** Connect GitHub (or local-only mode), projects, library, recording with Scribe-style PDF, Playwright code generation + Save to GitHub, suites, runs in GitHub Actions, and now **Live replay** in your own tab and **Local runs** on your PC with a visible browser.
+**Status: AI brain (step 2).** Everything up to M6 (record, document, generate, save, run in GitHub Actions / on this PC / live in the tab) plus the **AI feature flow**: record a whole feature while explaining it, and an AI you choose (Gemini, Groq, OpenRouter, Claude or OpenAI, with your own key) understands it, asks questions, suggests extra checks, and proposes test cases for you to approve. Next: rule-based Playwright code for AI test cases, then Ask Claude / Codex and MCP.
 
 ## Install (unpacked)
 ```bash
@@ -80,6 +80,20 @@ Token needs **Actions: read & write** to start runs and download results.
 
 - **Live replay** asks once for the `debugger` permission; Chrome shows a "QA Forge started debugging this browser" bar while it runs (closing it stops the replay). Actions may fall back to an alternative locator; **checks never do**, so a changed page fails the check instead of passing on a different element. Stops at the first failure with the reason.
 - **On this PC** needs the one-time runner install: see [runner/README.md](runner/README.md). Then set the project's local folder (a clone with `npm ci` done), optionally *git pull first*, and choose whether to show the browser.
+
+## One test case or a whole feature
+The Record screen asks first.
+- **One test case:** 1 · *Is this right?* (steps, screenshots, transcript) → 2 · *Test case* (Test case title, Test scenario, Description, Priority, Test steps, Test data, Expected result) → 3 · *Code & save*.
+- **A whole feature:** explain it while you click. Then 1 · *Is this right?* → 2 · *Test cases (AI) & save*:
+  1. **Preview** exactly what will be sent (steps, transcript, page facts; emails/phones masked; screenshots only if ticked).
+  2. **Here's what I understood:** summary + rules (with your words) + questions you answer.
+  3. **Suggest extra checks:** web research where the provider supports it (Gemini, Claude); tick the ones you want.
+  4. **Proposed test cases:** edit, approve or delete each; **Improve with AI** with your suggestions.
+  5. **Save** to main or as a pull request. Optional (ticked by default): also save the **feature document** (README with steps, screenshots, transcript, rules and Q&A, plus recording.json and PDF) under `docs/features/<feature>/<date>-<id>/`. Single test cases never save a document.
+
+  AI-proposed cases are saved as `planned` (or `manual` where a person must check) until the rule-based code generator lands.
+
+**Settings → AI**: provider, model, API key (**Save & test key**, **Remove key**). The key stays in this browser and goes only to that provider.
 
 ## Permissions
 Always: `sidePanel`, `storage`, `unlimitedStorage`, `scripting` (inject the recorder), `webNavigation` (keep recording across page loads); host access to `api.github.com` / `github.com`.

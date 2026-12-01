@@ -1,3 +1,4 @@
+import type { PageFacts } from '../core/facts';
 import type { CheckKind, Step } from '../core/steps';
 
 /** Typed messages between side panel, service worker and the in-page recorder. */
@@ -21,14 +22,15 @@ export type PanelToSw =
 // recorder (content script) → service worker
 export type ContentToSw =
   | { type: 'REC_EVENT'; step: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>; rect?: Rect }
-  | { type: 'REC_READY'; url: string; page?: { kind: string; heading: string; title: string } }
+  | { type: 'REC_READY'; url: string; page?: { kind: string; heading: string; title: string; facts?: PageFacts } }
   | { type: 'REC_CHECK_EXIT' };
 
 // service worker → recorder
 export type SwToContent =
   | { type: 'REC_STOP' }
   | { type: 'REC_CHECK_MODE'; on: boolean }
-  | { type: 'REC_PING' };
+  | { type: 'REC_PING' }
+  | { type: 'REC_FACTS' };
 
 // service worker → panel (broadcast)
 export type SwToPanel =

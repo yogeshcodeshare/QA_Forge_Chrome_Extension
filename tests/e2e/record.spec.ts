@@ -222,7 +222,7 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await panel.getByRole('button', { name: /General on the home page|home → general/ }).first().click();
   await expect(panel.getByText('Whole feature', { exact: true })).toBeVisible();
   await panel.getByRole('button', { name: /Looks right: next/ }).click();
-  await expect(panel.getByText('AI test cases for this feature')).toBeVisible();
+  await expect(panel.getByText('Connect an AI first')).toBeVisible(); // no AI key yet
 });
 
 test('GitHub project: record → generated code preview → save to main', async ({ panel, site, context }) => {
@@ -349,4 +349,107 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
   await expect(panel.getByTestId('live-step').filter({ hasText: '✗' })).toContainText('Brick Friday offers');
   await panel.screenshot({ path: 'test-results/shots/live-failed.png' });
   OFFERS_TITLE = 'Brick Friday offers';
+});
+
+test('AI feature flow: record a feature → AI understands, asks, suggests checks, proposes → approve → save with feature document', async ({ panel, site, context }) => {
+  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const state = newState({
+    'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
+    'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
+  });
+  state.repos['tester/demo-tests'] = { ...state.repos['tester/Lego_QA_Forge'], full_name: 'tester/demo-tests' };
+  const f = fakeFetch(state);
+  await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
+    const req = route.request();
+    const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
+    await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) });
+  });
+  // Fake Gemini: answers by stage (the prompt says which task it is).
+  const prompts: string[] = [];
+  await context.route('https://generativelanguage.googleapis.com/**', async (route) => {
+    const body = JSON.parse(route.request().postData() ?? '{}');
+    const prompt: string = body.contents?.[0]?.parts?.[0]?.text ?? '';
+    const system: string = body.systemInstruction?.parts?.[0]?.text ?? '';
+    prompts.push(prompt);
+    const reply = (text: string, extra = {}) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, ...extra }] }) });
+    if (system.includes('connection test')) return reply('OK');
+    if (prompt.includes('TASK: Understand')) return reply(JSON.stringify({ summary: 'The hero banner button opens the offers page.', rules: [{ id: 'R1', text: 'Clicking "Shop now" opens a page whose heading names the offer', quote: 'it should open the offers page' }], questions: [{ id: 'Q1', text: 'Should mobile be tested too?', why: 'Banners differ on mobile' }] }));
+    if (prompt.includes('TASK: Search the web')) return reply(JSON.stringify({ checks: [{ id: 'C1', title: 'Banner image loads', why: 'Broken images hide the offer' }, { id: 'C2', title: 'Link is not broken', why: '404 loses sales' }] }), { groundingMetadata: { groundingChunks: [{ web: { uri: 'https://example.org/banner-testing', title: 'Banner testing guide' } }] } });
+    if (prompt.includes('TASK: Write the test cases')) {
+      return reply(JSON.stringify({ testCases: [
+        { title: 'Shop now opens the offers page', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated' },
+        { title: 'Banner image loads', scenario: 'Image is visible', description: '', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['Open the home page'], testData: {}, expected: 'Banner image is loaded', covers: ['C1'], automation: 'automated' },
+        { title: 'Something wrong', scenario: '', description: '', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['x'], testData: {}, expected: 'y', covers: [], automation: 'automated' },
+      ] }));
+    }
+    return route.fulfill({ status: 400, body: '{"error":{"message":"unexpected prompt"}}' });
+  });
+
+  // GitHub project, then the AI key in Settings.
+  await panel.getByRole('button', { name: /Access token/ }).click();
+  await panel.getByLabel('Paste your token').fill(state.token);
+  await panel.getByRole('button', { name: 'Connect', exact: true }).click();
+  await panel.getByLabel('Repository').fill('tester/demo-tests');
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
+  await panel.getByRole('button', { name: 'Settings' }).click();
+  await panel.getByLabel('API key').fill('test-gemini-key-123');
+  await panel.getByRole('button', { name: 'Save & test key' }).click();
+  await expect(panel.getByRole('status')).toContainText('Connected to Google Gemini');
+
+  // Record a whole feature.
+  await panel.getByRole('button', { name: 'Record' }).click();
+  await panel.getByLabel(/A whole feature/).check();
+  await panel.getByLabel('Page', { exact: true }).fill('home');
+  await panel.getByLabel('Feature', { exact: true }).fill('banner');
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+  await panel.getByLabel('Note').fill('The hero banner Shop now button should open the offers page');
+  await panel.getByRole('button', { name: 'Add note' }).click();
+  await site.bringToFront();
+  await site.getByRole('link', { name: 'Shop now' }).click();
+  await expect(site).toHaveURL(`${DEMO}/offers`);
+  await expect(panel.getByTestId('step').filter({ hasText: 'Lands on page' })).toHaveCount(1);
+  await panel.getByRole('button', { name: '■ Stop & review' }).click();
+  await panel.getByRole('button', { name: /Looks right: next/ }).click();
+
+  // Preview → understand → questions → checks → proposal.
+  await panel.getByRole('button', { name: /What will be sent/ }).click();
+  const sent = panel.getByLabel('What will be sent');
+  await expect(sent).toContainText('Click link "Shop now"  [on block:');
+  await expect(sent).toContainText('PAGE FACTS');
+  await panel.getByRole('button', { name: 'Send to AI' }).click();
+  await expect(panel.getByText('The hero banner button opens the offers page.')).toBeVisible();
+  await panel.getByLabel('Answer Q1').fill('Desktop only for now');
+  await panel.getByRole('button', { name: 'Suggest extra checks' }).click();
+  await panel.getByLabel(/Banner image loads/).check();
+  await expect(panel.getByText('Sources')).toBeVisible();
+  await panel.getByRole('button', { name: 'Write test cases' }).click();
+  await expect(panel.getByRole('article')).toHaveCount(3);
+  const writePrompt = prompts.find((p) => p.includes('TASK: Write the test cases')) ?? '';
+  expect(writePrompt).toContain('answer: Desktop only for now');
+  expect(writePrompt).toContain('C1: Banner image loads');
+  await panel.screenshot({ path: 'test-results/shots/ai-proposal.png', fullPage: true });
+
+  // Approve two (one edited), delete one, save with the feature document.
+  const cards = panel.getByRole('article');
+  await cards.nth(0).getByRole('button', { name: '✓ Approve' }).click();
+  await cards.nth(1).getByLabel('Test case title').fill('Hero banner image loads');
+  await cards.nth(1).getByRole('button', { name: '✓ Approve' }).click();
+  await cards.nth(2).getByRole('button', { name: '✕ Delete' }).click();
+  await expect(panel.getByText('2 approved')).toBeVisible();
+  await expect(panel.getByLabel(/Also save this feature/)).toBeChecked();
+  await panel.getByRole('button', { name: 'Save to main' }).click();
+  await expect(panel.getByRole('status').filter({ hasText: 'Saved TC-HOME-001, TC-HOME-002' })).toBeVisible({ timeout: 20_000 });
+
+  const repo = state.repos['tester/demo-tests'];
+  const docs = Object.keys(repo.files).filter((p) => p.startsWith('docs/features/banner/'));
+  expect(docs.some((p) => p.endsWith('/README.md'))).toBe(true);
+  expect(docs.some((p) => p.endsWith('/recording.json'))).toBe(true);
+  expect(docs.some((p) => p.endsWith('/document.pdf'))).toBe(true);
+  expect(docs.filter((p) => p.includes('/screenshots/')).length).toBeGreaterThanOrEqual(1);
+  const tc2 = JSON.parse(repo.files['testcases/home/TC-HOME-002.json']);
+  expect(tc2).toMatchObject({ title: 'Hero banner image loads', automation: 'planned', source: 'feature-recording' });
+  expect(repo.files[tc2.recording]).toContain('## Transcript (what the tester said)');
+  expect(Object.keys(repo.files).some((p) => p.includes('TC-HOME-003'))).toBe(false); // the deleted case is not saved
 });

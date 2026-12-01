@@ -4,6 +4,7 @@
  * sensitive fields while the screenshot is taken, and provides "check mode" (Alt+C).
  * Everything visible is drawn inside a closed shadow root so the site's CSS can't touch it.
  */
+import { clickContext, collectFacts, type PageFacts } from '../core/facts';
 import { buildLocators, interactiveTarget } from '../core/locator';
 import type { CheckKind, Step } from '../core/steps';
 import type { ContentToSw, Rect, SwToContent } from '../shared/messages';
@@ -118,7 +119,7 @@ declare global {
     // action. Only record it if the page treats it as clickable (pointer cursor / click handler).
     if (!isInteractive(el) && !isClickable(el)) return;
     const { primary, fallbacks } = buildLocators(el);
-    void record({ type: 'click', ...base(), locator: primary, fallbacks }, el);
+    void record({ type: 'click', ...base(), locator: primary, fallbacks, context: clickContext(el) }, el);
   }
 
   /** Links, buttons, form controls and ARIA widgets are always real actions. */
@@ -255,22 +256,10 @@ declare global {
     (menu.querySelector('button') as HTMLButtonElement)?.focus();
   }
 
-  /** What kind of page this is, for the automatic "Lands on …" step after a navigation. */
-  function describePage(): { kind: string; heading: string; title: string } {
-    const cls = document.body?.className ?? '';
-    const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '').join(' ');
-    const og = document.querySelector('meta[property="og:type"]')?.getAttribute('content') ?? '';
-    const kind = /catalog-product-view|product-page|pdp/.test(cls) || og === 'product' || /"@type"\s*:\s*"Product"/.test(ld)
-      ? 'product'
-      : /catalogsearch|search-results/.test(cls) || /\/search\//.test(location.pathname)
-        ? 'search results'
-        : /catalog-category-view|category-page|plp/.test(cls)
-          ? 'category'
-          : /cms-index-index|home-page/.test(cls)
-            ? 'home'
-            : 'page';
-    const h1 = (document.querySelector('h1') as HTMLElement | null)?.innerText?.replace(/\s+/g, ' ').trim() ?? '';
-    return { kind, heading: h1.slice(0, 120), title: document.title.slice(0, 120) };
+  /** What kind of page this is (for the "Lands on …" step) plus page facts for the AI. */
+  function describePage(): { kind: string; heading: string; title: string; facts: PageFacts } {
+    const facts = collectFacts(document, location);
+    return { kind: facts.kind, heading: facts.heading, title: facts.title, facts };
   }
 
   const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -290,6 +279,7 @@ declare global {
     if (msg.type === 'REC_STOP') stop();
     else if (msg.type === 'REC_CHECK_MODE') setCheckMode(msg.on);
     else if (msg.type === 'REC_PING') reply({ alive: true, url: location.href });
+    else if (msg.type === 'REC_FACTS') reply(describePage().facts);
   };
   chrome.runtime.onMessage.addListener(onMessage);
 

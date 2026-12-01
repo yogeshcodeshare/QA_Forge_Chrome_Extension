@@ -1,0 +1,219 @@
+import { describeStep, type Draft } from '../core/steps';
+import type { Priority, SuiteTag } from '../core/types';
+import { callAi, estimateTokens, parseJson, PROVIDERS, type AiConfig } from './providers';
+
+/**
+ * Whole-feature flow: the AI reads what the tester showed and said, then
+ *   understand → (questions) → research extra checks → propose test cases → revise with feedback.
+ * The AI returns JSON; every answer is checked here before it reaches the UI.
+ */
+
+export interface Understanding {
+  summary: string;
+  rules: { id: string; text: string; quote?: string }[];
+  questions: { id: string; text: string; why?: string }[];
+}
+
+export interface SuggestedCheck {
+  id: string;
+  title: string;
+  why: string;
+}
+
+export interface ProposedCase {
+  title: string;
+  scenario: string;
+  description: string;
+  priority: Priority;
+  page: string;
+  feature: string;
+  suites: SuiteTag[];
+  steps: string[];
+  testData: Record<string, string>;
+  expected: string;
+  /** Rule ids from the understanding / ticked check ids this case covers. */
+  covers: string[];
+  /** manual = needs a person (e.g. "the picture matches the campaign"). */
+  automation: 'automated' | 'manual';
+}
+
+export interface AiState {
+  stage: 'idle' | 'understood' | 'researched' | 'proposed' | 'saved';
+  understanding?: Understanding;
+  answers: Record<string, string>;
+  checks?: SuggestedCheck[];
+  checkSources?: { title: string; url: string }[];
+  chosenChecks: string[];
+  proposal?: ProposedCase[];
+  /** Per proposed case: approved / deleted / undecided. */
+  decisions: Record<number, 'approved' | 'deleted' | undefined>;
+  feedback: { at: number; text: string }[];
+  provider?: string;
+}
+
+export const emptyAiState = (): AiState => ({ stage: 'idle', answers: {}, chosenChecks: [], decisions: {}, feedback: [] });
+
+// ---------- what is sent ----------
+
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const PHONE = /(?<![\w/])\+?\d[\d\s-]{7,}\d(?![\w/])/g;
+/** Mask emails and phone numbers (passwords are never recorded at all). */
+export function redact(s: string): string {
+  return s.replace(EMAIL, '<email>').replace(PHONE, '<phone>');
+}
+
+/** The recording as compact text for the AI (steps, transcript, page facts), redacted. */
+export function featureBundle(d: Draft): string {
+  const lines: string[] = [];
+  lines.push(`FEATURE: ${d.feature} · PAGE: ${d.page} · START URL: ${d.startUrl}`);
+  lines.push('', 'STEPS (what the tester did):');
+  for (const s of d.steps.filter((x) => x.type !== 'note')) {
+    let line = `${s.idx}. ${describeStep(s)}`;
+    if (s.context?.text) line += `  [on block: "${s.context.text}"${s.context.images.length ? `; images: ${s.context.images.map((i) => `${i.file}${i.alt ? ` alt="${i.alt}"` : ''}`).join(', ')}` : ''}]`;
+    if (s.note) line += `  (tester: ${s.note})`;
+    lines.push(line);
+  }
+  if (d.transcript?.length) {
+    lines.push('', 'TRANSCRIPT (what the tester said, mm:ss):');
+    for (const t of d.transcript) {
+      const sec = Math.round(t.atMs / 1000);
+      lines.push(`[${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}] ${t.text}`);
+    }
+  }
+  if (d.pageFacts?.length) {
+    lines.push('', 'PAGE FACTS (observed while recording):');
+    for (const p of d.pageFacts) {
+      lines.push(`- ${p.kind} page "${p.heading || p.title}" ${new URL(p.url).pathname}${p.productCount !== undefined ? ` · ${p.productCount} products` : ''}${p.price ? ` · price ${p.price}` : ''}${p.addToCart !== undefined ? ` · add to cart: ${p.addToCart}` : ''}`);
+      if (p.products?.length) lines.push(`  products: ${p.products.slice(0, 12).join(' | ')}`);
+      if (p.links.length) lines.push(`  links: ${p.links.slice(0, 40).map((l) => `"${l.text}"→${l.href}`).join(', ')}`);
+      if (p.images.length) lines.push(`  images: ${p.images.slice(0, 12).map((i) => `${i.file}${i.alt ? ` alt="${i.alt}"` : ''}`).join(', ')}`);
+    }
+  }
+  return redact(lines.join('\n'));
+}
+
+/** Screenshots that may be sent (only when the user ticks "include screenshots"). */
+export function featureImages(shots: string[], max = 6): string[] {
+  return shots.slice(0, max);
+}
+
+export function sendPreview(d: Draft, imageCount: number): { text: string; tokens: number } {
+  const text = featureBundle(d);
+  return { text, tokens: estimateTokens(text, imageCount) };
+}
+
+// ---------- prompts ----------
+
+const SYSTEM = `You are a senior QA engineer helping a manual tester turn a recorded walkthrough of a web feature into test cases.
+You get: the steps they performed, what they said (transcript), and facts observed on the pages (links and where they go, images, products, headings).
+Be concrete and specific to THIS site. Never invent pages or elements that aren't in the input; when unsure, ask.
+Answer in English, plain words, no marketing language.`;
+
+function understandPrompt(bundle: string): string {
+  return `${bundle}
+
+TASK: Understand the feature.
+Return JSON: {"summary": "2-3 sentences: what the feature is and how it should behave",
+"rules": [{"id":"R1","text":"a verifiable rule the tester described or clearly implied","quote":"the tester's words it comes from (short)"}],
+"questions": [{"id":"Q1","text":"a question where the intent is unclear or a decision is needed","why":"why it matters for the tests"}]}
+Rules must be checkable (e.g. "After clicking a banner button, the landing page heading contains the button text").
+Ask at most 5 questions, only important ones.`;
+}
+
+function researchPrompt(bundle: string, u: Understanding): string {
+  return `${bundle}
+
+FEATURE SUMMARY: ${u.summary}
+RULES: ${u.rules.map((r) => `${r.id}: ${r.text}`).join(' | ')}
+
+TASK: Search the web for what QA teams commonly verify for this kind of feature on e-commerce sites, and suggest EXTRA checks the tester did not mention (e.g. broken links, images load, accessibility, mobile layout).
+Return ONLY JSON: {"checks":[{"id":"C1","title":"short check","why":"why it matters"}]} with at most 8 checks, most valuable first.`;
+}
+
+function proposePrompt(bundle: string, s: AiState, revise: boolean): string {
+  const u = s.understanding!;
+  const answers = u.questions.map((q) => `${q.id}: ${q.text}\n   answer: ${s.answers[q.id]?.trim() || '(not answered: use your best judgement and say so in the description)'}`).join('\n');
+  const checks = (s.checks ?? []).filter((c) => s.chosenChecks.includes(c.id)).map((c) => `${c.id}: ${c.title}`).join('\n');
+  const prev = revise && s.proposal ? `\nPREVIOUS PROPOSAL:\n${JSON.stringify(s.proposal.filter((_, i) => s.decisions[i] !== 'deleted'))}\nTESTER FEEDBACK (apply it): ${s.feedback.at(-1)?.text ?? ''}\n` : '';
+  return `${bundle}
+
+FEATURE SUMMARY: ${u.summary}
+RULES:
+${u.rules.map((r) => `${r.id}: ${r.text}`).join('\n')}
+QUESTIONS AND ANSWERS:
+${answers || '(none)'}
+EXTRA CHECKS THE TESTER WANTS:
+${checks || '(none)'}
+${prev}
+TASK: ${revise ? 'Revise the test cases using the feedback.' : 'Write the test cases for this feature.'}
+Cover every rule and every extra check. Prefer one case per rule/variation; a case may cover several items. Steps must be concrete for this site (button texts, pages).
+Use "manual" automation only for things a program cannot verify (e.g. whether a picture matches a campaign).
+Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual"}]}`;
+}
+
+// ---------- validation ----------
+
+const slug = (s: unknown): string => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const str = (v: unknown, max = 2000): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+export function checkUnderstanding(raw: unknown): Understanding {
+  const o = raw as Partial<Understanding>;
+  if (!o || typeof o.summary !== 'string' || !Array.isArray(o.rules)) throw new Error('The AI answer did not contain a summary and rules. Try again.');
+  return {
+    summary: str(o.summary, 1000),
+    rules: o.rules.slice(0, 20).map((r, i) => ({ id: str(r?.id, 10) || `R${i + 1}`, text: str(r?.text, 400), quote: str(r?.quote, 300) || undefined })).filter((r) => r.text),
+    questions: (Array.isArray(o.questions) ? o.questions : []).slice(0, 8).map((q, i) => ({ id: str(q?.id, 10) || `Q${i + 1}`, text: str(q?.text, 400), why: str(q?.why, 300) || undefined })).filter((q) => q.text),
+  };
+}
+
+export function checkChecks(raw: unknown): SuggestedCheck[] {
+  const arr = (raw as { checks?: unknown[] })?.checks;
+  if (!Array.isArray(arr)) throw new Error('The AI answer did not contain suggested checks.');
+  return arr.slice(0, 10).map((c, i) => {
+    const o = c as Partial<SuggestedCheck>;
+    return { id: str(o.id, 10) || `C${i + 1}`, title: str(o.title, 200), why: str(o.why, 400) };
+  }).filter((c) => c.title);
+}
+
+export function checkProposal(raw: unknown, fallback: { page: string; feature: string }): ProposedCase[] {
+  const arr = (raw as { testCases?: unknown[] })?.testCases;
+  if (!Array.isArray(arr) || !arr.length) throw new Error('The AI answer did not contain test cases. Try again.');
+  return arr.slice(0, 30).map((c): ProposedCase => {
+    const o = c as Record<string, unknown>;
+    const pr = String(o.priority);
+    const suites = (Array.isArray(o.suites) ? o.suites : []).map(String).filter((s): s is SuiteTag => ['sanity', 'smoke', 'regression'].includes(s));
+    const td = o.testData && typeof o.testData === 'object' ? Object.fromEntries(Object.entries(o.testData as Record<string, unknown>).slice(0, 20).map(([k, v]) => [k.replace(/[^\w]/g, '_').slice(0, 40), String(v).slice(0, 200)])) : {};
+    return {
+      title: str(o.title, 120),
+      scenario: str(o.scenario, 240),
+      description: str(o.description, 600),
+      priority: (['p0', 'p1', 'p2'].includes(pr) ? pr : 'p1') as Priority,
+      page: slug(o.page) || fallback.page,
+      feature: slug(o.feature) || fallback.feature,
+      suites: suites.length ? [...new Set(suites)] : (['regression'] as SuiteTag[]),
+      steps: (Array.isArray(o.steps) ? o.steps : []).map((x) => str(x, 300)).filter(Boolean).slice(0, 30),
+      testData: td,
+      expected: str(o.expected, 600),
+      covers: (Array.isArray(o.covers) ? o.covers : []).map((x) => str(x, 10)).filter(Boolean),
+      automation: o.automation === 'manual' ? 'manual' : 'automated',
+    };
+  }).filter((c) => c.title && c.steps.length && c.expected);
+}
+
+// ---------- stages ----------
+
+export async function understand(cfg: AiConfig, d: Draft, images: string[], fetchImpl?: typeof fetch): Promise<Understanding> {
+  const r = await callAi(cfg, { system: SYSTEM, user: understandPrompt(featureBundle(d)), images, json: true }, fetchImpl);
+  return checkUnderstanding(parseJson(r.text));
+}
+
+export async function research(cfg: AiConfig, d: Draft, u: Understanding, fetchImpl?: typeof fetch): Promise<{ checks: SuggestedCheck[]; sources: { title: string; url: string }[] }> {
+  const web = PROVIDERS[cfg.provider].webSearch;
+  const r = await callAi(cfg, { system: SYSTEM, user: researchPrompt(featureBundle(d), u), json: true, webSearch: web }, fetchImpl);
+  return { checks: checkChecks(parseJson(r.text)), sources: (r.sources ?? []).slice(0, 8) };
+}
+
+export async function propose(cfg: AiConfig, d: Draft, s: AiState, images: string[], revise = false, fetchImpl?: typeof fetch): Promise<ProposedCase[]> {
+  const r = await callAi(cfg, { system: SYSTEM, user: proposePrompt(featureBundle(d), s, revise), images: revise ? [] : images, json: true, maxTokens: 12000 }, fetchImpl);
+  return checkProposal(parseJson(r.text), { page: d.page, feature: d.feature });
+}

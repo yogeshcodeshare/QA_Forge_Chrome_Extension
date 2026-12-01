@@ -1,3 +1,4 @@
+import type { ProviderId } from '../ai/providers';
 import type { Project, ProjectData } from '../core/types';
 
 /**
@@ -82,6 +83,30 @@ export const storage = {
   async setActiveProjectId(id: string | undefined): Promise<void> {
     if (id) await set('local', 'activeProject', id);
     else await remove('local', 'activeProject');
+  },
+
+  /** AI provider settings. The key lives in session storage, or local storage when "remember" is on. */
+  async getAi(): Promise<{ provider: ProviderId; model: string; key: string; remember: boolean; allowImages: boolean; saveFeatureDocs: boolean } | null> {
+    const cfg = await get<{ provider: ProviderId; model: string; remember: boolean; allowImages?: boolean; saveFeatureDocs?: boolean }>('local', 'aiCfg');
+    if (!cfg) return null;
+    const key = (await get<string>('session', 'aiKey')) ?? (await get<string>('local', 'aiKey')) ?? '';
+    return { allowImages: false, saveFeatureDocs: true, ...cfg, key };
+  },
+  async setAi(cfg: { provider: ProviderId; model: string; key: string; remember: boolean; allowImages?: boolean; saveFeatureDocs?: boolean }): Promise<void> {
+    const { key, ...rest } = cfg;
+    await set('local', 'aiCfg', rest);
+    await set('session', 'aiKey', key);
+    if (cfg.remember) await set('local', 'aiKey', key);
+    else await remove('local', 'aiKey');
+  },
+  async patchAi(p: Partial<{ allowImages: boolean; saveFeatureDocs: boolean }>): Promise<void> {
+    const cfg = await get<Record<string, unknown>>('local', 'aiCfg');
+    if (cfg) await set('local', 'aiCfg', { ...cfg, ...p });
+  },
+  async clearAi(): Promise<void> {
+    await remove('local', 'aiCfg');
+    await remove('local', 'aiKey');
+    await remove('session', 'aiKey');
   },
 
   /** Folder on this PC where the project repo is cloned (for Local runs). */

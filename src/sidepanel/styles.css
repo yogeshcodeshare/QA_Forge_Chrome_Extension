@@ -149,3 +149,7 @@ details.guide code { background: var(--soft); border-radius: 4px; padding: 0 4px
 .casetable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .casetable th { text-align: left; vertical-align: top; width: 32%; color: var(--muted); font-weight: 600; padding: 6px 6px 6px 0; border-bottom: 1px solid var(--line); }
 .casetable td { padding: 6px 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; }
+.rules { margin: 0; padding-left: 18px; }
+.rules li { margin-bottom: 6px; font-size: 13px; }
+.proposal.approved { border-color: var(--ok); }
+.proposal.deleted { opacity: .55; }

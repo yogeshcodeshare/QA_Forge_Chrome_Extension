@@ -1,0 +1,255 @@
+/**
+ * AI providers used with the user's own API key. One small interface, plain fetch, no SDKs.
+ * The key is sent only to the chosen provider's API.
+ */
+
+export type ProviderId = 'gemini' | 'groq' | 'openrouter' | 'anthropic' | 'openai';
+
+export interface ProviderInfo {
+  id: ProviderId;
+  name: string;
+  origin: string; // host permission requested when the key is saved
+  defaultModel: string;
+  models: string[];
+  free: string;
+  images: boolean;
+  /** Can search the web while answering (used for "suggested extra checks"). */
+  webSearch: boolean;
+  keyUrl: string;
+  keyHint: string;
+}
+
+export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
+  gemini: {
+    id: 'gemini',
+    name: 'Google Gemini',
+    origin: 'https://generativelanguage.googleapis.com/*',
+    defaultModel: 'gemini-2.5-flash',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
+    free: 'Free tier with daily limits',
+    images: true,
+    webSearch: true,
+    keyUrl: 'https://aistudio.google.com/apikey',
+    keyHint: 'Google AI Studio → Get API key → Create API key',
+  },
+  groq: {
+    id: 'groq',
+    name: 'Groq',
+    origin: 'https://api.groq.com/*',
+    defaultModel: 'llama-3.3-70b-versatile',
+    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'],
+    free: 'Free tier with rate limits',
+    images: false,
+    webSearch: false,
+    keyUrl: 'https://console.groq.com/keys',
+    keyHint: 'GroqCloud console → API Keys → Create API Key',
+  },
+  openrouter: {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    origin: 'https://openrouter.ai/*',
+    defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
+    models: ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4.5'],
+    free: 'Some models free (":free")',
+    images: false,
+    webSearch: false,
+    keyUrl: 'https://openrouter.ai/settings/keys',
+    keyHint: 'OpenRouter → Settings → Keys → Create key',
+  },
+  anthropic: {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    origin: 'https://api.anthropic.com/*',
+    defaultModel: 'claude-sonnet-5-5',
+    models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
+    free: 'Paid per use',
+    images: true,
+    webSearch: true,
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+    keyHint: 'Anthropic Console → API keys → Create key',
+  },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI',
+    origin: 'https://api.openai.com/*',
+    defaultModel: 'gpt-4.1-mini',
+    models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini'],
+    free: 'Paid per use',
+    images: true,
+    webSearch: false,
+    keyUrl: 'https://platform.openai.com/api-keys',
+    keyHint: 'OpenAI platform → API keys → Create new secret key',
+  },
+};
+
+export interface AiConfig {
+  provider: ProviderId;
+  model: string;
+  key: string;
+}
+
+export interface AiRequest {
+  system: string;
+  user: string;
+  /** data: URLs (JPEG/PNG). Only sent when the user allowed screenshots and the provider supports images. */
+  images?: string[];
+  /** Ask the provider to return JSON only. */
+  json?: boolean;
+  /** Let the provider search the web (Gemini: Google Search grounding; Claude: web search tool). */
+  webSearch?: boolean;
+  maxTokens?: number;
+}
+
+export interface AiResponse {
+  text: string;
+  sources?: { title: string; url: string }[];
+}
+
+export class AiError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'auth' | 'rate' | 'network' | 'bad-response' | 'other',
+  ) {
+    super(message);
+    this.name = 'AiError';
+  }
+}
+
+type FetchLike = typeof fetch;
+
+const splitData = (u: string): { mime: string; data: string } => {
+  const m = u.match(/^data:([^;]+);base64,(.*)$/);
+  return m ? { mime: m[1], data: m[2] } : { mime: 'image/jpeg', data: u };
+};
+
+async function readError(res: Response, provider: string): Promise<never> {
+  let msg = res.statusText;
+  try {
+    const j = (await res.json()) as { error?: { message?: string } | string; message?: string };
+    msg = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.message ?? msg;
+  } catch {
+    /* keep statusText */
+  }
+  const kind = res.status === 401 || res.status === 403 ? 'auth' : res.status === 429 ? 'rate' : 'other';
+  const hint = kind === 'auth' ? ' Check the key in Settings → AI.' : kind === 'rate' ? ' The free-tier limit was reached; wait a minute or use another model.' : '';
+  throw new AiError(`${provider}: ${msg} (HTTP ${res.status}).${hint}`, kind);
+}
+
+export async function callAi(cfg: AiConfig, req: AiRequest, fetchImpl: FetchLike = (...a) => fetch(...a)): Promise<AiResponse> {
+  const info = PROVIDERS[cfg.provider];
+  const images = info.images ? req.images ?? [] : [];
+  let res: Response;
+  try {
+    if (cfg.provider === 'gemini') {
+      // Google Search grounding can't be combined with JSON mode, so a search call returns text.
+      const body = {
+        systemInstruction: { parts: [{ text: req.system }] },
+        contents: [{ role: 'user', parts: [{ text: req.user }, ...images.map((u) => ({ inlineData: { mimeType: splitData(u).mime, data: splitData(u).data } }))] }],
+        generationConfig: { maxOutputTokens: req.maxTokens ?? 8192, temperature: 0.2, ...(req.json && !req.webSearch ? { responseMimeType: 'application/json' } : {}) },
+        ...(req.webSearch ? { tools: [{ google_search: {} }] } : {}),
+      };
+      res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return readError(res, info.name);
+      const j = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] }; groundingMetadata?: { groundingChunks?: { web?: { uri: string; title: string } }[] } }[];
+      };
+      const c = j.candidates?.[0];
+      const text = c?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+      if (!text) throw new AiError(`${info.name} returned an empty answer.`, 'bad-response');
+      const sources = c?.groundingMetadata?.groundingChunks?.map((g) => g.web).filter(Boolean).map((w) => ({ title: w!.title, url: w!.uri }));
+      return { text, sources };
+    }
+
+    if (cfg.provider === 'anthropic') {
+      const body = {
+        model: cfg.model,
+        max_tokens: req.maxTokens ?? 8192,
+        system: req.system + (req.json ? '\nAnswer with JSON only, no prose and no code fences.' : ''),
+        messages: [
+          {
+            role: 'user',
+            content: [
+              ...images.map((u) => ({ type: 'image', source: { type: 'base64', media_type: splitData(u).mime, data: splitData(u).data } })),
+              { type: 'text', text: req.user },
+            ],
+          },
+        ],
+        ...(req.webSearch ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] } : {}),
+      };
+      res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': cfg.key,
+          'anthropic-version': '2023-06-01',
+          // Required for calls made directly from a browser/extension with the user's own key.
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return readError(res, info.name);
+      const j = (await res.json()) as { content?: { type: string; text?: string; citations?: { url: string; title: string }[] }[] };
+      const blocks = j.content ?? [];
+      const text = blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
+      if (!text) throw new AiError(`${info.name} returned an empty answer.`, 'bad-response');
+      const sources = blocks.flatMap((b) => b.citations ?? []).map((c) => ({ title: c.title, url: c.url }));
+      return { text, sources };
+    }
+
+    // OpenAI-compatible: OpenAI, Groq, OpenRouter
+    const url = cfg.provider === 'openai' ? 'https://api.openai.com/v1/chat/completions' : cfg.provider === 'groq' ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
+    const userContent = images.length
+      ? [{ type: 'text', text: req.user }, ...images.map((u) => ({ type: 'image_url', image_url: { url: u } }))]
+      : req.user;
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}`, ...(cfg.provider === 'openrouter' ? { 'X-Title': 'QA Forge' } : {}) },
+      body: JSON.stringify({
+        model: cfg.model,
+        temperature: 0.2,
+        max_tokens: req.maxTokens ?? 8192,
+        messages: [
+          { role: 'system', content: req.system + (req.json ? '\nAnswer with JSON only.' : '') },
+          { role: 'user', content: userContent },
+        ],
+        ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+      }),
+    });
+    if (!res.ok) return readError(res, info.name);
+    const j = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const text = j.choices?.[0]?.message?.content ?? '';
+    if (!text) throw new AiError(`${info.name} returned an empty answer.`, 'bad-response');
+    return { text };
+  } catch (e) {
+    if (e instanceof AiError) throw e;
+    throw new AiError(`${info.name}: network error (${(e as Error).message}).`, 'network');
+  }
+}
+
+/** Parse JSON from a model answer, tolerating code fences or text around it. */
+export function parseJson<T>(text: string): T {
+  const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try {
+    return JSON.parse(t) as T;
+  } catch {
+    const start = t.search(/[[{]/);
+    const end = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(t.slice(start, end + 1)) as T;
+      } catch {
+        /* fall through */
+      }
+    }
+    throw new AiError('The AI answer was not valid JSON. Try again.', 'bad-response');
+  }
+}
+
+/** Rough token estimate shown before sending (≈ 4 characters per token; images ≈ 1,500 each). */
+export function estimateTokens(text: string, images = 0): number {
+  return Math.ceil(text.length / 4) + images * 1500;
+}

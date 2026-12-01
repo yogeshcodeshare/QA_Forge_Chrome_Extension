@@ -5,6 +5,7 @@ import { describeStep, renumber, type Draft } from '../../core/steps';
 import { defaultMeta, draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
 import type { Priority, SuiteTag } from '../../core/types';
 import { db } from '../../shared/db';
+import { FeatureFlow } from '../components/FeatureFlow';
 import { ReplayBox } from '../components/Replay';
 import { Thumb } from '../components/StepList';
 import { useDraft } from '../hooks';
@@ -31,8 +32,8 @@ export function ReviewScreen() {
   const confirmed = !!draft.meta || !!draft.saved;
   const steps: { key: Tab; label: string }[] = [
     { key: 'document', label: '1 · Is this right?' },
-    { key: 'testcase', label: feature ? '2 · Test cases (AI)' : '2 · Test case' },
-    { key: 'code', label: '3 · Code & save' },
+    { key: 'testcase', label: feature ? '2 · Test cases (AI) & save' : '2 · Test case' },
+    ...(feature ? [] : [{ key: 'code' as Tab, label: '3 · Code & save' }]),
   ];
 
   return (
@@ -69,21 +70,8 @@ export function ReviewScreen() {
           </div>
         </>
       )}
-      {tab === 'testcase' && (feature ? <FeatureNext /> : <TestCaseTab draft={draft} save={save} next={() => setTab('code')} />)}
+      {tab === 'testcase' && (feature ? <FeatureFlow draft={draft} save={save} /> : <TestCaseTab draft={draft} save={save} next={() => setTab('code')} />)}
       {tab === 'code' && <CodeTab draft={draft} save={save} back={() => setTab('testcase')} />}
-    </div>
-  );
-}
-
-/** Whole-feature recordings: the AI step (understand, questions, research, proposals) is the next build step. */
-function FeatureNext() {
-  return (
-    <div className="box stack">
-      <b>AI test cases for this feature</b>
-      <div className="muted">
-        Coming in the next build step: the AI reads this feature's steps, screenshots and transcript, asks you questions, suggests extra checks, and proposes test
-        cases for you to approve. Until then, export the document as PDF (step 1), or record a single scenario as "One test case".
-      </div>
     </div>
   );
 }

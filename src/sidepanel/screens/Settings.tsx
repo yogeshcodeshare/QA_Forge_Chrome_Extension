@@ -1,3 +1,4 @@
+import { AiSettings } from '../components/AiSettings';
 import { useState } from 'react';
 import { useApp } from '../state';
 
@@ -32,6 +33,7 @@ export function SettingsScreen() {
           {saved ? 'Saved ✓' : 'Save'}
         </button>
       </div>
+      <AiSettings />
       <div className="box stack">
         <b>About</b>
         <div className="muted">QA Forge v{chromeVersion()} · M2 (projects + library). Template: yogeshcodeshare/QA_Forge_Std_Template.</div>

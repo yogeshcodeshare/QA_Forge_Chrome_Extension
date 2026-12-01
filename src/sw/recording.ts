@@ -1,4 +1,5 @@
 import { appendStep, attachNote, renumber, type Draft, type Step } from '../core/steps';
+import type { PageFacts } from '../core/facts';
 import { db } from '../shared/db';
 import type { ContentToSw, PanelToSw, RecState, SwToContent, SwToPanel } from '../shared/messages';
 
@@ -123,6 +124,9 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
       await setState(st);
       await chrome.tabs.update(msg.tabId, { active: true });
       await addStep(st, { type: 'navigate', url: tab.url }, true);
+      // Facts of the start page (its "ready" message can arrive before the session is stored).
+      const facts = (await toTab(msg.tabId, { type: 'REC_FACTS' })) as PageFacts | undefined;
+      if (facts?.url) await updateDraft(draft.id, (d) => ({ ...d, pageFacts: [facts] }));
       return { draftId: draft.id };
     }
 
@@ -176,6 +180,11 @@ export async function handleContent(msg: ContentToSw, sender: chrome.runtime.Mes
       if (st.checkMode) await toTab(st.tabId, { type: 'REC_CHECK_MODE', on: true });
       // A click or Enter opened a new page: record where it landed (with a screenshot), so the
       // document reads "Click 'Adults gifts' → Lands on category page 'ADULTS GIFTS'".
+      // Keep the page facts (one entry per URL, latest wins) for the AI.
+      if (msg.page?.facts) {
+        const facts = msg.page.facts;
+        await updateDraft(st.draftId, (dd) => ({ ...dd, pageFacts: [...(dd.pageFacts ?? []).filter((p) => p.url !== facts.url), facts].slice(-40) }));
+      }
       const d = await db.getDraft(st.draftId);
       const last = d?.steps.filter((x) => x.type !== 'note').at(-1);
       const strip = (u: string): string => u.split('#')[0];

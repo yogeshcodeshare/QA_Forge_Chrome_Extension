@@ -42,8 +42,9 @@ export interface TreeEntry {
 
 export interface FileChange {
   path: string;
-  /** New UTF-8 content, or null to delete the file. */
+  /** New content (UTF-8 text, or base64 when `encoding` is base64), or null to delete the file. */
   content: string | null;
+  encoding?: 'utf-8' | 'base64';
 }
 
 const API = 'https://api.github.com';
@@ -202,7 +203,7 @@ export class GitHubClient {
               path: c.path,
               mode: '100644',
               type: 'blob',
-              sha: (await this.request<{ sha: string }>('POST', `${base}/git/blobs`, { content: c.content, encoding: 'utf-8' })).sha,
+              sha: (await this.request<{ sha: string }>('POST', `${base}/git/blobs`, { content: c.content, encoding: c.encoding ?? 'utf-8' })).sha,
             },
       ),
     );
