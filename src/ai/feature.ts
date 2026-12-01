@@ -1,5 +1,6 @@
 import { describeStep, type Draft } from '../core/steps';
 import type { Priority, SuiteTag } from '../core/types';
+import { checkPlan, PLAN_VOCAB, type PlanStep } from './plan';
 import { callAi, estimateTokens, parseJson, PROVIDERS, type AiConfig } from './providers';
 
 /**
@@ -35,6 +36,10 @@ export interface ProposedCase {
   covers: string[];
   /** manual = needs a person (e.g. "the picture matches the campaign"). */
   automation: 'automated' | 'manual';
+  /** Machine steps for automated cases (QA Forge turns them into Playwright code; no AI-written code). */
+  plan?: PlanStep[];
+  /** Plan steps the AI got wrong and that were dropped. */
+  planProblems?: string[];
 }
 
 export interface AiState {
@@ -148,7 +153,10 @@ ${prev}
 TASK: ${revise ? 'Revise the test cases using the feedback.' : 'Write the test cases for this feature.'}
 Cover every rule and every extra check. Prefer one case per rule/variation; a case may cover several items. Steps must be concrete for this site (button texts, pages).
 Use "manual" automation only for things a program cannot verify (e.g. whether a picture matches a campaign).
-Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual"}]}`;
+For every automated case also give a "plan": the same test as machine steps, using ONLY these actions and exact texts/paths seen in the input.
+Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
+${PLAN_VOCAB}
+Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
 }
 
 // ---------- validation ----------
@@ -183,7 +191,11 @@ export function checkProposal(raw: unknown, fallback: { page: string; feature: s
     const pr = String(o.priority);
     const suites = (Array.isArray(o.suites) ? o.suites : []).map(String).filter((s): s is SuiteTag => ['sanity', 'smoke', 'regression'].includes(s));
     const td = o.testData && typeof o.testData === 'object' ? Object.fromEntries(Object.entries(o.testData as Record<string, unknown>).slice(0, 20).map(([k, v]) => [k.replace(/[^\w]/g, '_').slice(0, 40), String(v).slice(0, 200)])) : {};
+    const automation = o.automation === 'manual' ? 'manual' : 'automated';
+    const checked = automation === 'automated' ? checkPlan(o.plan) : { plan: [], problems: [] };
     return {
+      ...(checked.plan.length ? { plan: checked.plan } : {}),
+      ...(checked.problems.length ? { planProblems: checked.problems } : {}),
       title: str(o.title, 120),
       scenario: str(o.scenario, 240),
       description: str(o.description, 600),
@@ -195,7 +207,7 @@ export function checkProposal(raw: unknown, fallback: { page: string; feature: s
       testData: td,
       expected: str(o.expected, 600),
       covers: (Array.isArray(o.covers) ? o.covers : []).map((x) => str(x, 10)).filter(Boolean),
-      automation: o.automation === 'manual' ? 'manual' : 'automated',
+      automation,
     };
   }).filter((c) => c.title && c.steps.length && c.expected);
 }

@@ -153,3 +153,8 @@ details.guide code { background: var(--soft); border-radius: 4px; padding: 0 4px
 .rules li { margin-bottom: 6px; font-size: 13px; }
 .proposal.approved { border-color: var(--ok); }
 .proposal.deleted { opacity: .55; }
+.agentlog { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; margin: 0; }
+details.plan { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 8px; }
+details.plan summary { cursor: pointer; font-weight: 600; font-size: 12px; }
+details.plan ol { margin: 6px 0 0; padding-left: 20px; font-size: 12px; }
+details.plan code { font-size: 11px; background: var(--soft); padding: 0 4px; border-radius: 4px; }

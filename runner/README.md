@@ -24,6 +24,7 @@ Remove with `node runner/install.mjs --uninstall`.
 | `run {projectPath, grep, grepInvert?, baseUrl?, headed, pull}` | optional `git pull --ff-only`, then `playwright test --grep … --headed --workers=1`, streaming progress |
 | `stop` | stops the running tests |
 | `open-report {projectPath}` | `playwright show-report` (opens the HTML report with traces) |
+| `agent {projectPath, agent, target?}` | `claude -p --agent playwright-test-<healer/planner/generator>` in the project folder, fixed prompt, only the project's Playwright MCP tools + file read/edit (no shell). `target` = TC ids or a plan item (letters, digits, spaces, `._/@:-` only). Shows the summary and changed files; never commits. Needs Claude Code installed and signed in. |
 
 **Safety rules:**
 - Only the QA Forge extension can talk to it (`allowed_origins`).

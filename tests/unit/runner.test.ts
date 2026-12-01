@@ -3,6 +3,8 @@ import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module (the runner ships without a build step)
 import { checkProject, createDecoder, encode, slimResults } from '../../runner/host.mjs';
+// @ts-expect-error plain JS module
+import { agentArgs, agentLine, agentPrompt, TARGET } from '../../runner/agents.mjs';
 
 const HOST = path.resolve(__dirname, '../../runner/host.mjs');
 
@@ -61,10 +63,12 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.6.0' });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.7.0' });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });
+    expect(await s.next((m) => m.type === 'error' && String(m.message).includes('Not a QA Forge project'))).toBeTruthy();
+    s.send({ type: 'agent', projectPath: 'C:/Windows', agent: 'healer' });
     expect(await s.next((m) => m.type === 'error' && String(m.message).includes('Not a QA Forge project'))).toBeTruthy();
     s.close();
   });
@@ -89,4 +93,31 @@ describe('runner: host process', () => {
     },
     180_000,
   );
+});
+
+describe('runner: Playwright agents through Claude Code', () => {
+  it('starts the named project agent with a fixed prompt and only Playwright MCP + file tools', () => {
+    const args: string[] = agentArgs('healer', 'TC-HOME-902');
+    expect(args.slice(0, 2)).toEqual(['-p', expect.stringContaining('Run the tests matching "TC-HOME-902" and fix the failing ones.')]);
+    expect(args[1]).toContain('never weaken an assertion');
+    expect(args).toEqual(expect.arrayContaining(['--agent', 'playwright-test-healer', '--mcp-config', '.mcp.json', '--strict-mcp-config', '--permission-mode', 'acceptEdits', '--output-format', 'stream-json']));
+    const tools = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--permission-mode'));
+    expect(tools).toEqual(['mcp__playwright-test__*', 'Read', 'Glob', 'Grep', 'Edit', 'MultiEdit', 'Write']);
+    expect(tools).not.toContain('Bash');
+    expect(agentPrompt('healer', '')).toMatch(/^Run all my tests/);
+    expect(agentPrompt('planner', '')).toContain('specs/');
+  });
+
+  it('accepts only plain targets', () => {
+    expect(TARGET.test('TC-HOME-001 TC-HOME-002')).toBe(true);
+    expect(TARGET.test('specs/banner.plan.md 1.2')).toBe(true);
+    expect(TARGET.test('x"; rm -rf /')).toBe(false);
+    expect(TARGET.test('a\nb')).toBe(false);
+  });
+
+  it('turns Claude Code stream events into short panel lines', () => {
+    expect(agentLine({ type: 'system', subtype: 'init', model: 'claude-x', tools: ['Read', 'mcp__playwright-test__test_run', 'mcp__playwright-test__test_debug'] })).toBe('Claude Code started (claude-x) with 2 Playwright tools');
+    expect(agentLine({ type: 'assistant', message: { content: [{ type: 'text', text: 'Running the test' }, { type: 'tool_use', name: 'mcp__playwright-test__test_run', input: { grep: 'TC-HOME-902' } }] } })).toBe('Running the test\n▸ test_run {"grep":"TC-HOME-902"}');
+    expect(agentLine({ type: 'user' })).toBeNull();
+  });
 });

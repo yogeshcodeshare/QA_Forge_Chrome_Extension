@@ -236,6 +236,13 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
             <label className="f">Test data<textarea rows={2} value={Object.entries(c.testData).map(([k, v]) => `${k}: ${v}`).join('\n')} disabled={d === 'deleted'}
               onChange={(e) => void update(i, { testData: Object.fromEntries(e.target.value.split('\n').map((l) => l.split(/:\s*/)).filter((p) => p[0]?.trim()).map(([k, ...v]) => [k.trim(), v.join(': ').trim()])) })} /></label>
             <label className="f">Expected result<textarea rows={2} value={c.expected} onChange={(e) => void update(i, { expected: e.target.value })} disabled={d === 'deleted'} /></label>
+            {c.automation === 'automated' && (
+              <details className="plan" aria-label={`Automation plan ${i + 1}`}>
+                <summary>{c.plan?.length ? `Automation plan: ${c.plan.length} steps → Playwright code` : 'No automation plan: saved as "planned"'}</summary>
+                {c.plan?.length ? <ol>{c.plan.map((p, n) => <li key={n}><code>{p.do}</code> {p.say}</li>)}</ol> : <div className="muted">Ask "Improve with AI" for a plan, or automate it later with the Playwright agents.</div>}
+                {c.planProblems?.length ? <div className="alert warn">Dropped plan steps: {c.planProblems.join('; ')}</div> : null}
+              </details>
+            )}
             <div className="row">
               <button className={`btn sm ${d === 'approved' ? 'primary' : ''}`} onClick={() => void decide(i, d === 'approved' ? undefined : 'approved')}>✓ Approve</button>
               <button className="btn sm danger" onClick={() => void decide(i, d === 'deleted' ? undefined : 'deleted')}>{d === 'deleted' ? 'Restore' : '✕ Delete'}</button>
@@ -259,7 +266,7 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
         <div className="alert ok" role="status">
           ✓ Saved {result.ids.join(', ')}{' '}
           {result.prUrl ? <a href={result.prUrl} target="_blank" rel="noreferrer">open pull request</a> : <a href={`https://github.com/${app.active?.id}/commit/${result.commitSha}`} target="_blank" rel="noreferrer">commit {result.commitSha.slice(0, 7)}</a>}
-          <div className="muted">Playwright code for these cases comes with the rule generator (next build step); until then they are "planned" test cases.</div>
+          <div className="muted">Cases with an automation plan now have Playwright specs (rule-based, Playwright generator style); the plan is in <code>specs/{draft.feature}.plan.md</code> for the Playwright agents. Run them from <b>Run</b>; fix failures with <b>Heal with Playwright healer</b>.</div>
         </div>
       ) : (
         <div className="box stack" aria-label="Save approved test cases">

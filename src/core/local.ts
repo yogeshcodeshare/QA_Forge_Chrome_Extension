@@ -17,6 +17,18 @@ export type RunnerEvent =
   | { type: 'error'; message: string }
   | { type: 'stopped' };
 
+export type AgentName = 'healer' | 'planner' | 'generator';
+export type AgentEvent =
+  | { type: 'agent-log'; text: string }
+  | { type: 'agent-done'; code: number | null; summary: string; changed: { status: string; file: string }[] }
+  | { type: 'error'; message: string };
+
+/** What to heal: the TC ids of the failed tests (the runner accepts only plain ids/paths). */
+export function healTarget(failedTitles: string[]): string {
+  const ids = [...new Set(failedTitles.flatMap((t) => t.match(/TC-[A-Z]+-\d{3}/g) ?? []))];
+  return ids.join(' ').slice(0, 160);
+}
+
 export interface ProjectCheck {
   ok: boolean;
   reason?: string;
@@ -99,6 +111,23 @@ export class LocalRunner {
     };
     this.listeners.add(on);
     port.postMessage({ type: 'run', ...opts });
+  }
+
+  /** Run a Playwright agent (healer / planner / generator) through Claude Code in the project folder. */
+  agent(opts: { projectPath: string; agent: AgentName; target?: string }, onEvent: (e: AgentEvent) => void): void {
+    const port = this.connect();
+    const on = (m: Record<string, unknown>): void => {
+      if (m.type === '__disconnected__') {
+        this.listeners.delete(on);
+        onEvent({ type: 'error', message: String(m.message) });
+        return;
+      }
+      if (m.type !== 'agent-log' && m.type !== 'agent-done' && m.type !== 'error') return;
+      onEvent(m as AgentEvent);
+      if (m.type === 'agent-done' || m.type === 'error') this.listeners.delete(on);
+    };
+    this.listeners.add(on);
+    port.postMessage({ type: 'agent', ...opts });
   }
 
   stop(): void {

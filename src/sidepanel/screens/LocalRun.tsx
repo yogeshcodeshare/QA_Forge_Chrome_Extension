@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { applyEvent, LocalRunner, type LiveTest, type ProjectCheck, type RunnerEvent } from '../../core/local';
+import { applyEvent, healTarget, LocalRunner, type LiveTest, type ProjectCheck, type RunnerEvent } from '../../core/local';
 import { parseResults, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { storage } from '../../shared/storage';
@@ -182,5 +182,70 @@ export function OpenReportButton({ path }: { path: string }) {
       </button>
       {msg && <span className="muted">{msg}</span>}
     </>
+  );
+}
+
+/**
+ * Heal failed tests with the project's Playwright healer agent (runs Claude Code on this PC, in the project folder).
+ * Nothing is committed: the tester sees the summary and changed files, re-runs, then commits.
+ */
+export function HealPanel({ projectId, failedTitles }: { projectId: string; failedTitles: string[] }) {
+  const [path, setPath] = useState('');
+  const [state, setState] = useState<'idle' | 'running' | 'done'>('idle');
+  const [log, setLog] = useState<string[]>([]);
+  const [done, setDone] = useState<{ summary: string; changed: { status: string; file: string }[]; code: number | null } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => void storage.getLocalPath(projectId).then(setPath), [projectId]);
+  const target = healTarget(failedTitles);
+
+  function heal(): void {
+    setState('running');
+    setLog([]);
+    setDone(null);
+    setError('');
+    runner.agent({ projectPath: path, agent: 'healer', target }, (e) => {
+      if (e.type === 'agent-log') setLog((l) => [...l.slice(-60), e.text]);
+      else if (e.type === 'agent-done') {
+        setDone({ summary: e.summary, changed: e.changed, code: e.code });
+        setState('done');
+      } else {
+        setError(e.message);
+        setState('done');
+      }
+    });
+  }
+
+  return (
+    <div className="box stack" aria-label="Heal failed tests">
+      <div className="row">
+        <b className="grow">Fix with the Playwright healer</b>
+        <span className="pill">{failedTitles.length} failed</span>
+      </div>
+      <div className="muted">
+        Runs the project's <code>playwright-test-healer</code> agent with Claude Code on this PC: it replays {target ? <b>{target}</b> : 'the failed tests'}, debugs them and fixes locators or waits. It never weakens a check; if the site is really broken it says so. Changes stay in your local folder until you commit.
+      </div>
+      {!path ? (
+        <div className="alert info">Set the project's local folder first (Run → 🖥 On this PC), and install Claude Code on this PC.</div>
+      ) : state === 'running' ? (
+        <div className="stack">
+          <div className="row"><span className="spin" /> <b className="grow">Healer working…</b><button className="btn sm danger" onClick={() => runner.stop()}>■ Stop</button></div>
+          <pre className="agentlog" aria-live="polite">{log.slice(-12).join('\n') || 'Starting Claude Code…'}</pre>
+        </div>
+      ) : (
+        <button className="btn" onClick={heal}>🩹 Heal with Playwright healer</button>
+      )}
+      {error && <div className="alert bad" role="alert">{error}</div>}
+      {done && (
+        <div className="stack" aria-label="Healer result">
+          <div className={`alert ${done.code === 0 ? 'ok' : 'warn'}`}>{done.code === 0 ? 'Healer finished.' : `Healer stopped (exit ${done.code}).`} Re-run the suite to confirm.</div>
+          {done.summary && <pre className="agentlog">{done.summary}</pre>}
+          {done.changed.length ? (
+            <div className="muted">Changed in {path}: {done.changed.map((c) => `${c.file} (${c.status})`).join(', ')}. Review, then commit and push.</div>
+          ) : (
+            <div className="muted">No files changed.</div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

@@ -3,10 +3,15 @@ import { describeStep, type Draft } from '../core/steps';
 import { nextCaseId } from '../core/testcase';
 import type { Project, TestCase } from '../core/types';
 import { redact, type AiState, type ProposedCase } from './feature';
+import { generateSpec, planMarkdown, planPath, RULES_PATH, RULES_VERSION, specPath, type PlanCase } from './plan';
+import RULES_SOURCE from '../rules-runtime/qa-forge-rules.ts?raw';
 
 /**
  * Save approved AI test cases for a feature, in ONE commit (or PR):
- *   testcases/<page>/TC-…json   (automation "planned"; Playwright code comes from the rule generator later)
+ *   testcases/<page>/TC-…json   (automated when the AI gave a valid plan, else planned/manual)
+ *   tests/<page>/tc-…spec.ts     (rule-based Playwright code from the plan, Playwright-generator style)
+ *   specs/<feature>.plan.md      (the plan in the Playwright planner format, so the agents can extend/heal it)
+ *   src/rules/qa-forge-rules.ts  (the checks the specs call; added or upgraded when needed)
  *   docs/features/<feature>/<date>-<id>/…  (only when the tester ticks "save the feature document")
  * Single test cases never write a feature document (hard rule).
  */
@@ -79,8 +84,24 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
   const readmePath = `${folder}/README.md`;
   const changes: FileChange[] = [];
   const cases: { id: string; title: string; path: string }[] = [];
+  const byPath = new Map(tree.map((t) => [t.path, t.sha]));
+  const read = async (path: string): Promise<string | null> => (byPath.has(path) ? gh.getBlobText(p.owner, p.repo, byPath.get(path)!) : null);
+
+  // The plan file for this feature: a new numbered section when it already exists.
+  const featureSlug = slug(approved[0]?.feature || d.feature);
+  const pPath = planPath(featureSlug);
+  const oldPlan = await read(pPath);
+  const sectionNo = oldPlan ? (oldPlan.match(/^### \d+\./gm)?.length ?? 0) + 1 : 1;
+  const section = `${d.feature}${oldPlan ? ` (${new Date(d.createdAt).toISOString().slice(0, 10)})` : ''}`;
+  const planCases: PlanCase[] = [];
+  const aiData: Record<string, Record<string, string>> = {};
+  let anySpec = false;
+
   for (const c of approved) {
     const id = nextCaseId(c.page, [...existing, ...cases.map((x) => x.id)]);
+    const scenarioNo = `${sectionNo}.${planCases.length + 1}`;
+    const automated = c.automation === 'automated' && !!c.plan?.length;
+    const spec = automated ? specPath(c.page, id) : undefined;
     const tc: TestCase = {
       id,
       title: c.title,
@@ -90,17 +111,45 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       feature: c.feature,
       priority: c.priority,
       suites: c.suites,
-      automation: c.automation === 'manual' ? 'manual' : 'planned',
+      automation: c.automation === 'manual' ? 'manual' : automated ? 'automated' : 'planned',
+      ...(spec ? { spec } : {}),
       steps: c.steps,
       ...(Object.keys(c.testData).length ? { testData: c.testData } : {}),
       expected: c.expected,
       source: input.saveDoc ? 'feature-recording' : 'ai-proposal',
       ...(input.saveDoc ? { recording: readmePath } : {}),
-      notes: `Proposed by AI from a feature recording and approved by the tester. Covers: ${c.covers.join(', ') || '-'}.${c.automation === 'manual' ? ' Needs a person to verify.' : ' Playwright code: planned (rule-based generation).'}`,
+      notes: `Proposed by AI from a feature recording and approved by the tester. Covers: ${c.covers.join(', ') || '-'}. Plan: ${pPath} scenario ${scenarioNo}.${c.automation === 'manual' ? ' Needs a person to verify.' : automated ? ' Playwright code generated from the plan (rule-based).' : ' No valid plan yet: automation planned.'}`,
     };
     const path = `testcases/${c.page}/${id}.json`;
     cases.push({ id, title: c.title, path });
     changes.push({ path, content: JSON.stringify(tc, null, 2) + '\n' });
+    planCases.push({ id, title: c.title, scenario: c.scenario, steps: c.steps, expected: c.expected, priority: c.priority, suites: c.suites, automation: c.automation, plan: c.plan, covers: c.covers });
+    if (automated && spec) {
+      anySpec = true;
+      const usesData = c.plan!.some((x) => x.do === 'fill' && /^\{\{\w+\}\}$/.test(x.value));
+      if (usesData && Object.keys(c.testData).length) aiData[id] = c.testData;
+      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData }) });
+    }
+  }
+
+  // specs/<feature>.plan.md in the planner format (appended as a new section if it exists)
+  const md = planMarkdown({ feature: d.feature, page: d.page, summary: ai.understanding?.summary, startUrl: d.startUrl, cases: planCases });
+  if (oldPlan) {
+    const sectionOnly = md.slice(md.indexOf('### 1. ')).replace(/^### 1\. .*$/m, `### ${sectionNo}. ${section}`).replace(/^#### 1\.(\d+) /gm, `#### ${sectionNo}.$1 `);
+    changes.push({ path: pPath, content: `${oldPlan.trimEnd()}\n\n${sectionOnly}` });
+  } else changes.push({ path: pPath, content: md });
+
+  if (anySpec) {
+    // rules library: add, or upgrade when the repo has an older version (a newer/edited one is left alone)
+    const current = await read(RULES_PATH);
+    const ver = Number(/qa-forge-rules v(\d+)/.exec(current ?? '')?.[1] ?? 0);
+    if (!current || ver < RULES_VERSION) changes.push({ path: RULES_PATH, content: RULES_SOURCE });
+    if (Object.keys(aiData).length) {
+      const raw = await read('test-data/data.json');
+      const data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      data.ai = { ...((data.ai as Record<string, unknown>) ?? {}), ...aiData };
+      changes.push({ path: 'test-data/data.json', content: JSON.stringify(data, null, 2) + '\n' });
+    }
   }
 
   if (input.saveDoc) {
@@ -129,7 +178,8 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
     if (input.pdfBase64) changes.push({ path: `${folder}/document.pdf`, content: input.pdfBase64, encoding: 'base64' });
   }
 
-  const message = `Add ${cases.length} test case${cases.length > 1 ? 's' : ''} for feature "${d.feature}"${input.saveDoc ? ' + feature document' : ''}\n\nProposed by AI from a QA Forge feature recording, approved by the tester.\n${cases.map((c) => `- ${c.id} ${c.title}`).join('\n')}`;
+  const nSpecs = changes.filter((c) => c.path.endsWith('.spec.ts')).length;
+  const message = `Add ${cases.length} test case${cases.length > 1 ? 's' : ''} for feature "${d.feature}"${nSpecs ? ` (${nSpecs} automated)` : ''}${input.saveDoc ? ' + feature document' : ''}\n\nProposed by AI from a QA Forge feature recording, approved by the tester.\nPlan: ${pPath} (Playwright planner format). Code: rule-based from the plan.\n${cases.map((c) => `- ${c.id} ${c.title}`).join('\n')}`;
   if (mode === 'commit') {
     const commitSha = await gh.commitFiles(p.owner, p.repo, p.defaultBranch, changes, message);
     return { ids: cases.map((c) => c.id), commitSha, files: changes.map((c) => c.path) };

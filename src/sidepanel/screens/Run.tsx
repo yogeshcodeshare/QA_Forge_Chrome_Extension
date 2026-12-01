@@ -3,7 +3,7 @@ import { GitHubError } from '../../core/github';
 import { fetchResults, findRun, newLabel, phaseOf, planRun, startRun, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { useApp } from '../state';
-import { LocalProgress, LocalSetup, OpenReportButton, startLocal, useSession } from './LocalRun';
+import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, startLocal, useSession } from './LocalRun';
 import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string } | { kind: 'run'; id: string };
@@ -363,6 +363,8 @@ function Results({ r }: { r: RunRecord }) {
           <CaseRow key={`${c.title}-${c.project}`} c={c} open={open === c.title} onToggle={() => setOpen(open === c.title ? null : c.title)} />
         ))}
       </div>
+
+      {t.failed > 0 && <HealPanel projectId={r.projectId} failedTitles={res.cases.filter((c) => c.status === 'failed').map((c) => c.title)} />}
 
       <div className="row">
         <button className="btn primary grow" onClick={() => void pdf()} disabled={busy}>{busy ? <span className="spin" /> : '⬇ PDF report'}</button>

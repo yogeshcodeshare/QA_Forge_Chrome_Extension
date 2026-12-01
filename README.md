@@ -2,7 +2,7 @@
 
 Side-panel extension that records, documents and runs website tests as Playwright suites in **your own GitHub repos** (one repo per project, created from [QA_Forge_Std_Template](https://github.com/yogeshcodeshare/QA_Forge_Std_Template)).
 
-**Status: AI brain (step 2).** Everything up to M6 (record, document, generate, save, run in GitHub Actions / on this PC / live in the tab) plus the **AI feature flow**: record a whole feature while explaining it, and an AI you choose (Gemini, Groq, OpenRouter, Claude or OpenAI, with your own key) understands it, asks questions, suggests extra checks, and proposes test cases for you to approve. Next: rule-based Playwright code for AI test cases, then Ask Claude / Codex and MCP.
+**Status: AI brain (step 3).** Everything up to M6 (record, document, generate, save, run in GitHub Actions / on this PC / live in the tab) plus the **AI feature flow**: record a whole feature while explaining it, and an AI you choose (Gemini, Groq, OpenRouter, Claude or OpenAI, with your own key) understands it, asks questions, suggests extra checks, and proposes test cases for you to approve. Approved cases become **Playwright specs from a test plan** (rule-based, in the Playwright agents' formats), and failures can be fixed with the project's **Playwright healer agent** through Claude Code. Next: Ask Claude / Codex (push mode) and the QA Forge MCP server.
 
 ## Install (unpacked)
 ```bash
@@ -91,7 +91,24 @@ The Record screen asks first.
   4. **Proposed test cases:** edit, approve or delete each; **Improve with AI** with your suggestions.
   5. **Save** to main or as a pull request. Optional (ticked by default): also save the **feature document** (README with steps, screenshots, transcript, rules and Q&A, plus recording.json and PDF) under `docs/features/<feature>/<date>-<id>/`. Single test cases never save a document.
 
-  AI-proposed cases are saved as `planned` (or `manual` where a person must check) until the rule-based code generator lands.
+  Each automated case comes with an **automation plan** (shown under the case): steps from a fixed vocabulary (`open`, `click`, `landsOnPath`, `landingMatches`, `forEachBannerButton`, …). The AI never writes code; invalid plan steps are dropped and shown. Cases without a valid plan are saved as `planned`, cases a person must judge as `manual`.
+
+## AI test plans → Playwright code (same formats as the Playwright agents)
+One commit per feature save:
+
+| File | Format |
+|---|---|
+| `specs/<feature>.plan.md` | **Planner** format (`### 1. Section`, `**Seed:** tests/seed.spec.ts`, `#### 1.1 Scenario`, numbered steps, expected results). A later save adds section 2, 3… |
+| `tests/<page>/tc-<page>-<nnn>.spec.ts` | **Generator** style (`// spec:` / `// seed:` headers, describe = section, `// n. step` comment before each step) + template rules (TC id title, tags, `visualStep`) |
+| `src/rules/qa-forge-rules.ts` | The checks the specs call, e.g. the tester's banner rule `landingMatches` (heading has the button text, OR shares words with the banner text / image name, OR is the banner's product, OR the listing has it) and `eachBannerButton` (finds **every** banner button at run time, so tests survive banner changes; each button is its own step and all failures are reported). Added when missing, upgraded by version, never overwritten when the team edited it. |
+| `test-data/data.json` → `ai.<TC id>` | values a plan types (`{{key}}`) |
+
+So the planner, generator and healer agents in the project repo can read, extend and fix everything QA Forge writes.
+
+Verified on the live LEGO site: `eachBannerButton` found the 6 real banner buttons and checked each landing page; a Summer-Sale image leading to Brick Friday is flagged as a mismatch.
+
+## Heal with the Playwright healer
+When a run has failures, the results show **🩹 Heal with Playwright healer**. The QA Forge Runner starts Claude Code in the project's local folder as the project's `playwright-test-healer` agent (`claude -p --agent playwright-test-healer`, the project's `.mcp.json` Playwright test server only, file tools only, no shell), for the failed TC ids. The panel streams what it does, then shows its summary and the changed files. Nothing is committed: re-run, review, commit. Needs Claude Code installed and signed in on this PC (your existing plan; QA Forge adds no cost). Verified: the healer fixed a deliberately broken LEGO banner test and re-ran it green.
 
 **Settings → AI**: provider, model, API key (**Save & test key**, **Remove key**). The key stays in this browser and goes only to that provider.
 

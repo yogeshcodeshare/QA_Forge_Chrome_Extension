@@ -16,14 +16,18 @@
  *        ← {type:'log', text} … ← {type:'event', ev:'begin'|'testBegin'|'step'|'testEnd'|'end', …} … ← {type:'done', code, results}
  *   → {type:'stop'}                                    ← {type:'stopped'}
  *   → {type:'open-report', projectPath}                ← {type:'opened'}
+ *   → {type:'agent', projectPath, agent:'healer'|'planner'|'generator', target?}
+ *        runs the project's Playwright agent through Claude Code (see agents.mjs)
+ *        ← {type:'agent-log', text} … ← {type:'agent-done', code, summary, changed:[{status, file}]}
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -158,6 +162,58 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     });
   }
 
+  function agent(msg) {
+    if (child) return send({ type: 'error', message: 'Something is already running.' });
+    const chk = checkProject(msg.projectPath);
+    if (!chk.ok) return send({ type: 'error', message: chk.reason });
+    if (!AGENTS.includes(msg.agent)) return send({ type: 'error', message: 'Unknown agent.' });
+    const target = msg.target == null ? '' : String(msg.target);
+    if (!TARGET.test(target) || (msg.agent === 'generator' && !target)) return send({ type: 'error', message: 'Invalid target.' });
+    if (!existsSync(path.join(chk.path, '.claude', 'agents', `playwright-test-${msg.agent}.md`)) || !existsSync(path.join(chk.path, '.mcp.json'))) {
+      return send({ type: 'error', message: 'This project has no Playwright agents (.claude/agents + .mcp.json). Update it from the standard template.' });
+    }
+    const claude = findClaude();
+    if (!claude) return send({ type: 'error', message: 'Claude Code is not installed on this PC (the "claude" command). Install it and sign in once, then try again.' });
+    const env = { ...process.env, FORCE_COLOR: '0' };
+    delete env.BASE_URL;
+    const args = agentArgs(msg.agent, target);
+    if (DEBUG) process.stderr.write(`[runner] spawn ${claude} ${JSON.stringify(args)} cwd=${chk.path}\n`);
+    child = spawn(claude, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let line = '';
+    let summary = '';
+    child.stdout.on('data', (d) => {
+      line += d.toString('utf8');
+      let i;
+      while ((i = line.indexOf('\n')) >= 0) {
+        const l = line.slice(0, i).trim();
+        line = line.slice(i + 1);
+        if (!l) continue;
+        try {
+          const o = JSON.parse(l);
+          if (o.type === 'result') summary = String(o.result ?? '');
+          const t = agentLine(o);
+          if (t) send({ type: 'agent-log', text: t.slice(0, 4000) });
+        } catch {
+          send({ type: 'agent-log', text: l.slice(0, 500) });
+        }
+      }
+    });
+    child.stderr.on('data', (d) => send({ type: 'agent-log', text: d.toString('utf8').slice(0, 500) }));
+    child.on('close', (code) => {
+      child = null;
+      let changed = [];
+      try {
+        changed = execFileSync('git', ['status', '--porcelain'], { cwd: chk.path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+          .split('\n')
+          .filter(Boolean)
+          .map((l) => ({ status: l.slice(0, 2).trim(), file: l.slice(3) }));
+      } catch {
+        /* not a git checkout */
+      }
+      send({ type: 'agent-done', code, summary: summary.slice(0, 8000), changed });
+    });
+  }
+
   const handle = (msg) => {
     switch (msg?.type) {
       case 'hello':
@@ -168,6 +224,8 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       }
       case 'run':
         return run(msg);
+      case 'agent':
+        return agent(msg);
       case 'stop':
         if (child) child.kill();
         return send({ type: 'stopped' });

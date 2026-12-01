@@ -377,7 +377,8 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
     if (prompt.includes('TASK: Search the web')) return reply(JSON.stringify({ checks: [{ id: 'C1', title: 'Banner image loads', why: 'Broken images hide the offer' }, { id: 'C2', title: 'Link is not broken', why: '404 loses sales' }] }), { groundingMetadata: { groundingChunks: [{ web: { uri: 'https://example.org/banner-testing', title: 'Banner testing guide' } }] } });
     if (prompt.includes('TASK: Write the test cases')) {
       return reply(JSON.stringify({ testCases: [
-        { title: 'Shop now opens the offers page', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated' },
+        { title: 'Shop now opens the offers page', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated',
+          plan: [{ do: 'open', path: '/', say: 'Open the home page' }, { do: 'click', text: 'Shop now', say: 'Click "Shop now" on the hero banner' }, { do: 'headingContains', text: 'Brick Friday offers', say: 'The offers page opens' }, { do: 'rm -rf', say: 'bad step' }] },
         { title: 'Banner image loads', scenario: 'Image is visible', description: '', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['Open the home page'], testData: {}, expected: 'Banner image is loaded', covers: ['C1'], automation: 'automated' },
         { title: 'Something wrong', scenario: '', description: '', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['x'], testData: {}, expected: 'y', covers: [], automation: 'automated' },
       ] }));
@@ -429,6 +430,12 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   const writePrompt = prompts.find((p) => p.includes('TASK: Write the test cases')) ?? '';
   expect(writePrompt).toContain('answer: Desktop only for now');
   expect(writePrompt).toContain('C1: Banner image loads');
+  expect(writePrompt).toContain('forEachBannerButton');
+  const plan1 = panel.getByRole('article').nth(0).getByRole('group', { name: 'Automation plan 1' });
+  await plan1.locator('summary').click();
+  await expect(plan1).toContainText('Automation plan: 3 steps');
+  await expect(plan1).toContainText('Dropped plan steps: step 4 (rm -rf): unknown action');
+  await expect(panel.getByRole('article').nth(1)).toContainText('No automation plan');
   await panel.screenshot({ path: 'test-results/shots/ai-proposal.png', fullPage: true });
 
   // Approve two (one edited), delete one, save with the feature document.
@@ -448,6 +455,11 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   expect(docs.some((p) => p.endsWith('/recording.json'))).toBe(true);
   expect(docs.some((p) => p.endsWith('/document.pdf'))).toBe(true);
   expect(docs.filter((p) => p.includes('/screenshots/')).length).toBeGreaterThanOrEqual(1);
+  expect(JSON.parse(repo.files['testcases/home/TC-HOME-001.json'])).toMatchObject({ automation: 'automated', spec: 'tests/home/tc-home-001.spec.ts' });
+  expect(repo.files['tests/home/tc-home-001.spec.ts']).toContain('// spec: specs/banner.plan.md');
+  expect(repo.files['tests/home/tc-home-001.spec.ts']).toContain('await R.headingContains(page, "Brick Friday offers");');
+  expect(repo.files['specs/banner.plan.md']).toContain('#### 1.1 TC-HOME-001 Shop now opens the offers page');
+  expect(repo.files['src/rules/qa-forge-rules.ts']).toContain('export async function landingMatches');
   const tc2 = JSON.parse(repo.files['testcases/home/TC-HOME-002.json']);
   expect(tc2).toMatchObject({ title: 'Hero banner image loads', automation: 'planned', source: 'feature-recording' });
   expect(repo.files[tc2.recording]).toContain('## Transcript (what the tester said)');
