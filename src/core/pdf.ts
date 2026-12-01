@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { overviewOf, stepTexts } from './narration';
 import { describeStep, type Draft } from './steps';
 
 export interface DocInput {
@@ -51,6 +52,20 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
   text(`Recorded ${new Date(draft.createdAt).toLocaleString()} · ${draft.steps.length} steps${input.author ? ` · by ${input.author}` : ''}`, 10, { color: [107, 117, 132] });
   y += 10;
 
+  const ov = overviewOf(draft);
+  const said = stepTexts(draft);
+  const section = (h: string, body: string): void => {
+    ensure(40);
+    text(h, 13, { bold: true, color: brand });
+    text(body, 11);
+    y += 8;
+  };
+  section('Summary', ov.summary);
+  section('Expected result', ov.conclusion);
+  y += 4;
+  text('Steps', 13, { bold: true, color: brand });
+  y += 4;
+
   for (const s of draft.steps) {
     ensure(60);
     // number badge
@@ -63,7 +78,8 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
     const startY = y;
     y = startY;
     text(describeStep(s), 12, { bold: true, indent: 26 });
-    if (s.note) text(`Note: ${s.note}`, 10, { indent: 26, color: [43, 108, 176] });
+    const meant = said.get(s.id);
+    if (meant) text(`Tester: ${meant}`, 10, { indent: 26, color: [43, 108, 176] });
     if (s.type === 'manual') text('Manual step: the tester does this by hand.', 10, { indent: 26, color: [154, 101, 18] });
     const img = s.screenshotId ? shots[s.screenshotId] : undefined;
     if (img) {
@@ -82,16 +98,14 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
     y += 12;
   }
 
-  // What the tester said (full transcript): the intent behind the steps, in their own words.
-  if (draft.transcript?.length) {
+  // Everything the tester said, cleaned, no timestamps (there is no video to sync to).
+  if (ov.said.length) {
     ensure(40);
     y += 6;
-    text("What the tester said while recording", 14, { bold: true });
-    for (const t of draft.transcript) {
-      const s = Math.round(t.atMs / 1000);
-      const stamp = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}${t.stepIdx ? ` (after step ${t.stepIdx})` : ''}`;
-      text(stamp, 9, { color: [107, 117, 132] });
-      text(t.text, 11, { indent: 10 });
+    text('What the tester explained', 13, { bold: true, color: brand });
+    for (const p of ov.said) {
+      text(p, 11);
+      y += 4;
     }
   }
 

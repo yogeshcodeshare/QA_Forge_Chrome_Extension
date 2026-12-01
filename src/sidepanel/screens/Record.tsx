@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { hasSiteAccess, originPattern, requestSiteAccess } from '../../shared/storage';
 import { StepRow } from '../components/StepList';
-import { useDraft, useSpeech } from '../hooks';
+import { db } from '../../shared/db';
+import { useDraft, useDrafts, useSpeech } from '../hooks';
 import { useApp } from '../state';
 
 const send = <T,>(msg: unknown): Promise<T> => chrome.runtime.sendMessage(msg) as Promise<T>;
@@ -111,12 +112,12 @@ function StartRecording() {
       <div className="row">
         <label className="f grow">
           Page
-          <input list="qf-pages" value={page} onChange={(e) => setPage(e.target.value)} placeholder="home, cart, checkout…" />
+          <input list="qf-pages" value={page} onChange={(e) => setPage(e.target.value)} placeholder="e.g. home, cart, checkout" />
           <datalist id="qf-pages">{pages.map((x) => <option key={x} value={x} />)}</datalist>
         </label>
         <label className="f grow">
           Feature
-          <input value={feature} onChange={(e) => setFeature(e.target.value)} placeholder="banner, coupon…" />
+          <input value={feature} onChange={(e) => setFeature(e.target.value)} placeholder="e.g. banner, coupon" />
         </label>
       </div>
 
@@ -134,7 +135,40 @@ function StartRecording() {
       </button>
       {(err ?? app.recError) && <div className="alert bad" role="alert">{err ?? app.recError}</div>}
       <div className="muted">Shortcuts while recording: <b>Alt+C</b> add a check · <b>Esc</b> cancel check.</div>
+      <MyRecordings projectId={p.id} />
     </div>
+  );
+}
+
+/** Every recording of this project stays in this browser until you delete it: open one to continue. */
+function MyRecordings({ projectId }: { projectId: string }) {
+  const app = useApp();
+  const drafts = useDrafts(projectId).filter((d) => d.status !== 'recording');
+  if (!drafts.length) return null;
+  const label = (s: string): string => (s === 'saved' ? 'saved to repo' : 'not saved yet');
+  return (
+    <section className="stack" aria-label="My recordings">
+      <h3 style={{ marginBottom: 0 }}>My recordings ({drafts.length})</h3>
+      <div className="muted">Kept in this browser. Open one to continue reviewing, export the PDF again, or save it.</div>
+      <div className="list">
+        {drafts.map((r) => (
+          <div key={r.id} className="li" data-testid="my-recording">
+            <div className="t grow click" role="button" tabIndex={0} onClick={() => app.openReview(r.id)} onKeyDown={(e) => e.key === 'Enter' && app.openReview(r.id)}>
+              <b>{r.title || `${r.page} → ${r.feature || 'recording'}`}</b>
+              <small>{r.mode === 'feature' ? 'Whole feature' : 'One test case'} · {r.steps.filter((s) => s.type !== 'note').length} steps · {new Date(r.updatedAt).toLocaleString()}</small>
+            </div>
+            <span className={`pill ${r.status === 'saved' ? 'ok' : 'brand'}`}>{label(r.status)}</span>
+            <button className="btn sm" onClick={() => app.openReview(r.id)}>Open</button>
+            <button className="btn sm danger" title="Delete this recording" aria-label={`Delete ${r.title || r.page}`}
+              onClick={async () => {
+                if (!confirm(`Delete the recording "${r.title || `${r.page} → ${r.feature}`}" and its screenshots from this browser? This can't be undone.`)) return;
+                await db.deleteDraft(r.id);
+                chrome.runtime.sendMessage({ type: 'DRAFT_UPDATED', draftId: r.id }).catch(() => undefined);
+              }}>✕</button>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -173,6 +207,7 @@ function Recording() {
         <button className={`btn grow ${rec.checkMode ? 'primary' : ''}`} onClick={() => void send({ type: 'REC_CHECK_MODE', on: !rec.checkMode })} aria-pressed={rec.checkMode}>
           ✓ {rec.checkMode ? 'Click an element on the page…' : 'Add check (Alt+C)'}
         </button>
+        <button className="btn" onClick={() => void send({ type: 'REC_SHOT' })} title="Add a step with a screenshot of the page right now">📸 Screenshot</button>
         {speech.supported && (
           <button className={`btn ${speech.listening ? 'primary' : ''}`} onClick={speech.toggle} aria-pressed={speech.listening} title="Voice notes">
             🎙 {speech.listening ? 'On' : 'Mic'}

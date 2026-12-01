@@ -1,4 +1,5 @@
 import type { FileChange, GitHubClient } from '../core/github';
+import { docOverview } from '../core/narration';
 import { describeStep, type Draft } from '../core/steps';
 import { nextCaseId } from '../core/testcase';
 import type { Project, TestCase } from '../core/types';
@@ -62,13 +63,10 @@ export function featureReadme(d: Draft, ai: AiState, cases: { id: string; title:
     if (s.screenshotId && shotFiles[s.screenshotId]) L.push('', `   ![Step ${s.idx}](${shotFiles[s.screenshotId]})`, '');
   }
   L.push('');
-  if (d.transcript?.length) {
-    L.push('## Transcript (what the tester said)', '');
-    for (const t of d.transcript) {
-      const sec = Math.round(t.atMs / 1000);
-      L.push(`- \`${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}\` ${t.text}`);
-    }
-    L.push('');
+  const said = docOverview(d).said;
+  if (said.length) {
+    L.push('## What the tester explained', '');
+    for (const p of said) L.push(p, '');
   }
   return redact(L.join('\n'));
 }

@@ -65,7 +65,8 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await connect(panel, gh.token);
 
   await expect(panel.getByRole('heading', { name: 'Projects' })).toBeVisible();
-  await panel.getByLabel('Repository').fill('https://github.com/tester/Lego_QA_Forge');
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await expect(panel.getByRole('note')).toContainText(/This token can use \d+ repositories/); // advice: one repo per token
   await panel.getByRole('button', { name: 'Add project' }).click();
 
   // Home
@@ -138,7 +139,7 @@ test('suite builder → permission screen → run in GitHub Actions → results 
   gh.artifactZip = new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip')));
   await panel.evaluate(() => localStorage.setItem('qfPollMs', '200'));
   await connect(panel, gh.token);
-  await panel.getByLabel('Repository').fill('tester/Lego_QA_Forge');
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
 
@@ -194,7 +195,7 @@ test('Local mode: runner setup → run on this PC with live progress → results
   const results = JSON.parse(strFromU8(zip['results/results.json']));
 
   await connect(panel, gh.token);
-  await panel.getByLabel('Repository').fill('tester/Lego_QA_Forge');
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
 

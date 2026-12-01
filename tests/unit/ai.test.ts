@@ -195,6 +195,7 @@ describe('save approved feature test cases', () => {
     const md = featureReadme({ ...draft, ai }, ai, [{ id: 'TC-HOME-007', title: 'T', path: 'testcases/home/TC-HOME-007.json' }], {});
     expect(md).toMatch(/^# Feature: banner \(home page\)/);
     expect(md).toContain('- **Mobile too?**  \n  Yes');
-    expect(md).toContain('## Transcript (what the tester said)');
+    expect(md).toContain('## What the tester explained');
+    expect(md).not.toMatch(/\d\d:\d\d/);
   });
 });

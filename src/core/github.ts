@@ -103,6 +103,11 @@ export class GitHubClient {
     return this.request('GET', '/user');
   }
 
+  /** Repos this token can use (a fine-grained token with "Only select repositories" returns just those). */
+  listMyRepos(): Promise<GhRepo[]> {
+    return this.request('GET', '/user/repos?per_page=100&sort=updated');
+  }
+
   getRepo(owner: string, repo: string): Promise<GhRepo> {
     return this.request('GET', `/repos/${owner}/${repo}`);
   }

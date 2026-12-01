@@ -97,7 +97,10 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   // Act on the website like a tester.
   await site.bringToFront();
   await site.getByRole('button', { name: 'Accept Necessary Cookies' }).click();
-  await site.getByLabel('Search').pressSequentially('Game Boy', { delay: 20 });
+  // Typing: a pause adds the step (with a screenshot); typing more in the same box updates that step.
+  await site.getByLabel('Search').pressSequentially('Game', { delay: 20 });
+  await expect(panel.getByTestId('step').filter({ hasText: 'Type "Game" into' })).toHaveCount(1);
+  await site.getByLabel('Search').pressSequentially(' Boy', { delay: 20 });
   await site.getByLabel('Search').press('Enter');
   // Keyboard, like a real user: selectOption() fires synthetic events, which the recorder ignores on purpose.
   await site.getByLabel('Store').focus();
@@ -106,6 +109,13 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await site.getByLabel('Password').blur();
   // Like Chrome's password autofill: value changes without any key press → must not become a step.
   await site.getByLabel('Email Address').fill('lego.yogesh1@mailinator.com');
+  // Chrome's password manager also sends a real key event with key "Unidentified" while filling.
+  const cdp = await site.context().newCDPSession(site);
+  await site.getByLabel('Email Address').focus();
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Unidentified' });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Unidentified' });
+  await site.getByLabel('Email Address').fill('lego.yogesh2@mailinator.com');
+  await site.getByLabel('Email Address').blur();
   // Reading the page: clicking plain text is not an action.
   await site.getByRole('heading', { name: 'Holiday picks' }).click();
   await site.getByRole('listitem').filter({ hasText: 'Retro Camera' }).getByRole('button', { name: 'Add to Cart' }).click();
@@ -115,6 +125,9 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await panel.getByRole('button', { name: 'Add note' }).click();
   await panel.getByLabel('Manual step').fill('Enter the OTP');
   await panel.getByRole('button', { name: '✋ Add' }).click();
+  // The tester's own screenshot of this moment.
+  await panel.getByRole('button', { name: '📸 Screenshot' }).click();
+  await expect(panel.getByTestId('step').filter({ hasText: 'Screenshot of the page' })).toHaveCount(1);
 
   // Navigate by clicking the banner, then add a check (check mode → click heading → choose "is visible").
   await site.bringToFront();
@@ -130,6 +143,7 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   const steps = panel.getByTestId('step');
   await expect(steps.filter({ hasText: 'Click button "Accept Necessary Cookies"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Type "Game Boy" into searchbox "Search"' })).toHaveCount(1);
+  await expect(steps.filter({ hasText: /Type "Game" into/ })).toHaveCount(0); // updated, not a second step
   await expect(steps.filter({ hasText: 'Press Enter in searchbox "Search"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Select "Makkah Mall" in combobox "Store"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Type the password into' })).toHaveCount(1);
@@ -152,9 +166,9 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await expect(panel.getByRole('tab', { name: '1 · Is this right?' })).toBeVisible();
   await expect(panel.getByText('One test case', { exact: true })).toBeVisible();
   const docSteps = panel.getByTestId('doc-step');
-  await expect(docSteps).toHaveCount(11);
+  await expect(docSteps).toHaveCount(12);
   // Full narration is kept as a transcript.
-  await expect(panel.getByRole('region', { name: 'Transcript' }).or(panel.getByLabel('Transcript'))).toContainText('second product, ambiguous button');
+  await expect(panel.getByRole('region', { name: 'Transcript' }).or(panel.getByLabel('Transcript'))).toContainText('Second product, ambiguous button.');
   // Steps done while the website tab was in front have a screenshot (images load from IndexedDB).
   // The manual step was added while the panel page was in front, so it has none, by design.
   await expect.poll(() => panel.locator('.doc img.shot').count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(8);
@@ -191,6 +205,12 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await expect(panel.getByRole('heading', { name: /Recordings \(1\)/ })).toBeVisible();
   await panel.reload();
   await expect(panel.getByText('Hero banner')).toBeVisible();
+  // …and on the Record screen, where it can be opened again.
+  await panel.getByRole('button', { name: 'Record', exact: true }).click();
+  const mine = panel.getByRole('region', { name: 'My recordings' });
+  await expect(mine.getByTestId('my-recording')).toHaveCount(1);
+  await mine.getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(panel.getByRole('tab', { name: '1 · Is this right?' })).toBeVisible();
 });
 
 test('recording keeps going across page loads and stops cleanly when the tab closes', async ({ panel, site, context }) => {
@@ -245,7 +265,7 @@ test('GitHub project: record → generated code preview → save to main', async
   await panel.getByRole('button', { name: /Access token/ }).click();
   await panel.getByLabel('Paste your token').fill(state.token);
   await panel.getByRole('button', { name: 'Connect', exact: true }).click();
-  await panel.getByLabel('Repository').fill('tester/demo-tests');
+  await panel.getByRole('radio', { name: /demo-tests/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
 
@@ -307,7 +327,10 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
 
   await site.bringToFront();
   await site.getByRole('button', { name: 'Accept Necessary Cookies' }).click();
-  await site.getByLabel('Search').pressSequentially('Game Boy', { delay: 20 });
+  // Typing: a pause adds the step (with a screenshot); typing more in the same box updates that step.
+  await site.getByLabel('Search').pressSequentially('Game', { delay: 20 });
+  await expect(panel.getByTestId('step').filter({ hasText: 'Type "Game" into' })).toHaveCount(1);
+  await site.getByLabel('Search').pressSequentially(' Boy', { delay: 20 });
   await site.getByLabel('Search').press('Enter');
   await site.getByLabel('Store').focus();
   await site.keyboard.press('ArrowDown');
@@ -390,7 +413,7 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await panel.getByRole('button', { name: /Access token/ }).click();
   await panel.getByLabel('Paste your token').fill(state.token);
   await panel.getByRole('button', { name: 'Connect', exact: true }).click();
-  await panel.getByLabel('Repository').fill('tester/demo-tests');
+  await panel.getByRole('radio', { name: /demo-tests/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
   await panel.getByRole('button', { name: 'Settings' }).click();
@@ -462,6 +485,6 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   expect(repo.files['src/rules/qa-forge-rules.ts']).toContain('export async function landingMatches');
   const tc2 = JSON.parse(repo.files['testcases/home/TC-HOME-002.json']);
   expect(tc2).toMatchObject({ title: 'Hero banner image loads', automation: 'planned', source: 'feature-recording' });
-  expect(repo.files[tc2.recording]).toContain('## Transcript (what the tester said)');
+  expect(repo.files[tc2.recording]).toContain('## What the tester explained');
   expect(Object.keys(repo.files).some((p) => p.includes('TC-HOME-003'))).toBe(false); // the deleted case is not saved
 });

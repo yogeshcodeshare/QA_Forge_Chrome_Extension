@@ -173,6 +173,7 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
     case 'manual':
       return 'pause';
     case 'note':
+    case 'shot':
       return null;
     case 'landed': {
       const path = new URL(s.url).pathname;

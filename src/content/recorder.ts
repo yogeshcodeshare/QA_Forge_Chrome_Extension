@@ -45,6 +45,29 @@ declare global {
   let checkMode = false;
   let hoverEl: Element | null = null;
   const inputTimers = new Map<Element, number>();
+  // Typing: one step per "typing session" in a field (focus -> leave). When you pause typing the step is
+  // added with a screenshot; typing more in the same field updates that same step; leaving the field
+  // (click elsewhere, Tab, Enter) ends the session.
+  const TYPING_PAUSE_MS = 1000;
+  const pending = new Set<Element>();
+  const typingId = new WeakMap<Element, string>();
+  const sessionOf = (el: Element): string => {
+    let id = typingId.get(el);
+    if (!id) typingId.set(el, (id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`));
+    return id;
+  };
+  const endSession = (el: Element): void => void typingId.delete(el);
+  /** Filled by the browser's password manager / autofill, not typed. */
+  const autofilled = (el: Element): boolean => {
+    for (const sel of [':autofill', ':-webkit-autofill']) {
+      try {
+        if (el.matches(sel)) return true;
+      } catch {
+        /* selector not supported */
+      }
+    }
+    return false;
+  };
   // Fields the user really typed/pasted into. Browser autofill (saved logins) fills fields
   // without any key press; those values must never become recorded steps.
   const userEdited = new WeakSet<Element>();
@@ -90,12 +113,8 @@ declare global {
   async function record(step: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>, el?: Element): Promise<void> {
     if (el) showBox(el);
     applyMasks();
-    // Let the outline and masks paint before the capture. Animation frames pause in background
-    // tabs, so never wait on them alone (that delayed steps and mixed up their order).
-    await new Promise<void>((r) => {
-      const t = setTimeout(r, 80);
-      requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(); }));
-    });
+    // Send at once: a link click unloads this page within milliseconds, and a step sent later was lost.
+    // The service worker stores the step first, then waits a moment (outline/masks painted) and captures.
     await send({ type: 'REC_EVENT', step, rect: el ? rectOf(el) : undefined });
     clearMasks();
     if (!checkMode) showBox(null);
@@ -114,7 +133,10 @@ declare global {
     // Inputs/selects are recorded on change; label clicks are recorded via their control.
     if (tag === 'SELECT' || (tag === 'INPUT' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes(type)) || tag === 'TEXTAREA') return;
     if (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) return; // handled in onChange
-    if (tag === 'LABEL' && (el as HTMLLabelElement).control) return;
+    // A label of a checkbox/radio/select is recorded through its control; a label of a text box is a real
+    // action of its own (e.g. LEGO's search icon is the search box's label and opens the search field).
+    const ctl = tag === 'LABEL' ? (el as HTMLLabelElement).control : null;
+    if (ctl && (ctl instanceof HTMLSelectElement || (ctl instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(ctl.type)))) return;
     // Clicking plain content (text, an image that isn't a link) while reading a page is not an
     // action. Only record it if the page treats it as clickable (pointer cursor / click handler).
     if (!isInteractive(el) && !isClickable(el)) return;
@@ -140,20 +162,30 @@ declare global {
     const el = e.target as HTMLInputElement | HTMLTextAreaElement;
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
     if (el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)) return;
-    if (!userEdited.has(el)) return; // autofill / script, not the user
+    if (!userEdited.has(el) || autofilled(el)) return; // password manager / autofill / script, not the user
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return; // hidden field (e.g. a closed login pop-up)
-    // Debounce typing: one "fill" step with the final value.
+    pending.add(el);
     window.clearTimeout(inputTimers.get(el));
-    inputTimers.set(el, window.setTimeout(() => flushFill(el), 600));
+    inputTimers.set(el, window.setTimeout(() => flushFill(el), TYPING_PAUSE_MS));
   }
 
+  /** Add (or update, in the same typing session) the "Type ..." step with a fresh screenshot. */
   function flushFill(el: HTMLInputElement | HTMLTextAreaElement): void {
-    if (!inputTimers.has(el)) return;
+    window.clearTimeout(inputTimers.get(el));
     inputTimers.delete(el);
+    if (!pending.has(el)) return;
+    pending.delete(el);
     const masked = el instanceof HTMLInputElement && el.type === 'password';
     const { primary, fallbacks } = buildLocators(el);
-    void record({ type: 'fill', ...base(), locator: primary, fallbacks, value: masked ? '' : el.value, masked }, el);
+    void record({ type: 'fill', ...base(), locator: primary, fallbacks, value: masked ? '' : el.value, masked, typingId: sessionOf(el) }, el);
+  }
+
+  function onFocusOut(e: FocusEvent): void {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+    flushFill(el);
+    endSession(el);
   }
 
   function onChange(e: Event): void {
@@ -173,13 +205,15 @@ declare global {
 
   function onKeyDown(e: KeyboardEvent): void {
     if (ours(e) || !e.isTrusted) return;
-    if (!['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'Escape'].includes(e.key)) markEdited(e);
+    // Chrome's password manager fires key events with key "Unidentified" when it fills a form: not typing.
+    if (e.key && !['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'Escape', 'Unidentified'].includes(e.key)) markEdited(e);
     if (checkMode && e.key === 'Escape') return setCheckMode(false, true);
     if (checkMode) return;
     const el = e.target as Element;
     if (e.key === 'Enter' && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
       if (el instanceof HTMLTextAreaElement) return;
       flushFill(el); // make sure the typed value is recorded before Enter
+      endSession(el); // typing after Enter is a new step
       const { primary, fallbacks } = buildLocators(el);
       void record({ type: 'press', ...base(), locator: primary, fallbacks, value: 'Enter' }, el);
     }
@@ -271,9 +305,10 @@ declare global {
   addEventListener('change', onChange, opts);
   addEventListener('keydown', onKeyDown, opts);
   addEventListener('mousemove', onMove, opts);
+  addEventListener('focusout', onFocusOut, opts);
   for (const t of ['paste', 'cut', 'drop', 'compositionend']) addEventListener(t, markEdited, opts);
   // Flush pending typing before the page unloads (e.g. a link click right after typing).
-  addEventListener('pagehide', () => [...inputTimers.keys()].forEach((el) => flushFill(el as HTMLInputElement)), opts);
+  addEventListener('pagehide', () => [...pending].forEach((el) => flushFill(el as HTMLInputElement)), opts);
 
   const onMessage = (msg: SwToContent, _sender: chrome.runtime.MessageSender, reply: (r?: unknown) => void): void => {
     if (msg.type === 'REC_STOP') stop();

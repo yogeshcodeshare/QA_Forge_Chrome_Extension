@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
+import { overviewOf, stepTexts } from '../../core/narration';
+import { storage } from '../../shared/storage';
 import { prepareSave, saveToGitHub, type Prepared } from '../../core/save';
 import { describeStep, renumber, type Draft } from '../../core/steps';
 import { defaultMeta, draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
@@ -60,7 +62,7 @@ export function ReviewScreen() {
           <DocumentTab draft={draft} save={save} />
           <div className="box stack" aria-label="Confirm recording">
             <b>Is everything right?</b>
-            <div className="muted">Check each step, its screenshot and the transcript above. Delete wrong steps; record again if something is missing.</div>
+            <div className="muted">Check each step, its screenshot and what you said. Delete wrong steps; record again if something is missing.</div>
             <div className="row">
               <button className="btn grow" onClick={() => app.go('record')}>Record again</button>
               <button className="btn primary grow" onClick={() => setTab('testcase')} disabled={!draft.steps.length}>
@@ -93,6 +95,27 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
   const app = useApp();
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState(draft.title || suggestMeta(draft).title);
+  const [aiReady, setAiReady] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiErr, setAiErr] = useState('');
+  useEffect(() => void storage.getAi().then((c) => setAiReady(!!c?.key)), []);
+  const ov = overviewOf(draft);
+  const said = stepTexts(draft);
+
+  async function writeUp(): Promise<void> {
+    setAiBusy(true);
+    setAiErr('');
+    try {
+      const cfg = await storage.getAi();
+      if (!cfg?.key) throw new Error('Add an AI key in Settings → AI first.');
+      const { aiWriteUp } = await import('../../ai/writeup');
+      await save({ ...draft, writeUp: await aiWriteUp(cfg, draft) });
+    } catch (e) {
+      setAiErr((e as Error).message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
 
   async function exportPdf(): Promise<void> {
     setBusy(true);
@@ -123,6 +146,28 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
       <div className="muted">{draft.steps.length} steps · {draft.page} → {draft.feature} · {new Date(draft.createdAt).toLocaleString()}</div>
       <ReplayBox draft={draft} />
 
+      <section className="box stack" aria-label="Summary">
+        <div className="row">
+          <b className="grow">Summary</b>
+          {draft.writeUp && <span className="pill brand">written by AI</span>}
+        </div>
+        <div>{ov.summary}</div>
+        <b>Expected result</b>
+        <div>{ov.conclusion}</div>
+        {aiReady ? (
+          <div className="row">
+            <button className="btn sm" onClick={() => void writeUp()} disabled={aiBusy || !draft.steps.length}>
+              {aiBusy ? <><span className="spin" /> Writing…</> : draft.writeUp ? '✨ Rewrite with AI' : '✨ Write it up with AI'}
+            </button>
+            {draft.writeUp && <button className="btn sm" onClick={() => void save({ ...draft, writeUp: undefined })}>Use my words</button>}
+            <span className="muted grow">Sends the step texts and what you said (emails/phones masked), no screenshots.</span>
+          </div>
+        ) : (
+          <div className="muted">Tip: with an AI key (Settings → AI) QA Forge can write this summary and each step's meaning in clear words.</div>
+        )}
+        {aiErr && <div className="alert bad" role="alert">{aiErr}</div>}
+      </section>
+
       <ol className="doc">
         {draft.steps.map((s) => (
           <li key={s.id} data-testid="doc-step">
@@ -131,23 +176,16 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
               <b className="grow">{describeStep(s)}</b>
               <button className="btn sm" onClick={() => void removeStep(s.id)} aria-label={`Delete step ${s.idx}`}>✕</button>
             </div>
-            {s.note && <div className="note">🎙 {s.note}</div>}
+            {said.get(s.id) && <div className="note">🗣 {said.get(s.id)}</div>}
             <Thumb id={s.screenshotId} big />
           </li>
         ))}
       </ol>
 
-      {!!draft.transcript?.length && (
+      {ov.said.length > 0 && (
         <section aria-label="Transcript">
-          <h3>What you said while recording</h3>
-          <ol className="transcript">
-            {draft.transcript.map((t, i) => (
-              <li key={i}>
-                <span className="muted">{fmtTime(t.atMs)}{t.stepIdx ? ` · after step ${t.stepIdx}` : ''}</span>
-                <div>{t.text}</div>
-              </li>
-            ))}
-          </ol>
+          <h3>What you explained</h3>
+          {ov.said.map((p, i) => <p key={i} style={{ margin: '0 0 8px' }}>{p}</p>)}
         </section>
       )}
 
@@ -388,10 +426,5 @@ function FileRow({ f, open, onOpen }: { f: GeneratedFile; open: boolean; onOpen:
     </div>
   );
 }
-
-const fmtTime = (ms: number): string => {
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-};
 
 const fileSafe = (s: string): string => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 60) || 'recording';

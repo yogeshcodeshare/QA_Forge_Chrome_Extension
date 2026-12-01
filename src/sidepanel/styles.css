@@ -158,3 +158,20 @@ details.plan { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 
 details.plan summary { cursor: pointer; font-weight: 600; font-size: 12px; }
 details.plan ol { margin: 6px 0 0; padding-left: 20px; font-size: 12px; }
 details.plan code { font-size: 11px; background: var(--soft); padding: 0 4px; border-radius: 4px; }
+
+/* ---- Form fields (2026-12-01): typed text is clearly different from the placeholder ---- */
+label.f { font-weight: 600; letter-spacing: .01em; }
+label.f input, label.f select, label.f textarea, input.in, select.in, textarea, .kv input, .row > input, form.row input {
+  color: var(--ink); font-weight: 500; background: var(--soft); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; transition: border-color .12s, box-shadow .12s, background .12s;
+}
+label.f input:hover, label.f select:hover, label.f textarea:hover, textarea:hover, .row > input:hover { border-color: color-mix(in srgb, var(--brand) 35%, var(--line)); }
+label.f input:focus, label.f select:focus, label.f textarea:focus, input.in:focus, select.in:focus, textarea:focus, .kv input:focus, .row > input:focus, form.row input:focus {
+  outline: none; border-color: var(--brand); background: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .6; font-weight: 400; font-style: italic; }
+input:disabled, select:disabled, textarea:disabled { opacity: .55; cursor: not-allowed; }
+select option { color: var(--ink); background: var(--bg); }
+.repo-pick { display: flex; align-items: center; gap: 10px; }
+.repo-pick input { margin: 0; accent-color: var(--brand); }
+.repo-pick.picked { background: var(--brand-2); box-shadow: inset 3px 0 0 var(--brand); }

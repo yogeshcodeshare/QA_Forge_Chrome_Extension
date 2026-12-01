@@ -68,6 +68,12 @@ export function fakeFetch(state: FakeState): typeof fetch {
 
     const p = url.pathname;
     if (p === '/user') return json(200, state.user);
+    if (p === '/user/repos') {
+      return json(200, Object.values(state.repos).map((r) => {
+        const [owner, name] = r.full_name.split('/');
+        return { full_name: r.full_name, name, owner: { login: owner }, private: r.private, default_branch: r.default_branch, html_url: `https://github.com/${r.full_name}` };
+      }));
+    }
 
     const m = p.match(/^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/);
     if (!m) return json(404, { message: 'Not Found' });

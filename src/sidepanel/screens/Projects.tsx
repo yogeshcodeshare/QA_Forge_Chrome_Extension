@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { parseRepoRef } from '../../core/github';
+import { useEffect, useState } from 'react';
+import { parseRepoRef, type GhRepo } from '../../core/github';
 import { createProjectRepo, loadProjectData, repoNameFor, TEMPLATE } from '../../core/project';
 import type { Project } from '../../core/types';
 import { originPattern, requestSiteAccess } from '../../shared/storage';
@@ -65,6 +65,19 @@ function AddExisting() {
   const [ref, setRef] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [repos, setRepos] = useState<GhRepo[] | null>(null);
+  const [typing, setTyping] = useState(false);
+
+  // The repos this token can use: pick one instead of typing its name.
+  useEffect(() => {
+    if (!app.gh) return;
+    void app.gh.listMyRepos().then((list) => {
+      const added = new Set(app.projects.map((p) => p.id));
+      const free = list.filter((r) => !added.has(r.full_name));
+      setRepos(free);
+      if (free.length === 1) setRef(free[0].full_name);
+    }).catch(() => setRepos([]));
+  }, [app.gh, app.projects]);
 
   async function add() {
     const r = parseRepoRef(ref);
@@ -97,11 +110,35 @@ function AddExisting() {
   return (
     <div className="box stack">
       <b>Add an existing project repo</b>
-      <label className="f">
-        Repository
-        <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="yogeshcodeshare/Lego_QA_Forge" spellCheck={false}
-          onKeyDown={(e) => e.key === 'Enter' && void add()} />
-      </label>
+      {repos === null && <div className="muted"><span className="spin" /> Finding the repos your token can use…</div>}
+      {repos && repos.length > 0 && !typing && (
+        <div className="list" role="radiogroup" aria-label="Repositories this token can use">
+          {repos.map((r) => (
+            <label key={r.full_name} className={`li click repo-pick ${ref === r.full_name ? 'picked' : ''}`}>
+              <input type="radio" name="repo" checked={ref === r.full_name} onChange={() => setRef(r.full_name)} />
+              <div className="t">
+                <b>{r.name}</b>
+                <small>{r.owner.login} · {r.private ? 'private' : 'public'}</small>
+              </div>
+            </label>
+          ))}
+        </div>
+      )}
+      {repos && repos.length > 1 && (
+        <div className="alert warn" role="note">
+          This token can use <b>{repos.length} repositories</b>. For safety, create a token for <b>only this project's repo</b> (GitHub → token → Repository access → <i>Only select repositories</i> → pick just that one), then connect again with it.
+        </div>
+      )}
+      {repos && repos.length === 0 && <div className="muted">No repos found for this token. Type the repo below, or give the token access to your project repo.</div>}
+      {(typing || (repos !== null && repos.length === 0)) ? (
+        <label className="f">
+          Repository
+          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e.g. yogeshcodeshare/Lego_QA_Forge" spellCheck={false}
+            onKeyDown={(e) => e.key === 'Enter' && void add()} />
+        </label>
+      ) : (
+        repos && repos.length > 0 && <button className="linkbtn" onClick={() => setTyping(true)}>Type a repo name instead</button>
+      )}
       <button className="btn primary block" disabled={busy || !ref.trim()} onClick={add}>
         {busy ? <span className="spin" /> : 'Add project'}
       </button>

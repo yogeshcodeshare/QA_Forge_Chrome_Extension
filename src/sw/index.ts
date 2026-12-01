@@ -12,7 +12,7 @@ const openOnClick = (): void => {
 chrome.runtime.onInstalled.addListener(openOnClick);
 chrome.runtime.onStartup.addListener(openOnClick);
 
-const PANEL_TYPES = new Set(['REC_START', 'REC_STOP', 'REC_CHECK_MODE', 'REC_MANUAL', 'REC_NOTE', 'REC_STATUS']);
+const PANEL_TYPES = new Set(['REC_START', 'REC_STOP', 'REC_CHECK_MODE', 'REC_MANUAL', 'REC_NOTE', 'REC_SHOT', 'REC_STATUS']);
 const CONTENT_TYPES = new Set(['REC_EVENT', 'REC_READY', 'REC_CHECK_EXIT']);
 const LIVE_TYPES = new Set(['LIVE_START', 'LIVE_CONTINUE', 'LIVE_SKIP', 'LIVE_STOP', 'LIVE_STATUS']);
 

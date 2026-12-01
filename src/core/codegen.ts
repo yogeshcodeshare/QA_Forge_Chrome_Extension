@@ -257,6 +257,9 @@ export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: Repo
         return s.value ? `${url}
       await expect(page.locator('h1').first()).toContainText(${str(s.value)}, { ignoreCase: true });` : url;
       }
+      case 'shot':
+        // The tester's own screenshot: visualStep attaches the picture of this moment to the report.
+        return `await page.waitForLoadState('domcontentloaded');`;
       case 'note':
       case 'manual':
         return null;

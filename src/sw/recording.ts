@@ -37,7 +37,8 @@ let lastShot = 0;
 let shotChain: Promise<unknown> = Promise.resolve();
 function capture(windowId: number, tabId: number): Promise<string | null> {
   const run = async (): Promise<string | null> => {
-    const wait = Math.max(0, lastShot + 550 - Date.now());
+    // At least 80 ms after the step: the page has painted the step outline and the password masks.
+    const wait = Math.max(80, lastShot + 550 - Date.now());
     if (wait) await new Promise((r) => setTimeout(r, wait));
     // captureVisibleTab shoots whatever tab is in front. If the user switched to another tab,
     // skip the screenshot rather than capture an unrelated (possibly private) page.
@@ -78,14 +79,25 @@ function updateDraft(id: string, fn: (d: Draft) => Draft | Promise<Draft>): Prom
  * removing the highlight and password masks, so the capture always sees them.
  */
 async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>, withShot: boolean): Promise<void> {
-  const id = uid('s');
-  await updateDraft(st.draftId, (d) => ({ ...d, steps: appendStep(d.steps, { ...partial, id, idx: 0, ts: Date.now() }) }));
+  let id = uid('s');
+  let oldShot: string | undefined;
+  await updateDraft(st.draftId, (d) => {
+    // Same typing session as the last step: update its value (and screenshot) instead of adding a step.
+    const last = d.steps.filter((x) => x.type !== 'note').at(-1);
+    if (partial.type === 'fill' && partial.typingId && last?.type === 'fill' && last.typingId === partial.typingId) {
+      id = last.id;
+      oldShot = last.screenshotId;
+      return { ...d, steps: d.steps.map((s) => (s.id === last.id ? { ...s, value: partial.value, masked: partial.masked, url: partial.url, ts: Date.now() } : s)) };
+    }
+    return { ...d, steps: appendStep(d.steps, { ...partial, id, idx: 0, ts: Date.now() }) };
+  });
   if (!withShot || !st.screenshots) return;
   const dataUrl = await capture(st.windowId, st.tabId);
   if (!dataUrl) return;
   const screenshotId = uid('shot');
   await db.putShot({ id: screenshotId, draftId: st.draftId, dataUrl, w: 0, h: 0 });
   await updateDraft(st.draftId, (d) => ({ ...d, steps: d.steps.map((s) => (s.id === id ? { ...s, screenshotId } : s)) }));
+  if (oldShot) await db.deleteShot(oldShot).catch(() => undefined);
 }
 
 export async function handlePanel(msg: PanelToSw): Promise<unknown> {
@@ -147,6 +159,14 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
       return null;
     }
 
+    case 'REC_SHOT': {
+      // The tester asked for a screenshot of this moment (button in the panel).
+      const st = await getState();
+      if (!st) return null;
+      const tab = await chrome.tabs.get(st.tabId);
+      await addStep(st, { type: 'shot', url: tab.url ?? '' }, true);
+      return null;
+    }
     case 'REC_MANUAL': {
       const st = await getState();
       if (!st) return null;
