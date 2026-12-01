@@ -21,6 +21,7 @@ function StartRecording() {
   }, [app.data]);
   const [page, setPage] = useState(pages[0] ?? 'home');
   const [feature, setFeature] = useState('');
+  const [mode, setMode] = useState<'case' | 'feature'>('case');
   const [tabs, setTabs] = useState<chrome.tabs.Tab[]>([]);
   const [tabId, setTabId] = useState<number | null>(null);
   const [site, setSite] = useState<boolean | null>(null);
@@ -72,7 +73,7 @@ function StartRecording() {
     setBusy(true);
     setErr(null);
     app.clearRecError();
-    const r = await send<{ draftId?: string; error?: string }>({ type: 'REC_START', projectId: p.id, page: page.trim() || 'home', feature: feature.trim() || 'general', tabId, screenshots });
+    const r = await send<{ draftId?: string; error?: string }>({ type: 'REC_START', projectId: p.id, page: page.trim() || 'home', feature: feature.trim() || 'general', tabId, screenshots, mode });
     setBusy(false);
     if (r?.error) setErr(r.error);
   }
@@ -88,6 +89,24 @@ function StartRecording() {
           <button className="btn sm" onClick={async () => { await requestSiteAccess(p.baseUrl); await refreshTabs(); }}>Allow</button>
         </div>
       )}
+
+      <fieldset className="modepick" aria-label="What are you recording?">
+        <legend>What are you recording?</legend>
+        <label className={`modeopt ${mode === 'case' ? 'on' : ''}`}>
+          <input type="radio" name="recmode" checked={mode === 'case'} onChange={() => setMode('case')} />
+          <span>
+            <b>One test case</b>
+            <small>One scenario with a clear result. Click through it and add checks (Alt+C) for what must be true.</small>
+          </span>
+        </label>
+        <label className={`modeopt ${mode === 'feature' ? 'on' : ''}`}>
+          <input type="radio" name="recmode" checked={mode === 'feature'} onChange={() => setMode('feature')} />
+          <span>
+            <b>A whole feature</b>
+            <small>Walk through the feature and explain it out loud: rules, variations, what must be true. AI turns it into test cases.</small>
+          </span>
+        </label>
+      </fieldset>
 
       <div className="row">
         <label className="f grow">

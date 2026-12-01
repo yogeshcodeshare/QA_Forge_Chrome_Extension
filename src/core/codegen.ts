@@ -1,4 +1,4 @@
-import { describeStep, pathOf, type Draft, type Locator, type Step } from './steps';
+import { describeStep, describeTarget, pathOf, type Draft, type Locator, type Step } from './steps';
 import type { TestCase } from './types';
 
 /**
@@ -47,6 +47,24 @@ const ident = (s: string): string => {
 
 const str = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`;
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * Test data of a recording: every typed value (not passwords) and chosen option, with a stable
+ * key (e.g. "enterKeywordOrItem"). Shared by the test-case form and the code generator, so a
+ * value edited in the form is the value the generated test uses.
+ */
+export function dataEntries(draft: Draft): { stepId: string; key: string; value: string; label: string }[] {
+  const out: { stepId: string; key: string; value: string; label: string }[] = [];
+  const used = new Set<string>();
+  for (const s of draft.steps) {
+    if (!((s.type === 'fill' && !s.masked) || s.type === 'select')) continue;
+    let k = s.locator ? keyFor(s.locator).replace(/(Field|Textbox|Searchbox|Combobox)$/, '') || 'value' : 'value';
+    for (let n = 2; used.has(k); n++) k = `${k.replace(/\d+$/, '')}${n}`;
+    used.add(k);
+    out.push({ stepId: s.id, key: k, value: s.value ?? '', label: describeTarget(s.locator) });
+  }
+  return out;
+}
 
 /** Playwright expression for a recorded locator (without the leading `page.`). */
 export function locatorExpr(l: Locator): string {
@@ -152,11 +170,12 @@ export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: Repo
     return key;
   };
 
-  // ---- data (typed values) ----
+  // ---- data (typed values): same keys as the test case's "Test data"; edited values win ----
   const values: Record<string, string> = {};
-  const valueKey = (l: Locator | undefined): string => {
-    let k = l ? keyFor(l).replace(/(Field|Textbox|Searchbox|Combobox)$/, '') || 'value' : 'value';
-    for (let n = 2; k in values; n++) k = `${k.replace(/\d+$/, '')}${n}`;
+  const keys = new Map(dataEntries(draft).map((e) => [e.stepId, e.key]));
+  const valueOf = (s: Step): string => {
+    const k = keys.get(s.id)!;
+    values[k] = String(tc.testData?.[k] ?? s.value ?? '');
     return k;
   };
 
@@ -193,14 +212,12 @@ export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: Repo
           usesEnv = true;
           return `await ${loc}.fill(env.user.password);`;
         }
-        const k = valueKey(l);
-        values[k] = s.value ?? '';
+        const k = valueOf(s);
         usesData = true;
         return `await ${loc}.fill(d.${k});`;
       }
       case 'select': {
-        const k = valueKey(l);
-        values[k] = s.value ?? '';
+        const k = valueOf(s);
         usesData = true;
         return `await ${loc}.selectOption({ label: d.${k} });`;
       }

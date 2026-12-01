@@ -103,6 +103,7 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
         projectId: msg.projectId,
         page: msg.page,
         feature: msg.feature,
+        mode: msg.mode,
         title: '',
         status: 'recording',
         startUrl: tab.url,

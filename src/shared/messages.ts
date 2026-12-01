@@ -11,7 +11,7 @@ export interface Rect {
 
 // panel → service worker
 export type PanelToSw =
-  | { type: 'REC_START'; projectId: string; page: string; feature: string; tabId: number; screenshots: boolean }
+  | { type: 'REC_START'; projectId: string; page: string; feature: string; tabId: number; screenshots: boolean; mode: 'case' | 'feature' }
   | { type: 'REC_STOP' }
   | { type: 'REC_CHECK_MODE'; on: boolean }
   | { type: 'REC_MANUAL'; instruction: string }

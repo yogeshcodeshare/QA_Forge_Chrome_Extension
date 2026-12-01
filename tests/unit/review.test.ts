@@ -81,3 +81,47 @@ describe('PDF step document', () => {
     expect(ascii('Click “Shop now” — العربية…')).toBe('Click "Shop now" - ???????...');
   });
 });
+
+describe('one-test-case fields (title, scenario, description, priority, steps, test data, expected)', () => {
+  const recorded: Draft = {
+    ...draft,
+    steps: [
+      step({ type: 'navigate' }, 1),
+      step({ type: 'fill', locator: role('combobox', 'Enter Keyword or Item'), value: 'Game Boy' }, 2),
+      step({ type: 'fill', locator: role('textbox', 'Password'), masked: true, value: '' }, 3),
+      step({ type: 'press', locator: role('combobox', 'Enter Keyword or Item'), value: 'Enter' }, 4),
+      step({ type: 'landed', url: 'https://lego.test/saudi-en/search/Game%20Boy', value: "Search results for: 'Game Boy'", pageKind: 'search results' }, 5),
+    ],
+    transcript: [{ atMs: 1000, text: 'Searching by full product name should list that product.', stepIdx: 2 }],
+  };
+
+  it('pre-fills every field from the recording', async () => {
+    const { defaultMeta } = await import('../../src/core/testcase');
+    const m = defaultMeta(recorded);
+    expect(m.title).toBe('Banner on the home page');
+    expect(m.scenario).toMatch(/^Verify that the user lands on search results page/);
+    expect(m.description).toBe('Searching by full product name should list that product.');
+    expect(m.priority).toBe('p1');
+    expect(m.steps[1]).toBe('Type "Game Boy" into combobox "Enter Keyword or Item"');
+    expect(m.testData).toEqual({ enterKeywordOrItem: 'Game Boy' }); // never the password
+  });
+
+  it('writes the fields into a schema-valid test case', async () => {
+    const { defaultMeta } = await import('../../src/core/testcase');
+    const m = { ...defaultMeta(recorded), steps: ['Open the home page', 'Search "Retro Camera"', ''], testData: { enterKeywordOrItem: 'Retro Camera' } };
+    const tc = draftToTestCase(recorded, m, 'TC-SEARCH-004');
+    expect(tc).toMatchObject({ scenario: expect.any(String), description: expect.any(String), steps: ['Open the home page', 'Search "Retro Camera"'], testData: { enterKeywordOrItem: 'Retro Camera' } });
+    const validate = new Ajv({ allErrors: true }).compile(schema);
+    expect(validate({ ...tc, spec: 'tests/search/tc-search-004.spec.ts' }), JSON.stringify(validate.errors)).toBe(true);
+  });
+
+  it('uses edited test data in the generated test', async () => {
+    const { defaultMeta } = await import('../../src/core/testcase');
+    const { generate } = await import('../../src/core/codegen');
+    const m = { ...defaultMeta(recorded), testData: { enterKeywordOrItem: 'Retro Camera' } };
+    const out = generate(recorded, draftToTestCase(recorded, m, 'TC-SEARCH-004'), 'https://lego.test');
+    const data = JSON.parse(out.files.find((f) => f.kind === 'data')!.content);
+    expect(data.recorded['TC-SEARCH-004']).toEqual({ enterKeywordOrItem: 'Retro Camera' });
+    expect(out.files.find((f) => f.kind === 'spec')!.content).toContain('.fill(d.enterKeywordOrItem)');
+  });
+});

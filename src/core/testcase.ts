@@ -1,12 +1,24 @@
+import { dataEntries } from './codegen';
 import { describeStep, pathOf, type Draft } from './steps';
 import type { Priority, SuiteTag, TestCase } from './types';
 
+/**
+ * The test-case fields the tester fills in (QA standard):
+ * Title | Scenario | Description | Priority | Test steps | Test data | Expected result
+ * plus page / feature / suites / preconditions for the repo.
+ */
 export interface CaseMeta {
   title: string;
+  scenario: string;
+  description: string;
   page: string;
   feature: string;
   priority: Priority;
   suites: SuiteTag[];
+  /** Steps as written in the test case (default: the recorded steps in plain English). */
+  steps: string[];
+  /** Key → value (default: values typed/chosen while recording; edits are used by the generated test). */
+  testData: Record<string, string>;
   expected: string;
   preconditions: string[];
 }
@@ -21,7 +33,12 @@ export function nextCaseId(page: string, existing: string[]): string {
   return `${prefix}${String((used.length ? Math.max(...used) : 0) + 1).padStart(3, '0')}`;
 }
 
-/** A first guess at the title and expected result from what was recorded (the tester edits both). */
+/** The recorded steps in plain English (notes in brackets), as test-case steps. */
+export function recordedSteps(d: Draft): string[] {
+  return d.steps.filter((s) => s.type !== 'note').map((s) => (s.note ? `${describeStep(s)} (${s.note})` : describeStep(s)));
+}
+
+/** A first guess at title and expected result from what was recorded (the tester edits both). */
 export function suggestMeta(d: Draft): Pick<CaseMeta, 'title' | 'expected'> {
   const actions = d.steps.filter((s) => ['click', 'fill', 'select', 'press', 'check'].includes(s.type));
   const asserts = d.steps.filter((s) => s.type === 'assert');
@@ -37,15 +54,38 @@ export function suggestMeta(d: Draft): Pick<CaseMeta, 'title' | 'expected'> {
   return { title, expected };
 }
 
-/** Build the test-case JSON (template standard). The id is assigned when saving (M4) unless given. */
-export function draftToTestCase(d: Draft, meta: CaseMeta, id = nextCaseId(meta.page, [])): TestCase {
-  const steps = d.steps
-    .filter((s) => s.type !== 'note')
-    .map((s) => (s.note ? `${describeStep(s)} (${s.note})` : describeStep(s)));
+/** All fields pre-filled from the recording (used the first time the form opens). */
+export function defaultMeta(d: Draft): CaseMeta {
+  const s = suggestMeta(d);
+  const said = (d.transcript ?? []).map((t) => t.text).join(' ').replace(/\s+/g, ' ').trim();
+  return {
+    title: s.title,
+    scenario: s.expected ? `Verify that ${s.expected.replace(/^lands/, 'the user lands')}`.slice(0, 160) : '',
+    description: said ? (said.length > 240 ? `${said.slice(0, 237)}…` : said) : '',
+    page: d.page,
+    feature: d.feature,
+    priority: 'p1',
+    suites: ['regression'],
+    steps: recordedSteps(d),
+    testData: Object.fromEntries(dataEntries(d).map((e) => [e.key, e.value])),
+    expected: s.expected,
+    preconditions: [],
+  };
+}
+
+/** The minimum needed to build a test case (the rest defaults from the recording). */
+export type CaseInput = Partial<CaseMeta> & Pick<CaseMeta, 'title' | 'page' | 'feature' | 'priority' | 'suites' | 'expected' | 'preconditions'>;
+
+/** Build the test-case JSON (template standard). The id is assigned when saving unless given. */
+export function draftToTestCase(d: Draft, meta: CaseInput, id = nextCaseId(meta.page, [])): TestCase {
+  const steps = meta.steps?.length ? meta.steps.map((x) => x.trim()).filter(Boolean) : recordedSteps(d);
   const hasManual = d.steps.some((s) => s.type === 'manual');
+  const testData = meta.testData && Object.keys(meta.testData).length ? meta.testData : undefined;
   return {
     id,
     title: meta.title.trim(),
+    ...(meta.scenario?.trim() ? { scenario: meta.scenario.trim() } : {}),
+    ...(meta.description?.trim() ? { description: meta.description.trim() } : {}),
     page: slug(meta.page),
     feature: slug(meta.feature),
     priority: meta.priority,
@@ -53,6 +93,7 @@ export function draftToTestCase(d: Draft, meta: CaseMeta, id = nextCaseId(meta.p
     automation: hasManual ? 'manual' : 'automated',
     ...(meta.preconditions.length ? { preconditions: meta.preconditions } : {}),
     steps,
+    ...(testData ? { testData } : {}),
     expected: meta.expected.trim(),
     source: 'extension-recording',
     ...(hasManual ? { notes: 'Contains manual steps (e.g. OTP); runs pause for the tester or skip in the cloud.' } : {}),

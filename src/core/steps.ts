@@ -51,9 +51,16 @@ export interface Draft {
   steps: Step[];
   createdAt: number;
   updatedAt: number;
+  /** "case" = one test case; "feature" = a whole feature explained for the AI (default: case). */
+  mode?: 'case' | 'feature';
   /** Test-case fields the tester filled in on Review (kept with the draft). */
   meta?: {
     title: string;
+    scenario?: string;
+    description?: string;
+    /** Steps as the tester wants them written (defaults to the recorded steps). */
+    steps?: string[];
+    testData?: Record<string, string>;
     page: string;
     feature: string;
     priority: 'p0' | 'p1' | 'p2';

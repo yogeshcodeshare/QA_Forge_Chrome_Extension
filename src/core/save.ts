@@ -1,7 +1,7 @@
 import { generate, type Generated } from './codegen';
 import { GitHubError, type GitHubClient } from './github';
 import type { Draft } from './steps';
-import { draftToTestCase, nextCaseId, type CaseMeta } from './testcase';
+import { draftToTestCase, nextCaseId, type CaseInput } from './testcase';
 import type { Project } from './types';
 
 export interface Prepared extends Generated {
@@ -15,7 +15,7 @@ const isCase = (p: string): boolean => /^testcases\/.+\/TC-[A-Z]+-\d{3}\.json$/.
  * Read the repo as it is NOW and generate the files for this recording:
  * next free id, current locator file and data.json, so the preview equals what gets committed.
  */
-export async function prepareSave(gh: GitHubClient, project: Project, draft: Draft, meta: CaseMeta, branch = project.defaultBranch): Promise<Prepared> {
+export async function prepareSave(gh: GitHubClient, project: Project, draft: Draft, meta: CaseInput, branch = project.defaultBranch): Promise<Prepared> {
   const headSha = await gh.getHeadSha(project.owner, project.repo, branch);
   const tree = await gh.getTree(project.owner, project.repo, headSha);
   const blobs = new Map(tree.filter((t) => t.type === 'blob').map((t) => [t.path, t.sha]));
@@ -44,7 +44,7 @@ export interface SaveResult {
  * Commit the generated files in ONE commit, to the default branch or to a new branch + pull request.
  * If someone pushed meanwhile (ref moved), regenerate against the new head and retry once.
  */
-export async function saveToGitHub(gh: GitHubClient, project: Project, draft: Draft, meta: CaseMeta, mode: 'commit' | 'pr'): Promise<SaveResult> {
+export async function saveToGitHub(gh: GitHubClient, project: Project, draft: Draft, meta: CaseInput, mode: 'commit' | 'pr'): Promise<SaveResult> {
   for (let attempt = 0; ; attempt++) {
     const prep = await prepareSave(gh, project, draft, meta);
     const title = `${prep.id} ${meta.title.trim()}`;

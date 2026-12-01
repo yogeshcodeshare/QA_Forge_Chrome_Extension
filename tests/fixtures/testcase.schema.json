@@ -4,31 +4,124 @@
   "title": "QA Forge test case",
   "description": "Human-readable test case. The QA Forge extension reads and writes these. Each one links to a Playwright test through `spec` + the id in the test title.",
   "type": "object",
-  "required": ["id", "title", "page", "feature", "priority", "suites", "automation", "steps", "expected"],
+  "required": [
+    "id",
+    "title",
+    "page",
+    "feature",
+    "priority",
+    "suites",
+    "automation",
+    "steps",
+    "expected"
+  ],
   "additionalProperties": false,
   "properties": {
-    "id": { "type": "string", "pattern": "^TC-[A-Z]+-\\d{3}$", "description": "e.g. TC-HOME-001. Must appear at the start of the Playwright test title." },
-    "title": { "type": "string", "minLength": 3 },
-    "page": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Page tag without @, e.g. home, search, plp, pdp, cart, checkout" },
-    "feature": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Feature tag without @, e.g. banner, search, coupon" },
-    "priority": { "enum": ["p0", "p1", "p2"] },
+    "id": {
+      "type": "string",
+      "pattern": "^TC-[A-Z]+-\\d{3}$",
+      "description": "e.g. TC-HOME-001. Must appear at the start of the Playwright test title."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 3
+    },
+    "scenario": {
+      "type": "string",
+      "description": "What this test proves, in one line (e.g. \"A shopper can reach Adults gifts from the home banner\")."
+    },
+    "description": {
+      "type": "string",
+      "description": "Purpose and context of the test case."
+    },
+    "page": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Page tag without @, e.g. home, search, plp, pdp, cart, checkout"
+    },
+    "feature": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Feature tag without @, e.g. banner, search, coupon"
+    },
+    "priority": {
+      "enum": [
+        "p0",
+        "p1",
+        "p2"
+      ]
+    },
     "suites": {
       "type": "array",
-      "items": { "enum": ["sanity", "smoke", "regression"] },
+      "items": {
+        "enum": [
+          "sanity",
+          "smoke",
+          "regression"
+        ]
+      },
       "uniqueItems": true
     },
     "automation": {
-      "enum": ["automated", "manual", "planned"],
+      "enum": [
+        "automated",
+        "manual",
+        "planned"
+      ],
       "description": "manual = needs a human (OTP, CAPTCHA, payment); planned = not written yet"
     },
-    "spec": { "type": "string", "description": "Path of the spec file that automates this case, e.g. tests/home/home.spec.ts" },
-    "preconditions": { "type": "array", "items": { "type": "string" } },
-    "steps": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-    "expected": { "type": "string" },
-    "testData": { "type": "object" },
-    "notes": { "type": "string" },
-    "source": { "enum": ["manual-entry", "extension-recording", "playwright-planner", "checklist-import"] }
+    "spec": {
+      "type": "string",
+      "description": "Path of the spec file that automates this case, e.g. tests/home/home.spec.ts"
+    },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1
+    },
+    "expected": {
+      "type": "string"
+    },
+    "testData": {
+      "type": "object",
+      "description": "Values the test uses (typed text, chosen options, URLs). Never passwords or personal data: those come from .env / CI secrets."
+    },
+    "notes": {
+      "type": "string"
+    },
+    "source": {
+      "enum": [
+        "manual-entry",
+        "extension-recording",
+        "feature-recording",
+        "ai-proposal",
+        "playwright-planner",
+        "checklist-import"
+      ]
+    },
+    "recording": {
+      "type": "string",
+      "description": "Feature recording document this case came from, e.g. docs/features/banner/2026-12-01-ab12cd/README.md"
+    }
   },
-  "if": { "properties": { "automation": { "const": "automated" } } },
-  "then": { "required": ["spec"] }
+  "if": {
+    "properties": {
+      "automation": {
+        "const": "automated"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "spec"
+    ]
+  }
 }

@@ -1,21 +1,22 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
 import { prepareSave, saveToGitHub, type Prepared } from '../../core/save';
 import { describeStep, renumber, type Draft } from '../../core/steps';
-import { draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
+import { defaultMeta, draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
 import type { Priority, SuiteTag } from '../../core/types';
 import { db } from '../../shared/db';
 import { ReplayBox } from '../components/Replay';
-import { StepRow, Thumb } from '../components/StepList';
+import { Thumb } from '../components/StepList';
 import { useDraft } from '../hooks';
 import { useApp } from '../state';
 
 type Tab = 'document' | 'testcase' | 'code';
 type Save = (d: Draft) => Promise<void>;
 
+/** Form values: what the tester saved, on top of defaults taken from the recording. */
 export function metaOf(d: Draft): CaseMeta {
-  const s = suggestMeta(d);
-  return d.meta ?? { title: d.title || s.title, page: d.page, feature: d.feature, priority: 'p1', suites: ['regression'], expected: s.expected, preconditions: [] };
+  const base = defaultMeta(d);
+  return { ...base, ...(d.meta ?? {}), title: d.meta?.title ?? (d.title || base.title) };
 }
 const metaValid = (m: CaseMeta): boolean => !!m.title.trim() && !!m.expected.trim() && m.suites.length > 0 && !!m.page.trim() && !!m.feature.trim();
 
@@ -26,21 +27,63 @@ export function ReviewScreen() {
 
   if (!app.reviewDraftId) return <p className="muted">No recording selected.</p>;
   if (!draft) return <p className="muted"><span className="spin" /> Loading recording…</p>;
+  const feature = draft.mode === 'feature';
+  const confirmed = !!draft.meta || !!draft.saved;
+  const steps: { key: Tab; label: string }[] = [
+    { key: 'document', label: '1 · Is this right?' },
+    { key: 'testcase', label: feature ? '2 · Test cases (AI)' : '2 · Test case' },
+    { key: 'code', label: '3 · Code & save' },
+  ];
 
   return (
     <div className="stack">
       <button className="linkbtn" onClick={() => app.go('home')}>← Home</button>
       {draft.saved && <SavedBanner saved={draft.saved} repo={app.active?.id ?? ''} />}
-      <div className="seg" role="tablist" aria-label="Review">
-        {(['document', 'testcase', 'code'] as Tab[]).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} aria-pressed={tab === t} onClick={() => setTab(t)}>
-            {t === 'document' ? 'Document' : t === 'testcase' ? 'Test case' : 'Code'}
+      <span className="pill brand" style={{ alignSelf: 'flex-start' }}>{feature ? 'Whole feature' : 'One test case'}</span>
+      <nav className="wizard" role="tablist" aria-label="Review steps">
+        {steps.map((st, i) => (
+          <button
+            key={st.key}
+            role="tab"
+            aria-selected={tab === st.key}
+            aria-current={tab === st.key ? 'step' : undefined}
+            className={i === 0 && confirmed && tab !== 'document' ? 'done' : ''}
+            onClick={() => setTab(st.key)}
+          >
+            {st.label}
           </button>
         ))}
-      </div>
-      {tab === 'document' && <DocumentTab draft={draft} save={save} />}
-      {tab === 'testcase' && <TestCaseTab draft={draft} save={save} next={() => setTab('code')} />}
+      </nav>
+      {tab === 'document' && (
+        <>
+          <DocumentTab draft={draft} save={save} />
+          <div className="box stack" aria-label="Confirm recording">
+            <b>Is everything right?</b>
+            <div className="muted">Check each step, its screenshot and the transcript above. Delete wrong steps; record again if something is missing.</div>
+            <div className="row">
+              <button className="btn grow" onClick={() => app.go('record')}>Record again</button>
+              <button className="btn primary grow" onClick={() => setTab('testcase')} disabled={!draft.steps.length}>
+                ✓ Looks right: {feature ? 'next' : 'fill the test case'}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+      {tab === 'testcase' && (feature ? <FeatureNext /> : <TestCaseTab draft={draft} save={save} next={() => setTab('code')} />)}
       {tab === 'code' && <CodeTab draft={draft} save={save} back={() => setTab('testcase')} />}
+    </div>
+  );
+}
+
+/** Whole-feature recordings: the AI step (understand, questions, research, proposals) is the next build step. */
+function FeatureNext() {
+  return (
+    <div className="box stack">
+      <b>AI test cases for this feature</b>
+      <div className="muted">
+        Coming in the next build step: the AI reads this feature's steps, screenshots and transcript, asks you questions, suggests extra checks, and proposes test
+        cases for you to approve. Until then, export the document as PDF (step 1), or record a single scenario as "One test case".
+      </div>
     </div>
   );
 }
@@ -146,6 +189,8 @@ function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: ()
   const json = JSON.stringify(tc, null, 2);
   const valid = metaValid(meta);
   const set = <K extends keyof CaseMeta>(k: K, v: CaseMeta[K]): void => setMeta((m) => ({ ...m, [k]: v }));
+  const [more, setMore] = useState(false);
+  const data = Object.entries(meta.testData);
 
   function download(): void {
     const a = document.createElement('a');
@@ -158,35 +203,75 @@ function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: ()
   return (
     <div className="stack">
       <div className="muted">ID <b>{id}</b> {draft.saved ? '(saved)' : app.active?.local ? '(local project)' : '(next free id; confirmed when saving)'}</div>
-      <label className="f">Title<input value={meta.title} onChange={(e) => set('title', e.target.value)} /></label>
-      <div className="row">
-        <label className="f grow">Page<input value={meta.page} onChange={(e) => set('page', e.target.value)} /></label>
-        <label className="f grow">Feature<input value={meta.feature} onChange={(e) => set('feature', e.target.value)} /></label>
-        <label className="f">Priority
-          <select value={meta.priority} onChange={(e) => set('priority', e.target.value as Priority)}>
-            <option>p0</option><option>p1</option><option>p2</option>
-          </select>
-        </label>
-      </div>
-      <fieldset className="row" style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend className="muted" style={{ padding: 0 }}>Suites</legend>
-        {SUITES.map((s) => (
-          <label key={s} className="chk">
-            <input type="checkbox" checked={meta.suites.includes(s)} onChange={(e) => set('suites', e.target.checked ? [...meta.suites, s] : meta.suites.filter((x) => x !== s))} />
-            {s}
-          </label>
-        ))}
-      </fieldset>
-      <label className="f">Preconditions (one per line)
-        <textarea rows={2} value={meta.preconditions.join('\n')} onChange={(e) => set('preconditions', e.target.value.split('\n').map((x) => x.trim()).filter(Boolean))} />
+      <label className="f">Test case title<input value={meta.title} onChange={(e) => set('title', e.target.value)} /></label>
+      <label className="f">Test scenario<input value={meta.scenario} onChange={(e) => set('scenario', e.target.value)} placeholder="What this test proves, in one line" /></label>
+      <label className="f">Description<textarea rows={2} value={meta.description} onChange={(e) => set('description', e.target.value)} placeholder="Purpose and context" /></label>
+      <label className="f">Priority
+        <select value={meta.priority} onChange={(e) => set('priority', e.target.value as Priority)}>
+          <option value="p0">p0 · critical</option>
+          <option value="p1">p1 · high</option>
+          <option value="p2">p2 · normal</option>
+        </select>
       </label>
+      <label className="f">Test steps (one per line)
+        <textarea rows={Math.min(12, Math.max(4, meta.steps.length + 1))} value={meta.steps.join('\n')} onChange={(e) => set('steps', e.target.value.split('\n'))} />
+      </label>
+      <div className="f">
+        <span>Test data</span>
+        {data.length === 0 && <div className="muted">No typed values or choices in this recording.</div>}
+        {data.length > 0 && (
+          <div className="kv" style={{ marginTop: 4 }}>
+            {data.map(([k, v]) => (
+              <Fragment key={k}>
+                <code title="Key used by the generated test">{k}</code>
+                <input aria-label={`Test data ${k}`} value={v} onChange={(e) => set('testData', { ...meta.testData, [k]: e.target.value })} />
+                <span />
+              </Fragment>
+            ))}
+          </div>
+        )}
+        <div className="muted">Edited values are the ones the generated test uses. Passwords come from .env / CI secrets, never from here.</div>
+      </div>
       <label className="f">Expected result<textarea rows={2} value={meta.expected} onChange={(e) => set('expected', e.target.value)} /></label>
 
-      <h3>Steps</h3>
-      <div className="list">{draft.steps.map((s) => <StepRow key={s.id} s={s} />)}</div>
+      <button className="linkbtn" onClick={() => setMore(!more)} aria-expanded={more}>{more ? '▾' : '▸'} Page, feature, suites, preconditions</button>
+      {more && (
+        <div className="box stack">
+          <div className="row">
+            <label className="f grow">Page<input value={meta.page} onChange={(e) => set('page', e.target.value)} /></label>
+            <label className="f grow">Feature<input value={meta.feature} onChange={(e) => set('feature', e.target.value)} /></label>
+          </div>
+          <fieldset className="row" style={{ border: 0, padding: 0, margin: 0 }}>
+            <legend className="muted" style={{ padding: 0 }}>Suites</legend>
+            {SUITES.map((s) => (
+              <label key={s} className="chk">
+                <input type="checkbox" checked={meta.suites.includes(s)} onChange={(e) => set('suites', e.target.checked ? [...meta.suites, s] : meta.suites.filter((x) => x !== s))} />
+                {s}
+              </label>
+            ))}
+          </fieldset>
+          <label className="f">Preconditions (one per line)
+            <textarea rows={2} value={meta.preconditions.join('\n')} onChange={(e) => set('preconditions', e.target.value.split('\n').map((x) => x.trim()).filter(Boolean))} />
+          </label>
+        </div>
+      )}
 
-      <h3>Test case JSON</h3>
-      <pre className="json" aria-label="Test case JSON">{json}</pre>
+      <h3>Test case</h3>
+      <table className="casetable" aria-label="Test case summary">
+        <tbody>
+          <tr><th>Test case title</th><td>{tc.title}</td></tr>
+          <tr><th>Test scenario</th><td>{tc.scenario ?? '—'}</td></tr>
+          <tr><th>Description</th><td>{tc.description ?? '—'}</td></tr>
+          <tr><th>Priority</th><td>{tc.priority}</td></tr>
+          <tr><th>Test steps</th><td>{tc.steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}</td></tr>
+          <tr><th>Test data</th><td>{tc.testData ? Object.entries(tc.testData).map(([k, v]) => `${k}: ${v}`).join('\n') : '—'}</td></tr>
+          <tr><th>Expected result</th><td>{tc.expected}</td></tr>
+        </tbody>
+      </table>
+      <details>
+        <summary className="muted">Test case JSON</summary>
+        <pre className="json" aria-label="Test case JSON">{json}</pre>
+      </details>
       {!valid && <div className="alert warn">Add a title, page, feature, expected result and at least one suite.</div>}
       <div className="row">
         <button className="btn grow" onClick={download} disabled={!valid}>⬇ Download JSON</button>

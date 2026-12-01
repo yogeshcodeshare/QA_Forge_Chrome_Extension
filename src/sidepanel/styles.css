@@ -132,3 +132,20 @@ details.guide ol { margin: 8px 0 4px; padding-left: 20px; }
 details.guide li { margin-bottom: 6px; font-size: 12.5px; }
 details.guide code { background: var(--soft); border-radius: 4px; padding: 0 4px; font-size: 12px; }
 .perm { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 12px; margin: 4px 0; }
+
+/* AI brain step 1: record mode + case form */
+.modepick { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.modepick legend { font-weight: 700; margin-bottom: 6px; }
+.modeopt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 10px; cursor: pointer; }
+.modeopt.on { border-color: var(--brand); background: var(--brand-2); }
+.modeopt input { margin-top: 3px; }
+.modeopt small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.wizard { display: flex; gap: 6px; }
+.wizard button { flex: 1; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 4px; font-size: 12px; cursor: pointer; color: var(--muted); }
+.wizard button[aria-current='step'] { border-color: var(--brand); color: var(--brand); font-weight: 700; background: var(--brand-2); }
+.wizard button.done { color: var(--ok); }
+.kv { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; align-items: center; }
+.kv input { border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; font-size: 13px; background: var(--bg); width: 100%; }
+.casetable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.casetable th { text-align: left; vertical-align: top; width: 32%; color: var(--muted); font-weight: 600; padding: 6px 6px 6px 0; border-bottom: 1px solid var(--line); }
+.casetable td { padding: 6px 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; }

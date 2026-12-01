@@ -88,7 +88,7 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   // Start recording on the demo tab.
   await panel.getByRole('button', { name: '● Record' }).click();
   await panel.getByLabel('Page', { exact: true }).fill('home');
-  await panel.getByLabel('Feature').fill('banner');
+  await panel.getByLabel('Feature', { exact: true }).fill('banner');
   await expect(panel.getByLabel('Tab to record')).toContainText('Demo Shop');
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByText(/● Recording/)).toBeVisible();
@@ -149,7 +149,8 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
 
   // Stop → review document with screenshots.
   await panel.getByRole('button', { name: '■ Stop & review' }).click();
-  await expect(panel.getByRole('tab', { name: 'Document' })).toBeVisible();
+  await expect(panel.getByRole('tab', { name: '1 · Is this right?' })).toBeVisible();
+  await expect(panel.getByText('One test case', { exact: true })).toBeVisible();
   const docSteps = panel.getByTestId('doc-step');
   await expect(docSteps).toHaveCount(11);
   // Full narration is kept as a transcript.
@@ -167,10 +168,16 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   expect(fs.readFileSync(pdfPath!).subarray(0, 5).toString()).toBe('%PDF-');
   expect(fs.statSync(pdfPath!).size).toBeGreaterThan(20_000); // has screenshots
 
-  // Test case tab: JSON in the template standard.
-  await panel.getByRole('tab', { name: 'Test case' }).click();
-  await panel.getByLabel('Title').fill('Hero banner opens offers page');
+  // Confirm → test case form with the 7 QA fields; JSON in the template standard.
+  await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
+  await panel.getByLabel('Test case title').fill('Hero banner opens offers page');
+  await panel.getByLabel('Test scenario').fill('A shopper can reach the offers page from the hero banner');
+  await expect(panel.getByLabel('Test data searchbox').or(panel.getByLabel('Test data search'))).toHaveValue('Game Boy'); // never the password
+  await panel.getByRole('button', { name: /Page, feature, suites/ }).click();
   await panel.getByLabel('sanity').check();
+  const summary = panel.getByRole('table', { name: 'Test case summary' });
+  for (const h of ['Test case title', 'Test scenario', 'Description', 'Priority', 'Test steps', 'Test data', 'Expected result']) await expect(summary.locator('th', { hasText: h })).toHaveCount(1);
+  await expect(summary).toContainText('A shopper can reach the offers page from the hero banner');
   const json = JSON.parse((await panel.getByLabel('Test case JSON').textContent())!);
   expect(json).toMatchObject({ id: 'TC-HOME-001', page: 'home', feature: 'banner', automation: 'manual', suites: ['regression', 'sanity'], source: 'extension-recording' });
   expect(json.steps).toContain('Manual: Enter the OTP');
@@ -192,6 +199,7 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
   await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByLabel(/A whole feature/).check(); // this recording explains a feature
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
 
@@ -208,6 +216,13 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await site.close();
   await expect(panel.getByRole('alert')).toContainText('recorded tab was closed');
   expect(context.pages().length).toBeGreaterThan(0);
+
+  // It was recorded as "A whole feature": review shows the feature path (AI step comes next).
+  await panel.getByRole('button', { name: 'Home', exact: true }).click();
+  await panel.getByRole('button', { name: /General on the home page|home → general/ }).first().click();
+  await expect(panel.getByText('Whole feature', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: /Looks right: next/ }).click();
+  await expect(panel.getByText('AI test cases for this feature')).toBeVisible();
 });
 
 test('GitHub project: record → generated code preview → save to main', async ({ panel, site, context }) => {
@@ -237,7 +252,7 @@ test('GitHub project: record → generated code preview → save to main', async
   // Record: banner click + a check.
   await panel.getByRole('button', { name: '● Record' }).click();
   await panel.getByLabel('Page', { exact: true }).fill('home');
-  await panel.getByLabel('Feature').fill('banner');
+  await panel.getByLabel('Feature', { exact: true }).fill('banner');
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
   await site.bringToFront();
@@ -252,9 +267,10 @@ test('GitHub project: record → generated code preview → save to main', async
   await panel.getByRole('button', { name: '■ Stop & review' }).click();
 
   // Test case fields → Code tab.
-  await panel.getByRole('tab', { name: 'Test case' }).click();
+  await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
   await expect(panel.getByText('TC-HOME-002', { exact: true })).toBeVisible(); // next free id in the repo
-  await panel.getByLabel('Title').fill('Hero banner opens offers page');
+  await panel.getByLabel('Test case title').fill('Hero banner opens offers page');
+  await panel.getByRole('button', { name: /Page, feature, suites/ }).click();
   await panel.getByLabel('sanity').check();
   await panel.getByRole('button', { name: 'Code & save →' }).click();
 

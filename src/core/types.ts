@@ -7,11 +7,17 @@ export type Automation = 'automated' | 'manual' | 'planned';
 export interface TestCase {
   id: string;
   title: string;
+  /** What this test proves, in one line. */
+  scenario?: string;
+  /** Purpose and context. */
+  description?: string;
   page: string;
   feature: string;
   priority: Priority;
   suites: SuiteTag[];
   automation: Automation;
+  /** Feature recording document this case came from (docs/features/…/README.md). */
+  recording?: string;
   spec?: string;
   preconditions?: string[];
   steps: string[];

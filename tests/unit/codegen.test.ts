@@ -7,7 +7,7 @@ import { generate, locatorExpr, parseLocators } from '../../src/core/codegen';
 import { GitHubClient } from '../../src/core/github';
 import { prepareSave, saveToGitHub } from '../../src/core/save';
 import type { Draft, Locator, Step } from '../../src/core/steps';
-import { draftToTestCase, type CaseMeta } from '../../src/core/testcase';
+import { draftToTestCase, type CaseInput } from '../../src/core/testcase';
 import type { Project } from '../../src/core/types';
 
 const BASE = 'https://lego.saudiblocks.com';
@@ -36,7 +36,7 @@ export const legoSearchDraft: Draft = {
   ],
 };
 
-export const legoMeta: CaseMeta = {
+export const legoMeta: CaseInput = {
   title: 'Search by product name shows results',
   page: 'search',
   feature: 'search',
