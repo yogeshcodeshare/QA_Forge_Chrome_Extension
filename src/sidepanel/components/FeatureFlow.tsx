@@ -88,13 +88,15 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
         <span className="pill brand">AI: {info.name}</span>
         <span className="muted grow">{cfg.model}</span>
       </div>
+      <AiSteps ai={ai} />
       {err && <div className="alert bad" role="alert">{err}</div>}
 
       {/* 1. Understand */}
       {!ai.understanding && (
         <div className="box stack">
-          <b>Let the AI understand this feature</b>
-          <div className="muted">It reads the steps, what you said, and what QA Forge saw on each page (links, images, products). Emails and phone numbers are masked; passwords are never recorded.</div>
+          <b>Step 1: let the AI understand this feature</b>
+          <div>Press <b>Send to AI</b>. The AI reads your steps, what you said, and what QA Forge saw on each page (links, images, products), then tells you what it understood and asks you questions. Nothing is saved yet.</div>
+          <div className="muted">Emails and phone numbers are masked; passwords are never recorded. Open "What will be sent" to see exactly what goes to {info.name}.</div>
           {info.images && (
             <label className="chk"><input type="checkbox" checked={withImages} onChange={(e) => { setWithImages(e.target.checked); void storage.patchAi({ allowImages: e.target.checked }); }} /> Also send up to 6 screenshots (lets the AI see banners and images)</label>
           )}
@@ -104,7 +106,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
             const u = await understand(cfg, draft, imgs ? featureImages(await shots()) : []);
             await setAi({ stage: 'understood', understanding: u, provider: info.name });
           })}>
-            {busy ? <><span className="spin" /> {busy}</> : 'Send to AI'}
+            {busy ? <><span className="spin" /> {busy}</> : 'Send to AI →'}
           </button>
         </div>
       )}
@@ -284,5 +286,30 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
         </div>
       )}
     </section>
+  );
+}
+
+/** Where you are in the AI flow, and what to do now. */
+function AiSteps({ ai }: { ai: AiState }) {
+  const stage = ai.stage === 'saved' ? 5 : ai.proposal ? 4 : ai.checks ? 3 : ai.understanding ? 2 : 1;
+  const names = ['AI understands', 'You answer', 'Extra checks', 'Approve cases', 'Save'];
+  const todo = [
+    'Press "Send to AI" below.',
+    'Read what the AI understood, answer its questions, then press "Suggest extra checks".',
+    'Tick the extra checks you want, then press "Write test cases".',
+    'Edit, approve or delete each proposed case (or ask the AI to improve them), then save.',
+    'Saved. The test cases are in your repo.',
+  ];
+  return (
+    <div className="aisteps" aria-label="AI steps">
+      <ol>
+        {names.map((n, i) => (
+          <li key={n} className={i + 1 < stage ? 'done' : i + 1 === stage ? 'now' : ''} aria-current={i + 1 === stage ? 'step' : undefined}>
+            <span>{i + 1 < stage ? '✓' : i + 1}</span>{n}
+          </li>
+        ))}
+      </ol>
+      <div className="aitodo"><b>Now:</b> {todo[stage - 1]}</div>
+    </div>
   );
 }

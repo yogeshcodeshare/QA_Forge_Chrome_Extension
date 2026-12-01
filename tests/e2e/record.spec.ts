@@ -29,6 +29,16 @@ const PAGES: Record<string, string | (() => string)> = {
     <main><h1>${OFFERS_TITLE}</h1><p>Up to 30% off</p><a href="/">Back to home</a></main></body></html>`,
 };
 
+/** Page / Feature: choose from the dropdown, or "Other…" and type (a text box when there is no list). */
+async function pickOrType(panel: Page, label: string, value: string): Promise<void> {
+  const el = panel.getByLabel(label, { exact: true });
+  if ((await el.evaluate((e) => e.tagName)) !== 'SELECT') return el.fill(value);
+  const values = await el.locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+  if (values.includes(value)) return void (await el.selectOption(value));
+  await el.selectOption('__other__');
+  await panel.getByLabel(label, { exact: true }).fill(value);
+}
+
 type Fx = { context: BrowserContext; extId: string; panel: Page; site: Page };
 
 const test = base.extend<Fx>({
@@ -87,8 +97,8 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
 
   // Start recording on the demo tab.
   await panel.getByRole('button', { name: '● Record' }).click();
-  await panel.getByLabel('Page', { exact: true }).fill('home');
-  await panel.getByLabel('Feature', { exact: true }).fill('banner');
+  await pickOrType(panel, 'Page', 'home');
+  await pickOrType(panel, 'Feature', 'banner');
   await expect(panel.getByLabel('Tab to record')).toContainText('Demo Shop');
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByText(/● Recording/)).toBeVisible();
@@ -97,6 +107,9 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   // Act on the website like a tester.
   await site.bringToFront();
   await site.getByRole('button', { name: 'Accept Necessary Cookies' }).click();
+  // Clicking into the box first: kept only until you type in it (then "Type …" replaces it).
+  await site.getByLabel('Search').click();
+  await expect(panel.getByTestId('step').filter({ hasText: 'Click searchbox "Search"' })).toHaveCount(1);
   // Typing: a pause adds the step (with a screenshot); typing more in the same box updates that step.
   await site.getByLabel('Search').pressSequentially('Game', { delay: 20 });
   await expect(panel.getByTestId('step').filter({ hasText: 'Type "Game" into' })).toHaveCount(1);
@@ -144,6 +157,7 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await expect(steps.filter({ hasText: 'Click button "Accept Necessary Cookies"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Type "Game Boy" into searchbox "Search"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: /Type "Game" into/ })).toHaveCount(0); // updated, not a second step
+  await expect(steps.filter({ hasText: 'Click searchbox "Search"' })).toHaveCount(0); // replaced by the Type step
   await expect(steps.filter({ hasText: 'Press Enter in searchbox "Search"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Select "Makkah Mall" in combobox "Store"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Type the password into' })).toHaveCount(1);
@@ -271,8 +285,8 @@ test('GitHub project: record → generated code preview → save to main', async
 
   // Record: banner click + a check.
   await panel.getByRole('button', { name: '● Record' }).click();
-  await panel.getByLabel('Page', { exact: true }).fill('home');
-  await panel.getByLabel('Feature', { exact: true }).fill('banner');
+  await pickOrType(panel, 'Page', 'home');
+  await pickOrType(panel, 'Feature', 'banner');
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
   await site.bringToFront();
@@ -327,6 +341,9 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
 
   await site.bringToFront();
   await site.getByRole('button', { name: 'Accept Necessary Cookies' }).click();
+  // Clicking into the box first: kept only until you type in it (then "Type …" replaces it).
+  await site.getByLabel('Search').click();
+  await expect(panel.getByTestId('step').filter({ hasText: 'Click searchbox "Search"' })).toHaveCount(1);
   // Typing: a pause adds the step (with a screenshot); typing more in the same box updates that step.
   await site.getByLabel('Search').pressSequentially('Game', { delay: 20 });
   await expect(panel.getByTestId('step').filter({ hasText: 'Type "Game" into' })).toHaveCount(1);
@@ -424,8 +441,8 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   // Record a whole feature.
   await panel.getByRole('button', { name: 'Record' }).click();
   await panel.getByLabel(/A whole feature/).check();
-  await panel.getByLabel('Page', { exact: true }).fill('home');
-  await panel.getByLabel('Feature', { exact: true }).fill('banner');
+  await pickOrType(panel, 'Page', 'home');
+  await pickOrType(panel, 'Feature', 'banner');
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
   await panel.getByLabel('Note').fill('The hero banner Shop now button should open the offers page');

@@ -39,6 +39,8 @@ export interface Step {
   /** Free text for manual steps ("Enter the OTP"). */
   instruction?: string;
   screenshotId?: string;
+  /** A click into a text box (dropped when the next step types into the same box). */
+  intoField?: boolean;
   /** Recorder typing session: later typing in the same session updates this step instead of adding one. */
   typingId?: string;
   ts: number;

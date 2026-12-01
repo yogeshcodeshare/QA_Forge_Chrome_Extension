@@ -93,7 +93,7 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
         <>
           <label className="f">
             Project folder on this PC (a clone of the project repo, with npm ci done)
-            <input value={path} onChange={(e) => { setPath(e.target.value); setCheck(null); }} placeholder="C:\work\Lego_QA_Forge" spellCheck={false} />
+            <input value={path} onChange={(e) => { setPath(e.target.value); setCheck(null); }} placeholder="e.g. C:\work\your-project-tests" spellCheck={false} />
           </label>
           <button className="btn sm" onClick={() => void doCheck(path)} disabled={!path.trim()}>Check folder</button>
           {check && (check.ok ? (

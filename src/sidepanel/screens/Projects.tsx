@@ -133,7 +133,7 @@ function AddExisting() {
       {(typing || (repos !== null && repos.length === 0)) ? (
         <label className="f">
           Repository
-          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e.g. yogeshcodeshare/Lego_QA_Forge" spellCheck={false}
+          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="e.g. your-username/your-project-tests" spellCheck={false}
             onKeyDown={(e) => e.key === 'Enter' && void add()} />
         </label>
       ) : (

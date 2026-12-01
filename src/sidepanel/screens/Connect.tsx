@@ -147,7 +147,7 @@ function TokenGuide() {
         <li><b>Token name</b>: <code>QA Forge</code> · <b>Expiration</b>: 90 days (you'll make a new one then).</li>
         <li><b>Resource owner</b>: your account (or the organisation that owns the test repos).</li>
         <li>
-          <b>Repository access</b>: <i>Only select repositories</i>, then pick <b>only this project's repo</b> (e.g. <code>Lego_QA_Forge</code>).
+          <b>Repository access</b>: <i>Only select repositories</i>, then pick <b>only this project's repo</b> (the repo of the project you will test, e.g. <code>your-username/your-project-tests</code>).
           One token per project is safest: if the token leaks, only that repo is exposed. QA Forge then shows that repo directly, no typing.
           <div className="muted">Only to let QA Forge <b>create a new project repo</b> do you need <i>All repositories</i>; afterwards, make a token for just the new repo.</div>
         </li>

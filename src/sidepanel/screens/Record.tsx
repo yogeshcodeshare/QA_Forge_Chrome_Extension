@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasSiteAccess, originPattern, requestSiteAccess } from '../../shared/storage';
 import { StepRow } from '../components/StepList';
 import { db } from '../../shared/db';
@@ -12,15 +12,63 @@ export function RecordScreen() {
   return app.rec ? <Recording /> : <StartRecording />;
 }
 
+/** Standard e-commerce pages (ids are what goes into test cases and tags, e.g. @cart). */
+const STANDARD_PAGES = [
+  { id: 'home', name: 'Home' },
+  { id: 'search', name: 'Search results' },
+  { id: 'plp', name: 'Category / product list (PLP)' },
+  { id: 'pdp', name: 'Product detail (PDP)' },
+  { id: 'cart', name: 'Cart' },
+  { id: 'checkout', name: 'Checkout' },
+  { id: 'login', name: 'Login / register' },
+  { id: 'account', name: 'My account' },
+  { id: 'wishlist', name: 'Wishlist' },
+  { id: 'order', name: 'Order confirmation' },
+];
+const PAGE_NAMES: Record<string, string> = Object.fromEntries(STANDARD_PAGES.map((p) => [p.id, p.name]));
+const slugify = (s: string): string => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** A dropdown of known values, with "Other…" to type your own (shown as a text box). */
+function PickOrType({ label, value, onChange, options, names = {}, otherLabel, placeholder }: {
+  label: string; value: string; onChange: (v: string) => void; options: string[]; names?: Record<string, string>; otherLabel: string; placeholder: string;
+}) {
+  const [custom, setCustom] = useState(() => !!value && !options.includes(value));
+  const OTHER = '__other__';
+  if (!options.length || custom) {
+    return (
+      <label className="f grow">
+        {label}
+        <input aria-label={label} value={value} onChange={(e) => onChange(e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, '-'))} onBlur={(e) => onChange(slugify(e.target.value))} placeholder={placeholder} autoFocus={custom} />
+        {options.length > 0 && <button type="button" className="linkbtn" onClick={() => { setCustom(false); onChange(options[0]); }}>← choose from list</button>}
+      </label>
+    );
+  }
+  return (
+    <label className="f grow">
+      {label}
+      <select aria-label={label} value={options.includes(value) ? value : ''} onChange={(e) => (e.target.value === OTHER ? (setCustom(true), onChange('')) : onChange(e.target.value))}>
+        {!options.includes(value) && <option value="" disabled>Choose…</option>}
+        {options.map((o) => <option key={o} value={o}>{names[o] ? `${names[o]} (${o})` : o}</option>)}
+        <option value={OTHER}>＋ {otherLabel}</option>
+      </select>
+    </label>
+  );
+}
+
 /** Choose page/feature and the tab, then start. */
 function StartRecording() {
   const app = useApp();
   const p = app.active!;
   const pages = useMemo(() => {
     const fromCases = app.data?.testCases.map((t) => t.page) ?? [];
-    return [...new Set([...(app.data?.manifest?.pages ?? []), ...fromCases])].sort();
+    const known = [...(app.data?.manifest?.pages ?? []), ...fromCases];
+    return [...STANDARD_PAGES.map((x) => x.id), ...[...new Set(known)].filter((x) => !STANDARD_PAGES.some((s) => s.id === x)).sort()];
   }, [app.data]);
-  const [page, setPage] = useState(pages[0] ?? 'home');
+  const features = useMemo(() => {
+    const fromCases = app.data?.testCases.map((t) => t.feature) ?? [];
+    return [...new Set([...(app.data?.manifest?.features ?? []), ...fromCases])].sort();
+  }, [app.data]);
+  const [page, setPage] = useState('home');
   const [feature, setFeature] = useState('');
   const [mode, setMode] = useState<'case' | 'feature'>('case');
   const [tabs, setTabs] = useState<chrome.tabs.Tab[]>([]);
@@ -109,16 +157,9 @@ function StartRecording() {
         </label>
       </fieldset>
 
-      <div className="row">
-        <label className="f grow">
-          Page
-          <input list="qf-pages" value={page} onChange={(e) => setPage(e.target.value)} placeholder="e.g. home, cart, checkout" />
-          <datalist id="qf-pages">{pages.map((x) => <option key={x} value={x} />)}</datalist>
-        </label>
-        <label className="f grow">
-          Feature
-          <input value={feature} onChange={(e) => setFeature(e.target.value)} placeholder="e.g. banner, coupon" />
-        </label>
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        <PickOrType label="Page" value={page} onChange={setPage} options={pages} names={PAGE_NAMES} otherLabel="Other page…" placeholder="e.g. store-locator" />
+        <PickOrType label="Feature" value={feature} onChange={setFeature} options={features} otherLabel="New feature…" placeholder="e.g. banner, coupon" />
       </div>
 
       <label className="f">
@@ -190,8 +231,16 @@ function Recording() {
     if (r?.draftId) app.openReview(r.draftId);
   }
 
+  // Keep the newest step in view (the list scrolls; the controls below never move off screen).
+  const listRef = useRef<HTMLDivElement>(null);
+  const count = draft?.steps.length ?? 0;
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [count]);
+
   return (
-    <div className="stack">
+    <div className="recview">
       <div className="row">
         <span className="pill bad">● Recording {elapsed}</span>
         <span className="muted">{draft?.page} → {draft?.feature}</span>
@@ -199,10 +248,11 @@ function Recording() {
       {app.recError && <div className="alert warn" role="alert">{app.recError}</div>}
       {!rec.screenshots && <div className="alert warn">Screenshots are off: Chrome needs “access to all sites” to capture the page. Steps are still recorded.</div>}
 
-      <div className="list" aria-live="polite" aria-label="Recorded steps">
+      <div className="list recsteps" ref={listRef} aria-live="polite" aria-label="Recorded steps">
         {draft?.steps.length ? draft.steps.map((s) => <StepRow key={s.id} s={s} />) : <div className="li muted">Waiting for your first action…</div>}
       </div>
 
+      <div className="reccontrols stack">
       <div className="row">
         <button className={`btn grow ${rec.checkMode ? 'primary' : ''}`} onClick={() => void send({ type: 'REC_CHECK_MODE', on: !rec.checkMode })} aria-pressed={rec.checkMode}>
           ✓ {rec.checkMode ? 'Click an element on the page…' : 'Add check (Alt+C)'}
@@ -233,6 +283,7 @@ function Recording() {
       </form>
 
       <button className="btn primary block" onClick={stop} disabled={stopping}>{stopping ? <span className="spin" /> : '■ Stop & review'}</button>
+      </div>
     </div>
   );
 }

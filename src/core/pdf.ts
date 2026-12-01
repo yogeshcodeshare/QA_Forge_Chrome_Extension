@@ -128,5 +128,7 @@ export function ascii(s: string): string {
     .replace(/[‘’]/g, "'")
     .replace(/[–—]/g, '-')
     .replace(/…/g, '...')
+    .replace(/→/g, '->')
+    .replace(/[•·]/g, (c) => (c === '·' ? '\xB7' : '-'))
     .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?');
 }

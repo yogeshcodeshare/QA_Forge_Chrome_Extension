@@ -130,8 +130,17 @@ declare global {
     const el = interactiveTarget(raw);
     const tag = el.tagName;
     const type = (el as HTMLInputElement).type;
-    // Inputs/selects are recorded on change; label clicks are recorded via their control.
-    if (tag === 'SELECT' || (tag === 'INPUT' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes(type)) || tag === 'TEXTAREA') return;
+    // Selects are recorded on change. A click into a text box is recorded too (on some sites the "search icon"
+    // IS the collapsed search box); the service worker drops it if the next step is typing in that same box.
+    if (tag === 'SELECT') return;
+    if ((tag === 'INPUT' && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio'].includes(type)) || tag === 'TEXTAREA') {
+      if (document.activeElement === el && e.detail < 2 && el.getAttribute('data-qf-clicked') === '1') return; // already in it
+      el.setAttribute('data-qf-clicked', '1');
+      el.addEventListener('blur', () => el.removeAttribute('data-qf-clicked'), { once: true });
+      const { primary, fallbacks } = buildLocators(el);
+      void record({ type: 'click', ...base(), locator: primary, fallbacks, intoField: true }, el);
+      return;
+    }
     if (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) return; // handled in onChange
     // A label of a checkbox/radio/select is recorded through its control; a label of a text box is a real
     // action of its own (e.g. LEGO's search icon is the search box's label and opens the search field).

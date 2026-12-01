@@ -84,6 +84,12 @@ async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | '
   await updateDraft(st.draftId, (d) => {
     // Same typing session as the last step: update its value (and screenshot) instead of adding a step.
     const last = d.steps.filter((x) => x.type !== 'note').at(-1);
+    // Clicked into a box, then typed in it: the "Type" step says it all, so it replaces the click.
+    if (partial.type === 'fill' && last?.type === 'click' && last.intoField && JSON.stringify(last.locator) === JSON.stringify(partial.locator)) {
+      id = last.id;
+      oldShot = last.screenshotId;
+      return { ...d, steps: d.steps.map((s) => (s.id === last.id ? { ...s, ...partial, intoField: undefined, ts: Date.now() } : s)) };
+    }
     if (partial.type === 'fill' && partial.typingId && last?.type === 'fill' && last.typingId === partial.typingId) {
       id = last.id;
       oldShot = last.screenshotId;
