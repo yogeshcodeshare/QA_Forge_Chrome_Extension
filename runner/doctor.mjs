@@ -3,16 +3,17 @@
  *   npm run doctor -- "C:\path\to\Lego_QA_Forge"
  */
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkProject, findChrome, VERSION } from './host.mjs';
 import { findClaude } from './agents.mjs';
+import { extensionFolder, unpackedId } from './extid.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
-const DIST = path.join(ROOT, 'dist');
+// Ready-made zip: the extension IS this folder; source checkout: it is built into dist/.
+const DIST = extensionFolder(HERE) ?? path.join(ROOT, 'dist');
 const NAME = 'com.qaforge.runner';
 let problems = 0;
 
@@ -24,11 +25,7 @@ const bad = (label, fix) => {
 const info = (label) => console.log(`  · ${label}`);
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], ...opts }).trim();
 
-/** The id Chrome gives an unpacked extension: sha256 of its folder path (UTF-16 on Windows), letters a–p. */
-export function unpackedId(dir) {
-  const h = createHash('sha256').update(Buffer.from(dir, process.platform === 'win32' ? 'utf16le' : 'utf8')).digest('hex').slice(0, 32);
-  return [...h].map((x) => String.fromCharCode(97 + parseInt(x, 16))).join('');
-}
+export { unpackedId };
 
 function main() {
   const project = process.argv[2];
@@ -60,7 +57,7 @@ function main() {
   console.log('\nExtension');
   const id = unpackedId(DIST);
   if (existsSync(path.join(DIST, 'manifest.json'))) ok('Built', DIST);
-  else bad('Not built yet', 'In the extension folder run: npm ci && npm run build');
+  else bad('Not built yet', 'In the extension folder run: npm ci && npm run build  (or use the ready-made zip from the Releases page)');
   info(`Load it in Chrome: chrome://extensions → Developer mode → Load unpacked → ${DIST}`);
   info(`Its id will be ${id}`);
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { capabilities, type SetupStep, type StepId } from '../../core/setup';
 import { originPattern, storage } from '../../shared/storage';
 import { AiSettings } from '../components/AiSettings';
+import { isReleaseBuild } from '../components/localEnv';
 import { useSetupFacts } from '../components/setupFacts';
 import { useApp } from '../state';
 import { JobLog } from './LocalRun';
@@ -57,7 +58,11 @@ export function SetupScreen() {
             {env.runnerMsg && <div className="alert warn">{env.runnerMsg}</div>}
             {(env.state !== 'ok' || env.runnerMsg) && (
               <>
-                <div>Open <b>PowerShell</b>, paste this, press Enter (one time, no admin rights, needs Node.js 20+):</div>
+                {isReleaseBuild() ? (
+                  <div>Open the <b>QA Forge folder</b> you unzipped (the one you loaded in Chrome) and double-click <b>Install QA Forge Runner</b>. Or, in PowerShell inside that folder, run (one time, no admin rights, needs Node.js 20+):</div>
+                ) : (
+                  <div>Open <b>PowerShell</b>, paste this, press Enter (one time, no admin rights, needs Node.js 20+):</div>
+                )}
                 <pre className="json" style={{ whiteSpace: 'pre-wrap' }} aria-label="Runner install command">{env.installCmd}</pre>
                 <div className="row">
                   <button className="btn sm" onClick={() => void navigator.clipboard.writeText(env.installCmd).then(() => setCopied(true))}>{copied ? '✓ Copied' : '📋 Copy command'}</button>

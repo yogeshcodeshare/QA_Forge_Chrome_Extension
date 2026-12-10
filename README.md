@@ -4,7 +4,10 @@ Side-panel extension that records, documents and runs website tests as Playwrigh
 
 **Status: AI brain (step 3).** Everything up to M6 (record, document, generate, save, run in GitHub Actions / on this PC / live in the tab) plus the **AI feature flow**: record a whole feature while explaining it, and an AI you choose (Gemini, Groq, OpenRouter, Claude or OpenAI, with your own key) understands it, asks questions, suggests extra checks, and proposes test cases for you to approve. Approved cases become **Playwright specs from a test plan** (rule-based, in the Playwright agents' formats), and failures can be fixed with the project's **Playwright healer agent** through Claude Code. Next: Ask Claude / Codex (push mode) and the QA Forge MCP server.
 
-## Install (unpacked)
+## For testers: the ready-made zip
+Download `QA-Forge-<version>.zip` from the **[latest release](https://github.com/yogeshcodeshare/QA_Forge_Chrome_Extension/releases/latest)**, unzip, Load unpacked the `QA-Forge` folder, follow the Setup screen. No build needed; the runner installs with a double-click (**Install QA Forge Runner**). Step-by-step guide with screenshots: [docs/FOR_QAS.md](docs/FOR_QAS.md). Every push to main checks, builds and publishes the zip (`.github/workflows/release.yml`); `npm run package` builds it locally.
+
+## Install from source (developers)
 ```bash
 npm ci
 npm run build          # → dist/

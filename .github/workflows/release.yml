@@ -1,0 +1,58 @@
+# Ready-made QA Forge for testers (plan 1B): on every push to main, check, build and publish the zip
+# as a GitHub Release "v<manifest version>" (updated in place until the version changes).
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: write # create / update the release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(node -p "require('./public/manifest.json').version")
+          TAG="v$VER"
+          ZIP="release/QA-Forge-$VER.zip"
+          NOTES="Ready-made QA Forge $VER (commit ${GITHUB_SHA::7}).
+
+          1. Download QA-Forge-$VER.zip below and unzip it where it can stay.
+          2. Chrome: chrome://extensions, turn on Developer mode, Load unpacked, choose the QA-Forge folder from the zip.
+          Updating: unzip into the same place (replaces the QA-Forge folder), then reload QA Forge in chrome://extensions.
+          3. Open QA Forge and follow the Setup screen (for runs on your PC: double-click \"Install QA Forge Runner\" in that folder).
+
+          Guide with screenshots: https://github.com/${GITHUB_REPOSITORY}/blob/main/docs/FOR_QAS.md"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$ZIP" --title "QA Forge $VER" --notes "$NOTES" --latest
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QA-Forge-zip
+          path: release/*.zip

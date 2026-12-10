@@ -7,7 +7,8 @@ import { resolve } from 'path';
 export default defineConfig({
   plugins: [react()],
   // The folder this build came from, so the panel can show the exact runner install command.
-  define: { __QF_EXT_DIR__: JSON.stringify(process.cwd()) },
+  // Ready-made zip (QF_RELEASE=1): the folder is wherever the tester unzips it, so it isn't baked in.
+  define: { __QF_EXT_DIR__: JSON.stringify(process.env.QF_RELEASE ? '' : process.cwd()) },
   base: '',
   build: {
     outDir: 'dist',

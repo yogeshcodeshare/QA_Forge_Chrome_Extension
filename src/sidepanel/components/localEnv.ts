@@ -33,10 +33,13 @@ const newer = (a: string, b: string): boolean => {
   return false;
 };
 
+/** Built from the ready-made zip (the folder isn't known), not from a source checkout. */
+export const isReleaseBuild = (): boolean => typeof __QF_EXT_DIR__ !== 'string' || __QF_EXT_DIR__ === '';
+
 /** The exact command to (re)register the runner for THIS copy of the extension. */
 export function installCommand(): string {
-  const dir = typeof __QF_EXT_DIR__ === 'string' ? __QF_EXT_DIR__.replace(/\//g, '\\') : '<QA Forge extension folder>';
-  return `cd "${dir}"; node runner/install.mjs ${chrome.runtime.id}`;
+  if (isReleaseBuild()) return `node runner\\install.mjs ${chrome.runtime.id}`;
+  return `cd "${__QF_EXT_DIR__.replace(/\//g, '\\')}"; node runner/install.mjs ${chrome.runtime.id}`;
 }
 
 /**

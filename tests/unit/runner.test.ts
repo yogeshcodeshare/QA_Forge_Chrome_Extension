@@ -156,3 +156,29 @@ describe('runner: setting up a PC (browser tools, folder, clone)', () => {
     expect(SETUP_ERROR.test('expect(locator).toBeVisible() failed')).toBe(false);
   });
 });
+
+describe('runner: installing without typing the extension id (ready-made zip)', () => {
+  it.runIf(process.platform === 'win32')('works out the id Chrome gives an unpacked extension from its folder', async () => {
+    // @ts-expect-error plain JS module
+    const { unpackedId } = await import('../../runner/extid.mjs');
+    // Real pair seen on 2026-12-01: this folder showed this id in chrome://extensions.
+    expect(unpackedId('C:\\Yogesh - personal\\Claude\\Chrome Extension Project\\QA-Forge\\qa-forge-extension\\dist')).toBe('dmpchlodlclmhfpgibhdnnmnmkhepnne');
+  });
+
+  it('finds the extension folder: runner inside it (zip) or ../dist (source checkout)', async () => {
+    // @ts-expect-error plain JS module
+    const { extensionFolder } = await import('../../runner/extid.mjs');
+    const fs = await import('fs');
+    const os = await import('os');
+    const zip = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-zip-'));
+    fs.mkdirSync(path.join(zip, 'runner'));
+    fs.writeFileSync(path.join(zip, 'manifest.json'), '{}');
+    expect(extensionFolder(path.join(zip, 'runner'))).toBe(zip);
+    const src = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-src-'));
+    fs.mkdirSync(path.join(src, 'runner'));
+    fs.mkdirSync(path.join(src, 'dist'));
+    fs.writeFileSync(path.join(src, 'dist', 'manifest.json'), '{}');
+    expect(extensionFolder(path.join(src, 'runner'))).toBe(path.join(src, 'dist'));
+    expect(extensionFolder(fs.mkdtempSync(path.join(os.tmpdir(), 'qf-none-')))).toBeNull();
+  });
+});
