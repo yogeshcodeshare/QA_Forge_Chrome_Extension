@@ -13,7 +13,7 @@
  */
 
 export const RULES_PATH = 'src/rules/qa-forge-rules.ts';
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 export const SEED_PATH = 'tests/seed.spec.ts';
 
 export type PageKind = 'product' | 'category' | 'search' | 'home' | 'page';

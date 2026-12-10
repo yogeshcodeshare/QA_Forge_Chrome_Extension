@@ -1,4 +1,4 @@
-// qa-forge-rules v2
+// qa-forge-rules v3
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
@@ -50,17 +50,21 @@ export async function target(page: Page, text: string, within?: string): Promise
       .filter({ visible: true })
       .first();
   if (!within) return byText(page);
+  // Start from where `within` is shown (banner text, image alt or file name) and take the nearest button with
+  // this text around it: "Shop now" on the Retired banner, not simply the first "Shop now" of the page.
   await page.evaluate(
     ({ text, within }) => {
-      const flat = (s: string): string => s.toLowerCase().replace(/[^a-z0-9؀-ۿ]/g, '');
+      const flat = (s: string): string => s.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, '');
       const want = flat(within);
-      document.querySelectorAll('[data-qa-forge-scope]').forEach((e) => e.removeAttribute('data-qa-forge-scope'));
-      const buttons = [...document.querySelectorAll('a, button')].filter((a) => (a as HTMLElement).innerText.trim() === text && a.getBoundingClientRect().width > 0);
-      for (const b of buttons) {
-        for (let el = b.parentElement; el && el !== document.body; el = el.parentElement) {
-          const imgs = [...el.querySelectorAll('img')].map((i) => flat(`${i.alt} ${decodeURIComponent((i.currentSrc || i.src).split('/').pop() ?? '')}`));
-          if (flat(el.innerText).includes(want) || imgs.some((i) => i.includes(want))) {
-            el.setAttribute('data-qa-forge-scope', '1');
+      document.querySelectorAll('[data-qa-forge-target]').forEach((e) => e.removeAttribute('data-qa-forge-target'));
+      const buttons = [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].filter((a) => (a as HTMLElement).innerText.trim() === text && a.getBoundingClientRect().width > 0);
+      const imgs = [...document.querySelectorAll('img')].filter((i) => flat(`${i.alt} ${decodeURIComponent((i.currentSrc || i.src).split('/').pop() ?? '')}`).includes(want));
+      const texts = [...document.querySelectorAll('body *')].filter((e) => flat((e as HTMLElement).innerText ?? '').includes(want) && ![...e.children].some((c) => flat((c as HTMLElement).innerText ?? '').includes(want)));
+      for (const a of [...imgs, ...texts]) {
+        for (let p: Element | null = a; p && p !== document.documentElement; p = p.parentElement) {
+          const hit = buttons.find((b) => p!.contains(b));
+          if (hit) {
+            hit.setAttribute('data-qa-forge-target', '1');
             return;
           }
         }
@@ -68,7 +72,7 @@ export async function target(page: Page, text: string, within?: string): Promise
     },
     { text, within },
   );
-  return byText(page.locator('[data-qa-forge-scope]'));
+  return page.locator('[data-qa-forge-target]').first();
 }
 
 export async function click(page: Page, text: string, within?: string): Promise<void> {

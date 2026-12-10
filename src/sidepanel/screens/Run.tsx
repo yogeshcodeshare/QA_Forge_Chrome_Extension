@@ -4,6 +4,8 @@ import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, start
 import { db } from '../../shared/db';
 import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
+import type { SpecCase } from '../../core/specPlan';
+import { loadTabCases } from '../../core/tabPlan';
 import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
@@ -115,12 +117,23 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [mode, setMode] = useState<'cloud' | 'local'>('cloud');
+  const [mode, setMode] = useState<'cloud' | 'local' | 'tab'>('cloud');
+  // In this Chrome (plan 1C): which of the chosen tests the extension can run itself.
+  const [tabPlan, setTabPlan] = useState<{ runnable: SpecCase[]; notHere: { id: string; title: string; reason: string }[] } | null>(null);
+  const [tabErr, setTabErr] = useState<string | null>(null);
   const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: false, headed: true, useChrome: true });
   const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
   const plan = useMemo(() => (sel ? planSelection(d.testCases, sel, target, allowDestructive) : planRun(d.testCases, d.suites, suite, target, allowDestructive)), [d, suite, sel, target, allowDestructive]);
   const prod = plan.environment === 'production';
+  // In this Chrome only the tests it can run itself are run.
+  const runCount = mode === 'tab' ? (tabPlan?.runnable ?? []).filter((c) => plan.automated.some((t) => t.id === c.id)).length : plan.automated.length;
+
+  useEffect(() => {
+    if (mode !== 'tab' || tabPlan || !app.gh) return;
+    setTabErr(null);
+    void loadTabCases(app.gh, p, [...plan.automated, ...plan.manual]).then(setTabPlan, (e: Error) => setTabErr(e.message));
+  }, [mode, tabPlan, app.gh, p, plan]);
   // Tests that would change real data: only these are affected by the "@destructive" option.
   const destructive = useMemo(() => {
     const mk = (allow: boolean): RunPlan => (sel ? planSelection(d.testCases, sel, target, allow) : planRun(d.testCases, d.suites, suite, target, allow));
@@ -148,6 +161,20 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       status: 'starting',
       startedAt: Date.now(),
     };
+    if (mode === 'tab') {
+      const allowed = new Set(plan.automated.map((t) => t.id));
+      const cases = (tabPlan?.runnable ?? []).filter((c) => allowed.has(c.id));
+      const tabRec: RunRecord = { ...rec, mode: 'tab', expectedCases: cases.length, tabCases: cases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
+      await db.putRun(tabRec);
+      const r = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: target, cases }).catch((e: Error) => ({ error: e.message }));
+      if (r?.error) {
+        setErr(r.error);
+        setBusy(false);
+        return;
+      }
+      onStarted(tabRec.id);
+      return;
+    }
     if (mode === 'local') {
       try {
         await startLocal(rec, plan, local);
@@ -187,14 +214,16 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
           <b className="grow">{hostOf(target)}</b>
           <span className={`pill ${prod ? 'bad' : 'ok'}`}>{prod ? 'production' : 'test environment'}</span>
         </div>
-        <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>{mode === 'cloud' ? `GitHub Actions in ${p.id} (headless; video + trace kept for failures)` : 'This PC, with the QA Forge Runner (you can watch the browser)'}</span></div>
+        <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>{mode === 'cloud' ? `GitHub Actions in ${p.id} (headless; video + trace kept for failures)` : mode === 'tab' ? 'This Chrome: a "QA Forge" tab group in its own window (keep working in your tabs; screenshots of every step)' : 'This PC, with the QA Forge Runner (you can watch the browser)'}</span></div>
       </div>
 
       <div className="seg" role="group" aria-label="Where to run">
         <button aria-pressed={mode === 'cloud'} onClick={() => setMode('cloud')}>☁ GitHub Actions</button>
         <button aria-pressed={mode === 'local'} onClick={() => setMode('local')}>🖥 On this PC (watch)</button>
+        <button aria-pressed={mode === 'tab'} onClick={() => setMode('tab')}>🧩 In this Chrome</button>
       </div>
       {mode === 'local' && <LocalSetup projectId={p.id} onReady={onLocalReady} />}
+      {mode === 'tab' && <TabRunInfo plan={tabPlan} err={tabErr} automatedIds={plan.automated.map((t) => t.id)} />}
 
       <label className="f">
         Target URL (change to run against staging)
@@ -218,12 +247,12 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
 
       <label className="chk">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
-        I confirm running {plan.automated.length} test{plan.automated.length === 1 ? '' : 's'} against {hostOf(target)}
+        I confirm running {runCount} test{runCount === 1 ? '' : 's'} against {hostOf(target)}
       </label>
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row">
         <button className="btn grow" onClick={onCancel}>Cancel</button>
-        <button className="btn primary grow" disabled={!ok || busy || !plan.automated.length || (mode === 'local' && !local.ok)} onClick={() => void start()}>
+        <button className="btn primary grow" disabled={!ok || busy || !plan.automated.length || (mode === 'local' && !local.ok) || (mode === 'tab' && !tabPlan?.runnable.some((c) => plan.automated.some((t) => t.id === c.id)))} onClick={() => void start()}>
           {busy ? <span className="spin" /> : '▶ Start run'}
         </button>
       </div>
@@ -253,8 +282,14 @@ function RunView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpe
   }, [local, id]);
 
   const status = r?.status;
+  // Tab-group runs: the service worker writes progress into the run record.
   useEffect(() => {
-    if (!r || r.mode === 'local' || !app.gh || status === 'completed' || status === 'error') return;
+    if (r?.mode !== 'tab' || status === 'completed' || status === 'error') return;
+    const t = setInterval(() => void db.getRun(id).then((x) => alive.current && x && setR(x)), 1000);
+    return () => clearInterval(t);
+  }, [r?.mode, status, id]);
+  useEffect(() => {
+    if (!r || r.mode === 'local' || r.mode === 'tab' || !app.gh || status === 'completed' || status === 'error') return;
     const gh = app.gh;
     let stop = false;
     const update = async (patch: Partial<RunRecord>): Promise<void> => {
@@ -314,12 +349,23 @@ function RunView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpe
         <StatusPill r={r} />
       </div>
       <div className="muted">
-        {new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || p.baseUrl)} ({r.environment}) · {r.mode === 'local' ? 'this PC' : 'GitHub Actions'}
+        {new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || p.baseUrl)} ({r.environment}) · {r.mode === 'local' ? 'this PC' : r.mode === 'tab' ? 'this Chrome' : 'GitHub Actions'}
         {r.htmlUrl && <> · <a href={r.htmlUrl} target="_blank" rel="noreferrer">open on GitHub</a></>}
       </div>
 
       {!done && r.mode === 'local' && <LocalProgress runId={r.id} />}
-      {!done && r.mode !== 'local' && (
+      {!done && r.mode === 'tab' && (
+        <div className="box stack" aria-live="polite">
+          <div className="row">
+            <span className="spin" />
+            <b className="grow">In this Chrome: {r.results?.cases.length ?? 0}/{r.expectedCases} tests · {r.phase}</b>
+            <button className="btn sm danger" onClick={() => void chrome.runtime.sendMessage({ type: 'TAB_RUN_STOP' })}>■ Stop</button>
+          </div>
+          <div className="muted">A Chrome window with a purple "QA Forge" tab group runs the tests; Chrome shows "QA Forge started debugging this browser" while it runs. Keep working in your own tabs.</div>
+          {(r.results?.cases ?? []).map((c) => <div key={c.id} className="li"><span className={`pill ${c.status === 'passed' ? 'ok' : c.status === 'failed' ? 'bad' : ''}`}>{c.status}</span> {c.title}</div>)}
+        </div>
+      )}
+      {!done && r.mode !== 'local' && r.mode !== 'tab' && (
         <div className="box stack" aria-live="polite">
           <div className="row"><span className="spin" /> <b>{r.phase || (r.ghRunId ? r.status.replace('_', ' ') : 'Starting the workflow…')}</b></div>
           <div className="bar"><i className="indeterminate" /></div>
@@ -333,7 +379,7 @@ function RunView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpe
       {(r.notices ?? []).map((n, i) => <div key={i} className="alert warn">{n}</div>)}
       {r.error && <div className="alert bad" role="alert">{r.error}</div>}
       {done && <RunAgain r={r} onOpen={onOpen} />}
-      {r.results && <Results r={r} />}
+      {r.results && (done || r.mode !== 'tab') && <Results r={r} />}
       {r.status === 'completed' && !r.results && !r.error && <p className="muted"><span className="spin" /> Downloading results…</p>}
     </div>
   );
@@ -454,7 +500,12 @@ function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void })
     try {
       const plan = { suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, automated: [], manual: [], excluded: [], rawGrep: r.rawGrep } as RunPlan;
       const rec: RunRecord = { id: `run_${Date.now().toString(36)}`, projectId: r.projectId, suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, expectedCases: r.expectedCases, label: newLabel(r.suite), mode: r.mode, rawGrep: r.rawGrep, status: 'starting', startedAt: Date.now() };
-      if (local) {
+      if (r.mode === 'tab') {
+        const tabRec: RunRecord = { ...rec, tabCases: r.tabCases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
+        await db.putRun(tabRec);
+        const res = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: r.baseUrl || p.baseUrl, cases: r.tabCases ?? [] });
+        if (res?.error) throw new Error(res.error);
+      } else if (local) {
         const path = await storage.getLocalPath(p.id);
         if (!path) throw new Error('Set the project folder first (Run → 🖥 On this PC).');
         await startLocal(rec, plan, { path, pull: false, headed: r.localOpts?.headed ?? true, useChrome: r.localOpts?.useChrome ?? true });
@@ -472,9 +523,28 @@ function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void })
 
   return (
     <div className="row" style={{ flexWrap: 'wrap' }}>
-      <button className="btn primary" onClick={() => void again()} disabled={busy}>{busy ? <span className="spin" /> : `↻ Run again ${local ? 'on this PC' : 'in GitHub Actions'}`}</button>
+      <button className="btn primary" onClick={() => void again()} disabled={busy}>{busy ? <span className="spin" /> : `↻ Run again ${r.mode === 'tab' ? 'in this Chrome' : local ? 'on this PC' : 'in GitHub Actions'}`}</button>
       <span className="muted grow">Same {r.expectedCases} test{r.expectedCases === 1 ? '' : 's'}, same settings.</span>
       {err && <div className="alert bad" role="alert" style={{ width: '100%' }}>{err}</div>}
     </div>
+  );
+}
+
+/** In this Chrome (plan 1C): what will run in the tab group, and what needs the runner or GitHub. */
+function TabRunInfo({ plan, err, automatedIds }: { plan: { runnable: SpecCase[]; notHere: { id: string; title: string; reason: string }[] } | null; err: string | null; automatedIds: string[] }) {
+  if (err) return <div className="alert bad">{err}</div>;
+  if (!plan) return <div className="muted"><span className="spin" /> Reading the tests from the repo…</div>;
+  const here = plan.runnable.filter((c) => automatedIds.includes(c.id));
+  return (
+    <section className="box stack" aria-label="In this Chrome">
+      <b>{here.length} test{here.length === 1 ? '' : 's'} can run in this Chrome</b>
+      <div className="muted">They open in a new window with a purple "QA Forge" tab group: real clicks and typing, a screenshot after every step. Your own tabs are not touched.</div>
+      {plan.notHere.length > 0 && (
+        <details>
+          <summary className="muted">{plan.notHere.length} need the runner or GitHub</summary>
+          <ul>{plan.notHere.map((n) => <li key={n.id}><b>{n.id}</b> {n.title}: <span className="muted">{n.reason}</span></li>)}</ul>
+        </details>
+      )}
+    </section>
   );
 }

@@ -1,0 +1,229 @@
+/**
+ * Plan 1C: run QA Forge test cases inside the tester's own Chrome, in a "QA Forge" tab group, in a window of
+ * its own (so the tester keeps working in their tabs; Chrome only draws, and so only screenshots, the visible
+ * tab of a window). Real clicks and typing go through the debugger, like Live replay; checks run in the page
+ * (src/core/rulesDom.ts, the same rules as the Playwright rules library). Results are written to the run
+ * record in the same shape as GitHub / local runs, so the results view, PDF and "Run again" work unchanged.
+ */
+import type { PlanStep } from '../ai/plan';
+import type { Banner } from '../core/rulesDom';
+import type { CaseResult, RunRecord } from '../core/runs';
+import type { SpecCase } from '../core/specPlan';
+import type { RuleName } from '../content/player';
+import { db } from '../shared/db';
+import { cdp, mouseClick, pressKey, toPlayer, waitComplete, waitForLoad } from './live';
+
+export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[] } | { type: 'TAB_RUN_STOP' };
+
+const STEP_TIMEOUT = 12_000;
+let stopRequested = false;
+let running = false;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+async function shot(tabId: number): Promise<string | undefined> {
+  try {
+    const r = await cdp<{ data: string }>(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 55 });
+    return `data:image/jpeg;base64,${r.data}`;
+  } catch {
+    return undefined;
+  }
+}
+
+async function update(runId: string, patch: Partial<RunRecord>): Promise<void> {
+  const cur = await db.getRun(runId);
+  if (cur) await db.putRun({ ...cur, ...patch });
+}
+
+const urlOf = async (tabId: number): Promise<string> => (await chrome.tabs.get(tabId)).url ?? '';
+const pathOf = (u: string): string => {
+  try {
+    return new URL(u).pathname;
+  } catch {
+    return '';
+  }
+};
+
+async function rule(tabId: number, name: RuleName, args: unknown[] = [], timeoutMs = STEP_TIMEOUT): Promise<{ ok: boolean; message: string }> {
+  return toPlayer(tabId, { type: 'PLAY_RULE', rule: name, args, timeoutMs });
+}
+
+async function acceptCookies(tabId: number): Promise<void> {
+  // The first name waits a moment for the banner to appear; the others are checked at once.
+  for (const [i, name] of ['Accept Necessary Cookies', 'Reject All', 'Necessary only', 'Accept All Cookies', 'Accept', 'Accept all', 'Agree', 'Got it', 'OK'].entries()) {
+    const r = await toPlayer<{ found: boolean; x: number; y: number }>(tabId, { type: 'PLAY_FIND', kind: 'target', name, timeoutMs: i === 0 ? 1000 : 50 }).catch(() => ({ found: false, x: 0, y: 0 }));
+    if (r.found) {
+      await mouseClick(tabId, r.x, r.y);
+      await sleep(400);
+      return;
+    }
+  }
+}
+
+/** One plan step. Returns a failure message, or null when it passed. */
+async function runStep(tabId: number, base: string, s: PlanStep): Promise<string | null> {
+  switch (s.do) {
+    case 'open': {
+      await chrome.tabs.update(tabId, { url: new URL(s.path, base).href });
+      await waitForLoad(tabId, undefined, 30_000, 3000);
+      await acceptCookies(tabId);
+      return null;
+    }
+    case 'click': {
+      const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'target', name: s.text, within: s.within, timeoutMs: STEP_TIMEOUT });
+      if (!r.found) return r.info ?? `"${s.text}" not found`;
+      const before = await urlOf(tabId);
+      await mouseClick(tabId, r.x, r.y);
+      await waitForLoad(tabId, before, 20_000);
+      return null;
+    }
+    case 'fill': {
+      const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'field', name: s.field, timeoutMs: STEP_TIMEOUT });
+      if (!r.found) return r.info ?? `field "${s.field}" not found`;
+      await mouseClick(tabId, r.x, r.y);
+      await toPlayer(tabId, { type: 'PLAY_FIND', kind: 'field', name: s.field, timeoutMs: 2000 }); // focus + select, so typing replaces
+      await cdp(tabId, 'Input.insertText', { text: s.value });
+      await sleep(300);
+      return null;
+    }
+    case 'press': {
+      const before = await urlOf(tabId);
+      await pressKey(tabId, s.key);
+      await waitForLoad(tabId, before, 20_000);
+      return null;
+    }
+    case 'back': {
+      await chrome.tabs.goBack(tabId).catch(() => undefined);
+      await waitComplete(tabId, 20_000);
+      return null;
+    }
+    case 'landsOnPath': {
+      const end = Date.now() + STEP_TIMEOUT;
+      while (Date.now() < end) {
+        if (pathOf(await urlOf(tabId)) === s.path) return null;
+        await sleep(200);
+      }
+      return `should land on ${s.path}, but the page is ${pathOf(await urlOf(tabId))}`;
+    }
+    case 'visible':
+      return (await rule(tabId, 'visible', [s.text])).ok ? null : `"${s.text}" should be visible`;
+    case 'pageKind':
+    case 'headingContains':
+    case 'categoryHasProducts':
+    case 'categoryContainsProduct':
+    case 'productTitleMatches':
+    case 'productBuyable':
+    case 'landingMatches':
+    case 'imagesHaveAlt':
+    case 'imagesLoad': {
+      const args = s.do === 'pageKind' ? [s.kind] : s.do === 'headingContains' || s.do === 'productTitleMatches' ? [s.text] : s.do === 'categoryContainsProduct' ? [s.name] : s.do === 'landingMatches' ? [{ linkText: s.linkText, bannerText: s.bannerText, imageFiles: s.imageFiles }] : [];
+      const r = await rule(tabId, s.do, args);
+      return r.ok ? null : r.message;
+    }
+    case 'forEachBannerButton': {
+      const start = await urlOf(tabId);
+      const buttons = await toPlayer<Banner[]>(tabId, { type: 'PLAY_BANNERS' });
+      if (!buttons.length) return 'the page should have banner buttons';
+      const problems: string[] = [];
+      for (const b of buttons) {
+        if (stopRequested) break;
+        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `Banner "${b.bannerText.slice(0, 30)}" → "${b.linkText}"`, state: 'run' }).catch(() => undefined);
+        await chrome.tabs.update(tabId, { url: b.href });
+        await waitForLoad(tabId, undefined, 30_000, 3000);
+        for (const c of s.checks) {
+          const r =
+            c === 'landingMatches'
+              ? await rule(tabId, 'landingMatches', [b], 8000)
+              : c === 'categoryHasProducts'
+                ? (await rule(tabId, 'pageKind', ['category'], 2000)).ok
+                  ? await rule(tabId, 'categoryHasProducts', [], 8000)
+                  : { ok: true, message: '' }
+                : await rule(tabId, 'imagesLoad', [], 8000);
+          if (!r.ok) problems.push(r.message);
+        }
+      }
+      await chrome.tabs.update(tabId, { url: start });
+      await waitForLoad(tabId, undefined, 30_000, 3000);
+      return problems.length ? `${problems.length} of ${buttons.length} banner buttons failed: ${problems.join(' | ')}` : null;
+    }
+    case 'linksNotBroken':
+      return 'link checking runs only with the runner or in GitHub';
+  }
+}
+
+async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseResult> {
+  const started = Date.now();
+  const steps: CaseResult['steps'] = [];
+  let error: string | undefined;
+  for (const [i, s] of c.plan.entries()) {
+    if (stopRequested) break;
+    await toPlayer(tabId, { type: 'PLAY_BADGE', text: `${c.id} · ${i + 1}/${c.plan.length}: ${s.say}`, state: 'run' }).catch(() => undefined);
+    let r: string | null;
+    try {
+      r = await runStep(tabId, base, s);
+    } catch (e) {
+      r = (e as Error).message;
+    }
+    steps.push({ title: s.say, ok: !r, shot: await shot(tabId) });
+    if (r) {
+      error = `Step ${i + 1} "${s.say}" failed: ${r}`;
+      await toPlayer(tabId, { type: 'PLAY_BADGE', text: `✗ ${c.id}: ${r}`, state: 'fail' }).catch(() => undefined);
+      break;
+    }
+  }
+  const failed = !!error;
+  // Known bug (test.fail): failing as expected counts as passed; passing means it may be fixed (Playwright semantics).
+  const status: CaseResult['status'] = stopRequested && !failed && steps.length < c.plan.length ? 'skipped' : c.knownBug ? (failed ? 'passed' : 'failed') : failed ? 'failed' : 'passed';
+  return {
+    id: c.id,
+    title: `${c.id} ${c.title}`,
+    project: 'this Chrome',
+    tags: c.tags,
+    status,
+    durationMs: Date.now() - started,
+    error: c.knownBug ? (failed ? undefined : `Known bug "${c.knownBug}" seems fixed: the test passed. Remove test.fail() from the spec.`) : error,
+    aiNote: c.knownBug ? `Known bug: ${c.knownBug}${failed ? ` (still failing as expected: ${error})` : ''}` : undefined,
+    steps,
+    failureShot: failed && !c.knownBug ? steps.at(-1)?.shot : undefined,
+  };
+}
+
+async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<void> {
+  const win = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1280, height: 900 });
+  const tabId = win.tabs![0].id!;
+  const group = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: win.id } });
+  await chrome.tabGroups.update(group, { title: 'QA Forge', color: 'purple' });
+  const cases: CaseResult[] = [];
+  try {
+    await chrome.debugger.attach({ tabId }, '1.3');
+    for (const c of msg.cases) {
+      if (stopRequested) break;
+      await update(msg.runId, { status: 'in_progress', phase: `Running ${c.id} ${c.title}`.slice(0, 80) });
+      cases.push(await runCase(tabId, msg.baseUrl, c));
+      const totals = { total: msg.cases.length, passed: cases.filter((x) => x.status === 'passed').length, failed: cases.filter((x) => x.status === 'failed').length, flaky: 0, skipped: cases.filter((x) => x.status === 'skipped').length };
+      await update(msg.runId, { results: { totals, cases: [...cases] } });
+    }
+  } finally {
+    await chrome.debugger.detach({ tabId }).catch(() => undefined);
+    const totals = { total: cases.length, passed: cases.filter((x) => x.status === 'passed').length, failed: cases.filter((x) => x.status === 'failed').length, flaky: 0, skipped: cases.filter((x) => x.status === 'skipped').length };
+    await update(msg.runId, { status: 'completed', conclusion: totals.failed ? 'failure' : 'success', phase: '', finishedAt: Date.now(), results: { totals, cases }, ...(stopRequested ? { error: 'Stopped.' } : {}) });
+    await chrome.windows.remove(win.id!).catch(() => undefined);
+    running = false;
+    stopRequested = false;
+  }
+}
+
+export async function handleTabRun(msg: TabRunMsg): Promise<unknown> {
+  if (msg.type === 'TAB_RUN_STOP') {
+    stopRequested = true;
+    return null;
+  }
+  if (running) return { error: 'A tab-group run is already in progress.' };
+  running = true;
+  stopRequested = false;
+  run(msg).catch(async (e: Error) => {
+    running = false;
+    await update(msg.runId, { status: 'error', error: `The run could not finish: ${e.message}`, finishedAt: Date.now() });
+  });
+  return { ok: true };
+}

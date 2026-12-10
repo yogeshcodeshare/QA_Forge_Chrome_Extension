@@ -101,7 +101,7 @@ describe('save: specs + plan + rules in one commit', () => {
     expect(repo.files['tests/home/tc-home-007.spec.ts']).toContain('R.eachBannerButton(page');
     expect(repo.files['tests/home/tc-home-009.spec.ts']).toBeUndefined();
     expect(repo.files['specs/banner.plan.md']).toContain('#### 1.4 TC-HOME-010 Picture matches');
-    expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v2/);
+    expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v3/);
     expect(JSON.parse(repo.files['test-data/data.json']).ai).toEqual({ 'TC-HOME-008': { keyword: 'Game Boy' } });
     expect(JSON.parse(repo.files['test-data/data.json']).search).toEqual({ keyword: 'x' }); // existing data kept
     expect(repo.commits[1].message).toContain('(2 automated)');

@@ -56,7 +56,6 @@ const test = base.extend<Fx>({
     const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     // Pre-grant what Chrome would ask the user for: site access and all-sites access for screenshots.
     m.host_permissions = [...m.host_permissions, `${DEMO}/*`, '<all_urls>'];
-    m.permissions = [...m.permissions, 'debugger']; // Live replay (Chrome would ask the user)
     fs.writeFileSync(manifestPath, JSON.stringify(m));
     const ctx = await chromium.launchPersistentContext('', {
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
@@ -542,4 +541,65 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   expect(tc2).toMatchObject({ title: 'Hero banner image loads', automation: 'planned', source: 'feature-recording' });
   expect(repo.files[tc2.recording]).toContain('## What the tester explained');
   expect(Object.keys(repo.files).some((p) => p.includes('TC-HOME-003'))).toBe(false); // the deleted case is not saved
+});
+
+test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; hand-written ones are left to the runner', async ({ panel, context }) => {
+  test.setTimeout(120_000);
+  const { checkPlan, generateSpec } = await import('../../src/ai/plan');
+  const spec = (id: string, title: string, heading: string): string =>
+    generateSpec({ id, title, page: 'home', feature: 'banner', priority: 'p1', suites: ['regression'], section: 'banner', scenarioNo: '1.1', plan: checkPlan([
+      { do: 'open', path: '/', say: 'Open the home page' },
+      { do: 'click', text: 'Shop now', say: 'Click Shop now' },
+      { do: 'landsOnPath', path: '/offers', say: 'The offers page opens' },
+      { do: 'headingContains', text: heading, say: `Heading says ${heading}` },
+      { do: 'visible', text: 'Up to 30% off', say: 'The discount is shown' },
+    ]).plan });
+  const tc = (id: string, title: string, specPath: string): string => JSON.stringify({ id, title, page: 'home', feature: 'banner', priority: 'p1', suites: ['regression'], automation: 'automated', spec: specPath, steps: ['x'], expected: 'y' });
+  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const state = newState({
+    'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
+    'suites.json': '{"suites":{"regression":{"grep":"@regression"}}}',
+    'test-data/data.json': '{}',
+    'testcases/home/TC-HOME-001.json': tc('TC-HOME-001', 'Shop now opens the offers', 'tests/home/tc-home-001.spec.ts'),
+    'testcases/home/TC-HOME-002.json': tc('TC-HOME-002', 'Offers heading says Cyber Monday', 'tests/home/tc-home-002.spec.ts'),
+    'testcases/home/TC-HOME-003.json': tc('TC-HOME-003', 'Hand-written test', 'tests/home/home.spec.ts'),
+    'tests/home/tc-home-001.spec.ts': spec('TC-HOME-001', 'Shop now opens the offers', 'Brick Friday offers'),
+    'tests/home/tc-home-002.spec.ts': spec('TC-HOME-002', 'Offers heading says Cyber Monday', 'Cyber Monday'),
+    'tests/home/home.spec.ts': "test('TC-HOME-003 Hand-written test', async ({ page }) => { await page.goto('/'); });",
+  });
+  state.repos['tester/demo-tests'] = { ...state.repos['tester/Lego_QA_Forge'], full_name: 'tester/demo-tests' };
+  const f = fakeFetch(state);
+  await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
+    const req = route.request();
+    const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
+    await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) });
+  });
+
+  await panel.getByRole('button', { name: /Access token/ }).click();
+  await panel.getByLabel('Paste your token').fill(state.token);
+  await panel.getByRole('button', { name: 'Connect', exact: true }).click();
+  await panel.getByRole('radio', { name: /demo-tests/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: 'Library', exact: true }).click();
+  await panel.getByRole('button', { name: 'By feature' }).click();
+  await panel.getByRole('button', { name: 'Run banner' }).click();
+  await panel.getByRole('button', { name: '🧩 In this Chrome' }).click();
+  const info = panel.getByRole('region', { name: 'In this Chrome' });
+  await expect(info).toContainText('2 tests can run in this Chrome');
+  await info.getByText('1 need the runner or GitHub').click();
+  await expect(info).toContainText('TC-HOME-003 Hand-written test: hand-written Playwright test (runs with the runner or in GitHub)');
+  await panel.getByLabel(/I confirm running 2 tests/).check();
+  await panel.getByRole('button', { name: '▶ Start run' }).click();
+  await expect(panel.getByText(/In this Chrome: \d\/2 tests/)).toBeVisible();
+  // Runs in a tab group of its own, named QA Forge.
+  await expect.poll(() => panel.evaluate(async () => (await chrome.tabGroups.query({ title: 'QA Forge' })).length), { timeout: 15_000 }).toBe(1);
+  await expect(panel.getByRole('button', { name: '↻ Run again in this Chrome' })).toBeVisible({ timeout: 90_000 });
+  const rows = panel.getByTestId('result-row');
+  await expect(rows.filter({ hasText: 'TC-HOME-001' })).toContainText('passed');
+  await expect(rows.filter({ hasText: 'TC-HOME-002' })).toContainText('failed');
+  await panel.screenshot({ path: 'test-results/shots/tab-run.png', fullPage: true });
+  await expect(panel.locator('body')).toContainText('page heading should contain "Cyber Monday" (it is "Brick Friday offers")');
+  // The group's window is closed when the run ends.
+  expect(await panel.evaluate(async () => (await chrome.tabGroups.query({ title: 'QA Forge' })).length)).toBe(0);
 });

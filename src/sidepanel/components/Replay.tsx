@@ -21,9 +21,8 @@ export function ReplayBox({ draft }: { draft: Draft }) {
 
   async function start(): Promise<void> {
     setErr(null);
-    // Chrome asks once; the request must come straight from this click.
-    const ok = await chrome.permissions.request({ permissions: ['debugger'] }).catch(() => false);
-    if (!ok) return setErr('Live replay needs the "debugger" permission (it sends real clicks and typing to the tab).');
+    // The "debugger" permission is part of the manifest (an optional one only worked after a reload).
+    if (!chrome.debugger) return setErr('Live replay needs the "debugger" permission: reload QA Forge in chrome://extensions.');
     const host = new URL(draft.startUrl).host;
     let tab = draft.tabId ? await chrome.tabs.get(draft.tabId).catch(() => null) : null;
     if (!tab?.url?.includes(`//${host}`)) tab = (await chrome.tabs.query({})).find((t) => t.url?.includes(`//${host}`)) ?? null;

@@ -78,6 +78,9 @@ Verified: a generated LEGO search test passes the project's `npm run verify` and
 
 Token needs **Actions: read & write** to start runs and download results.
 
+## Run in this Chrome (plan 1C)
+Run → a suite or Library → ▶ Run → **🧩 In this Chrome**. QA Forge reads the chosen tests' specs from the repo and runs the ones it generated (AI / plan-based tests) itself: a new window with a purple **"QA Forge" tab group** opens, real clicks and typing go through Chrome's debugger (Chrome shows "QA Forge started debugging this browser"), the checks use the same QA Forge rules as the Playwright specs, and every step gets a screenshot. Your own tabs are not touched; the window closes at the end. Known bugs (`test.fail`) count as passed while they still fail. Hand-written Playwright tests are listed as "needs the runner or GitHub". No runner, Node.js or download needed. Verified: the 9 LEGO search tests passed this way on the live site.
+
 ## Watching tests run (M6)
 | Mode | Where | You see | Manual steps (OTP) |
 |---|---|---|---|

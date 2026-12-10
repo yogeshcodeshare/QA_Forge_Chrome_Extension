@@ -47,7 +47,7 @@ async function getState(): Promise<LiveState | null> {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-function cdp<T = unknown>(tabId: number, method: string, params?: object): Promise<T> {
+export function cdp<T = unknown>(tabId: number, method: string, params?: object): Promise<T> {
   return chrome.debugger.sendCommand({ tabId }, method, params) as Promise<T>;
 }
 
@@ -56,7 +56,7 @@ function cdp<T = unknown>(tabId: number, method: string, params?: object): Promi
  * changed from `before`), then for the page to finish loading. If nothing starts, the action didn't navigate.
  * (A fixed short sleep was not enough on a busy machine: the replay continued on the old page.)
  */
-async function waitForLoad(tabId: number, before: string | undefined, timeoutMs = 20000, startWithinMs = 1200): Promise<void> {
+export async function waitForLoad(tabId: number, before: string | undefined, timeoutMs = 20000, startWithinMs = 1200): Promise<void> {
   const startEnd = Date.now() + startWithinMs;
   let started = false;
   while (Date.now() < startEnd) {
@@ -71,7 +71,7 @@ async function waitForLoad(tabId: number, before: string | undefined, timeoutMs 
   await waitComplete(tabId, timeoutMs);
 }
 
-async function waitComplete(tabId: number, timeoutMs = 20000): Promise<void> {
+export async function waitComplete(tabId: number, timeoutMs = 20000): Promise<void> {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const t = await chrome.tabs.get(tabId);
@@ -82,7 +82,7 @@ async function waitComplete(tabId: number, timeoutMs = 20000): Promise<void> {
 
 const urlOf = async (tabId: number): Promise<string | undefined> => (await chrome.tabs.get(tabId)).url;
 
-async function toPlayer<T>(tabId: number, msg: PlayerMsg): Promise<T> {
+export async function toPlayer<T>(tabId: number, msg: PlayerMsg): Promise<T> {
   // (Re)inject after page loads: a new document has no player yet.
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -97,13 +97,13 @@ async function toPlayer<T>(tabId: number, msg: PlayerMsg): Promise<T> {
   return (await chrome.tabs.sendMessage(tabId, msg)) as T;
 }
 
-async function mouseClick(tabId: number, x: number, y: number): Promise<void> {
+export async function mouseClick(tabId: number, x: number, y: number): Promise<void> {
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'] as const) {
     await cdp(tabId, 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
   }
 }
 
-async function pressKey(tabId: number, key: string): Promise<void> {
+export async function pressKey(tabId: number, key: string): Promise<void> {
   const codes: Record<string, { code: string; keyCode: number; text?: string }> = {
     Enter: { code: 'Enter', keyCode: 13, text: '\r' },
     Tab: { code: 'Tab', keyCode: 9 },

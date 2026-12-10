@@ -39,7 +39,9 @@ export interface RunRecord {
   expectedCases: number;
   label: string;
   /** cloud = GitHub Actions; local = QA Forge Runner on this PC. */
-  mode?: 'cloud' | 'local';
+  mode?: 'cloud' | 'local' | 'tab';
+  /** Tab-group runs: the tests (plan steps read from the specs), so "Run again" can repeat them. */
+  tabCases?: import('./specPlan').SpecCase[];
   /** A selection run (raw grep, not a suite in suites.json). */
   rawGrep?: boolean;
   /** Local runs: how it ran, so "Run again" does the same. */

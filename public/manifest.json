@@ -30,7 +30,9 @@
     "scripting",
     "webNavigation",
     "unlimitedStorage",
-    "nativeMessaging"
+    "nativeMessaging",
+    "debugger",
+    "tabGroups"
   ],
   "host_permissions": [
     "https://api.github.com/*",
@@ -49,8 +51,5 @@
       },
       "description": "Add a check on an element while recording"
     }
-  },
-  "optional_permissions": [
-    "debugger"
-  ]
+  }
 }

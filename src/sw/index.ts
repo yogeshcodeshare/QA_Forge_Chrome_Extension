@@ -4,6 +4,7 @@
  */
 import type { ContentToSw, PanelToSw } from '../shared/messages';
 import { handleLive, type LivePanelMsg } from './live';
+import { handleTabRun, type TabRunMsg } from './tabRun';
 import { handleContent, handlePanel, toggleCheckFromCommand, watchNavigation } from './recording';
 
 const openOnClick = (): void => {
@@ -15,6 +16,7 @@ chrome.runtime.onStartup.addListener(openOnClick);
 const PANEL_TYPES = new Set(['REC_START', 'REC_STOP', 'REC_CHECK_MODE', 'REC_MANUAL', 'REC_NOTE', 'REC_SHOT', 'REC_STATUS']);
 const CONTENT_TYPES = new Set(['REC_EVENT', 'REC_READY', 'REC_CHECK_EXIT']);
 const LIVE_TYPES = new Set(['LIVE_START', 'LIVE_CONTINUE', 'LIVE_SKIP', 'LIVE_STOP', 'LIVE_STATUS']);
+const TAB_RUN_TYPES = new Set(['TAB_RUN_START', 'TAB_RUN_STOP']);
 
 chrome.runtime.onMessage.addListener((msg: { type?: string }, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !msg?.type) return false;
@@ -23,6 +25,7 @@ chrome.runtime.onMessage.addListener((msg: { type?: string }, sender, reply) => 
   let work: Promise<unknown> | null = null;
   if (PANEL_TYPES.has(msg.type) && fromExtensionPage) work = handlePanel(msg as PanelToSw);
   else if (LIVE_TYPES.has(msg.type) && fromExtensionPage) work = handleLive(msg as LivePanelMsg);
+  else if (TAB_RUN_TYPES.has(msg.type) && fromExtensionPage) work = handleTabRun(msg as TabRunMsg);
   else if (CONTENT_TYPES.has(msg.type) && sender.tab) work = handleContent(msg as ContentToSw, sender);
   if (!work) return false;
   work.then(reply, (e: unknown) => reply({ error: (e as Error).message }));
