@@ -33,6 +33,11 @@ export function SettingsScreen() {
           {saved ? 'Saved ✓' : 'Save'}
         </button>
       </div>
+      <div className="box stack">
+        <b>Setup checklist</b>
+        <div className="muted">GitHub, runner, project folder, browser tools, website access, AI key, Claude Code: see what is done and fix what isn't.</div>
+        <button className="btn" onClick={() => app.go('setup')} disabled={!app.active}>Open setup</button>
+      </div>
       <AiSettings />
       <div className="box stack">
         <b>About</b>

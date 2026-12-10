@@ -63,7 +63,7 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.9.0' });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.10.0', git: true });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });

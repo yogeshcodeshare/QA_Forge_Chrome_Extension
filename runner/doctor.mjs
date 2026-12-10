@@ -73,14 +73,19 @@ function main() {
     /* not installed */
   }
   let registered = existsSync(manifestFile);
+  let elsewhere = '';
   if (process.platform === 'win32') {
     try {
-      registered = run('reg', ['query', `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NAME}`, '/ve']).includes(manifestFile);
+      const out = run('reg', ['query', `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NAME}`, '/ve']);
+      registered = out.includes(manifestFile);
+      // Registered, but for a copy in another folder (e.g. the project folder was moved).
+      if (!registered) elsewhere = (out.match(/REG_SZ\s+(.+)$/m)?.[1] ?? '').trim();
     } catch {
       registered = false;
     }
   }
-  if (!registered) bad('Not installed', `node runner/install.mjs ${id}`);
+  if (!registered && elsewhere) bad(`Registered for a QA Forge copy in another folder (${elsewhere}); was the folder moved?`, `cd "${ROOT}"; node runner/install.mjs ${id}`);
+  else if (!registered) bad('Not installed', `node runner/install.mjs ${id}`);
   else if (!allowed.includes(`chrome-extension://${id}/`)) bad(`Installed for another extension id (${allowed.join(', ') || 'none'})`, `node runner/install.mjs ${id}`);
   else ok('Installed for this extension', id);
 

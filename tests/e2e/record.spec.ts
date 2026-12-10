@@ -39,6 +39,11 @@ async function pickOrType(panel: Page, label: string, value: string): Promise<vo
   await panel.getByLabel(label, { exact: true }).fill(value);
 }
 
+/** A new project opens on the Setup screen first (plan 1A): continue to Home. */
+async function skipSetup(panel: Page): Promise<void> {
+  await panel.getByRole('button', { name: /Continue without|Done: go to Home/ }).click();
+}
+
 type Fx = { context: BrowserContext; extId: string; panel: Page; site: Page };
 
 const test = base.extend<Fx>({
@@ -91,6 +96,7 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await panel.getByLabel('Project name').fill('Demo Shop');
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
+  await skipSetup(panel);
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
   await expect(panel.getByText('local only', { exact: true })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Library' })).toBeDisabled();
@@ -232,6 +238,7 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await panel.getByLabel('Project name').fill('Demo');
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
+  await skipSetup(panel);
   await panel.getByRole('button', { name: '● Record' }).click();
   await panel.getByLabel(/A whole feature/).check(); // this recording explains a feature
   await panel.getByRole('button', { name: '● Start recording' }).click();
@@ -281,6 +288,7 @@ test('GitHub project: record → generated code preview → save to main', async
   await panel.getByRole('button', { name: 'Connect', exact: true }).click();
   await panel.getByRole('radio', { name: /demo-tests/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
 
   // Record: banner click + a check.
@@ -335,6 +343,7 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
   await panel.getByLabel('Project name').fill('Demo Shop');
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
+  await skipSetup(panel);
   await panel.getByRole('button', { name: '● Record' }).click();
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
@@ -438,6 +447,7 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await panel.getByRole('button', { name: 'Connect', exact: true }).click();
   await panel.getByRole('radio', { name: /demo-tests/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
   await panel.getByRole('button', { name: 'Settings' }).click();
   await panel.getByLabel('API key').fill('test-gemini-key-123');

@@ -197,3 +197,15 @@ select option { color: var(--ink); background: var(--bg); }
 .caseno { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--brand-2); color: var(--brand); }
 .chev { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; color: var(--muted); flex: none; }
 .proposal.saved { opacity: .75; }
+
+/* Setup screen (plan 1A) */
+.setupbar { height: 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; }
+.setupbar i { display: block; height: 100%; background: var(--ok); transition: width .3s; }
+.setupsteps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.setupsteps li { padding: 10px 12px; }
+.setupsteps li.done { opacity: .85; }
+.setuphead { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 0; text-align: left; color: var(--ink); cursor: pointer; }
+.setupnum { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1px solid var(--line); background: var(--soft); }
+.setupnum.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
+.caps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.caps li.ok { color: var(--ok); }

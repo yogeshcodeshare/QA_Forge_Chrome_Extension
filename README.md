@@ -11,6 +11,8 @@ npm run build          # → dist/
 ```
 Chrome → `chrome://extensions` → Developer mode → **Load unpacked** → choose `dist/`. Pin QA Forge and click it: the side panel opens on the right.
 
+**Setup screen (first use):** a new project opens on *Set up QA Forge*: 1 GitHub and project · 2 QA Forge Runner (copy the install command, Connect) · 3 project folder (**Set it up for me** clones it, or Browse…) · 4 browser tools (video recorder) · 5 website access · 6 AI key (optional) · 7 Claude Code (optional, healer). It shows what works now, checks again every time the panel opens (Home shows *Finish setup* while something is missing), and is in Settings → Setup checklist. It also notices a runner registered for another copy (e.g. after moving the folder) and tells you to register it again.
+
 **Setup check:** `npm run doctor -- "<path to your project clone>"` checks Node, Git, Chrome, Claude Code, the build, the runner registration for this `dist/` folder's extension id, and the project folder (read-only; prints the fix for anything missing). Step-by-step test script: `QA-Forge/docs/TESTING_GUIDE.md`.
 
 ## Sign in

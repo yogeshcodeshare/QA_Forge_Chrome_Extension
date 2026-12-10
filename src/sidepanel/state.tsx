@@ -5,7 +5,7 @@ import type { Project, ProjectData } from '../core/types';
 import type { RecState, SwToPanel } from '../shared/messages';
 import { DEFAULT_SETTINGS, storage, type Settings } from '../shared/storage';
 
-export type Screen = 'connect' | 'projects' | 'home' | 'library' | 'settings' | 'record' | 'review' | 'run';
+export type Screen = 'connect' | 'projects' | 'home' | 'library' | 'settings' | 'record' | 'review' | 'run' | 'setup';
 
 interface AppState {
   ready: boolean;
@@ -123,7 +123,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (p) {
           const cached = p.local ? undefined : await storage.getCache(p.id);
           if (cached) setData(cached);
-          setScreen('home');
+          // Setup first: a project opens on the Setup screen until it was finished (or skipped) once.
+          setScreen((await storage.getSetupSeen(p.id)) ? 'home' : 'setup');
           void load(client, p);
         } else setScreen('projects');
       }
@@ -190,7 +191,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setActiveId(p.id);
       await storage.setActiveProjectId(p.id);
       setData(null);
-      setScreen('home');
+      setScreen((await storage.getSetupSeen(p.id)) ? 'home' : 'setup');
       await load(gh, p);
     },
     [gh, load],

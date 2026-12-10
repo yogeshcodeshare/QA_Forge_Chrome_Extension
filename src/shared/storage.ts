@@ -118,6 +118,15 @@ export const storage = {
     await set('local', 'localPaths', { ...all, [projectId]: p });
   },
 
+  /** The Setup screen was finished (or skipped) for this project: open Home, not Setup, next time. */
+  async getSetupSeen(projectId: string): Promise<boolean> {
+    return !!(await get<Record<string, boolean>>('local', 'setupSeen'))?.[projectId];
+  },
+  async setSetupSeen(projectId: string): Promise<void> {
+    const all = (await get<Record<string, boolean>>('local', 'setupSeen')) ?? {};
+    await set('local', 'setupSeen', { ...all, [projectId]: true });
+  },
+
   async getCache(id: string): Promise<ProjectData | undefined> {
     return get<ProjectData>('local', `cache:${id}`);
   },

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { stats } from '../../core/library';
 import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
 import { useDrafts } from '../hooks';
+import { SetupCard } from './Setup';
 import { useApp } from '../state';
 
 export function HomeScreen() {
@@ -55,6 +56,8 @@ export function HomeScreen() {
         {!p.local && <button className="btn primary grow" onClick={() => app.go('run')}>▶ Run</button>}
         {!p.local && <button className="btn grow" onClick={() => app.go('library')}>☰ Library</button>}
       </div>
+
+      <SetupCard />
 
       {drafts.length > 0 && (
         <>

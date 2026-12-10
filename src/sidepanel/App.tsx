@@ -7,6 +7,7 @@ import { SettingsScreen } from './screens/Settings';
 import { RecordScreen } from './screens/Record';
 import { ReviewScreen } from './screens/Review';
 import { RunScreen } from './screens/Run';
+import { SetupScreen } from './screens/Setup';
 
 export function App() {
   return (
@@ -41,6 +42,8 @@ function Shell() {
     <SettingsScreen />
   ) : s === 'projects' || !app.active ? (
     <ProjectsScreen />
+  ) : s === 'setup' ? (
+    <SetupScreen />
   ) : s === 'library' ? (
     <LibraryScreen />
   ) : s === 'record' ? (

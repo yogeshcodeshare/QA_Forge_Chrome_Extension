@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { applyEvent, healTarget, LocalRunner, type LiveTest, type ProjectCheck, type RunnerEvent } from '../../core/local';
+import { applyEvent, healTarget, LocalRunner, type LiveTest, type RunnerEvent } from '../../core/local';
 import { parseResults, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { storage } from '../../shared/storage';
+import { useLocalEnv } from '../components/localEnv';
 import { useApp } from '../state';
 
 /**
@@ -38,89 +39,31 @@ export function useSession(): Session | null {
 export const SETUP_ERROR = /Executable doesn't exist|requires ffmpeg|playwright install|browserType\.launch|Failed to launch|side-by-side configuration/i;
 
 export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }) => void }) {
-  const [state, setState] = useState<'unknown' | 'connecting' | 'ok' | 'missing'>('unknown');
-  const [info, setInfo] = useState('');
-  const [path, setPath] = useState('');
-  const [check, setCheck] = useState<ProjectCheck | null>(null);
+  const env = useLocalEnv(projectId);
+  const { state, hello, runnerMsg, check, path, job } = env;
   const [pull, setPull] = useState(false);
   const [headed, setHeaded] = useState(true);
   const [useChrome, setUseChrome] = useState(true);
   const [copied, setCopied] = useState(false);
   const app = useApp();
   const repo = app.active && !app.active.local ? `${app.active.owner}/${app.active.repo}` : '';
-  const [job, setJob] = useState<string | null>(null);
-  const [jobLog, setJobLog] = useState<string[]>([]);
-  const [jobErr, setJobErr] = useState('');
-  const missing = Object.entries(check?.tools ?? {}).filter(([k, v]) => !v.installed && (k === 'ffmpeg' || k === 'chromium')).map(([k]) => k);
-  const needsBrowser = missing.includes('chromium') && !(check?.chrome && check?.channelSupport && useChrome);
+  const needsBrowser = env.missing.includes('chromium') && !(env.chromeOk && useChrome);
 
-  async function runJob(label: string, msg: Parameters<typeof runner.setup>[0]): Promise<{ code: number; path?: string }> {
-    setJob(label);
-    setJobLog([]);
-    setJobErr('');
-    const r = await runner.setup(msg, (t) => setJobLog((l) => [...l.slice(-60), t]));
-    setJob(null);
-    if (r.code !== 0) setJobErr(r.error ?? 'It did not finish. See the log.');
-    return r;
-  }
-
-  async function installTools(): Promise<void> {
-    const r = await runJob('Installing browser tools…', { type: 'install-tools', projectPath: path.trim(), chromium: missing.includes('chromium') && !(check?.chrome && check?.channelSupport) });
-    if (r.code === 0) await doCheck(path);
-  }
-
-  async function setUp(): Promise<void> {
-    const parent = await runner.pickFolder('Where should the project folder go? (a folder like Documents or C:\\work)').catch(() => null);
-    if (!parent) return;
-    const r = await runJob(`Setting up ${repo} in ${parent}…`, { type: 'clone', parentPath: parent, repo });
-    if (r.code === 0 && r.path) {
-      setPath(r.path);
-      await doCheck(r.path);
-    }
-  }
-  // The command includes the folder this extension was built from, so it works from any terminal folder.
-  const installCmd = `cd "${typeof __QF_EXT_DIR__ === 'string' ? __QF_EXT_DIR__.replace(/\//g, '\\') : '<QA Forge extension folder>'}"; node runner/install.mjs ${chrome.runtime.id}`;
-
-  useEffect(() => {
-    void storage.getLocalPath(projectId).then(setPath);
-  }, [projectId]);
-  useEffect(() => onReady({ path, ok: state === 'ok' && !!check?.ok, pull, headed, useChrome: useChrome && !!check?.chrome && !!check?.channelSupport }), [path, state, check, pull, headed, useChrome, onReady]);
-
-  async function connect(): Promise<void> {
-    setState('connecting');
-    try {
-      const h = await runner.hello();
-      setState('ok');
-      setInfo(`Runner ${h.version} · Node ${h.node}`);
-      if (path) await doCheck(path);
-    } catch (e) {
-      setState('missing');
-      const m = (e as Error).message;
-      setInfo(/native messaging host not found|not found|forbidden/i.test(m) ? 'The QA Forge Runner is not installed on this PC yet (one-time setup below).' : m);
-    }
-  }
-
-  async function doCheck(p: string): Promise<void> {
-    await storage.setLocalPath(projectId, p.trim());
-    try {
-      setCheck(await runner.check(p.trim()));
-    } catch (e) {
-      setCheck({ ok: false, reason: (e as Error).message });
-    }
-  }
+  useEffect(() => onReady({ path, ok: state === 'ok' && !!check?.ok, pull, headed, useChrome: useChrome && env.chromeOk }), [path, state, check, pull, headed, useChrome, env.chromeOk, onReady]);
 
   return (
     <div className="box stack" aria-label="Local runner">
       <div className="row">
         <b className="grow">QA Forge Runner on this PC</b>
-        {state === 'ok' ? <span className="pill ok">connected</span> : <button className="btn sm" onClick={() => void connect()} disabled={state === 'connecting'}>{state === 'connecting' ? <span className="spin" /> : 'Connect'}</button>}
+        {state === 'ok' ? <span className="pill ok">connected</span> : <button className="btn sm" onClick={() => void env.connect()} disabled={state === 'connecting'}>{state === 'connecting' ? <span className="spin" /> : 'Connect'}</button>}
       </div>
-      {info && <div className={state === 'ok' ? 'muted' : 'alert warn'}>{info}</div>}
-      {state === 'missing' && (
+      {hello && <div className="muted">Runner {hello.version} · Node {hello.node}</div>}
+      {runnerMsg && <div className="alert warn">{runnerMsg}</div>}
+      {(state === 'missing' || runnerMsg) && (
         <div className="stack">
           <div className="muted">One-time setup (needs Node.js 20+, no admin rights). Open <b>PowerShell</b>, paste this and press Enter:</div>
-          <pre className="json" style={{ whiteSpace: 'pre-wrap' }} aria-label="Runner install command">{installCmd}</pre>
-          <button className="btn sm" onClick={() => void navigator.clipboard.writeText(installCmd).then(() => setCopied(true))}>{copied ? '✓ Copied' : '📋 Copy command'}</button>
+          <pre className="json" style={{ whiteSpace: 'pre-wrap' }} aria-label="Runner install command">{env.installCmd}</pre>
+          <button className="btn sm" onClick={() => void navigator.clipboard.writeText(env.installCmd).then(() => setCopied(true))}>{copied ? '✓ Copied' : '📋 Copy command'}</button>
           <div className="muted">It should print "QA Forge Runner installed". Then press <b>Connect</b> again (no reload needed).</div>
         </div>
       )}
@@ -130,16 +73,16 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
           <label className="f">
             Project folder on this PC
             <div className="row" style={{ marginTop: 3 }}>
-              <input className="grow" style={{ marginTop: 0 }} value={path} onChange={(e) => { setPath(e.target.value); setCheck(null); }} placeholder="e.g. C:\work\your-project-tests" spellCheck={false} />
-              <button type="button" className="btn sm" disabled={!!job} onClick={async () => { const p = await runner.pickFolder('Choose the project folder (the copy of the project repo)').catch(() => null); if (p) { setPath(p); await doCheck(p); } }}>📁 Browse…</button>
+              <input className="grow" style={{ marginTop: 0 }} value={path} onChange={(e) => { env.setPath(e.target.value); env.setCheck(null); }} placeholder="e.g. C:\work\your-project-tests" spellCheck={false} />
+              <button type="button" className="btn sm" disabled={!!job} onClick={() => void env.browse()}>📁 Browse…</button>
             </div>
           </label>
-          <button className="btn sm" onClick={() => void doCheck(path)} disabled={!path.trim() || !!job}>Check folder</button>
+          <button className="btn sm" onClick={() => void env.doCheck(path)} disabled={!path.trim() || !!job}>Check folder</button>
           {repo && !check?.ok && (
             <div className="box stack" aria-label="Set up the project on this PC">
               <b>Don't have the project on this PC yet?</b>
               <div className="muted">QA Forge can download it for you: choose where to put it, and it runs <code>git clone {repo}</code>, <code>npm ci</code> and installs Playwright's video recorder. Takes 1–3 minutes. For a private repo, Git may ask you to sign in to GitHub once.</div>
-              <button className="btn sm" disabled={!!job} onClick={() => void setUp()}>⬇ Set it up for me</button>
+              <button className="btn sm" disabled={!!job} onClick={() => void env.setUp(repo)}>⬇ Set it up for me</button>
             </div>
           )}
           {check && (check.ok ? (
@@ -147,19 +90,13 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
           ) : (
             <div className="alert bad">{check.reason}</div>
           ))}
-          {check?.ok && missing.length > 0 && (
+          {check?.ok && env.missing.length > 0 && (
             <div className="alert warn stack" aria-label="Browser tools">
-              <div>Not on this PC yet: {missing.map((m) => (m === 'ffmpeg' ? 'video recorder (ffmpeg, for videos of failed tests)' : "Playwright's own browser")).join(' and ')}. Tests still run{missing.includes('ffmpeg') ? ' (without videos)' : ''}{needsBrowser ? ' only with "Use my installed Google Chrome"' : ''}.</div>
-              <button className="btn sm" disabled={!!job} onClick={() => void installTools()}>⬇ Install browser tools (one time)</button>
+              <div>Not on this PC yet: {env.missing.map((m) => (m === 'ffmpeg' ? 'video recorder (ffmpeg, for videos of failed tests)' : "Playwright's own browser")).join(' and ')}. Tests still run{env.missing.includes('ffmpeg') ? ' (without videos)' : ''}{needsBrowser ? ' only with "Use my installed Google Chrome"' : ''}.</div>
+              <button className="btn sm" disabled={!!job} onClick={() => void env.installTools()}>⬇ Install browser tools (one time)</button>
             </div>
           )}
-          {job && (
-            <div className="stack" aria-live="polite">
-              <div className="row"><span className="spin" /> <b className="grow">{job}</b></div>
-              <pre className="agentlog">{jobLog.slice(-10).join('\n') || 'Starting…'}</pre>
-            </div>
-          )}
-          {jobErr && <div className="alert bad" role="alert">{jobErr}</div>}
+          <JobLog job={job} log={env.jobLog} err={env.jobErr} />
           <label className="chk"><input type="checkbox" checked={headed} onChange={(e) => setHeaded(e.target.checked)} /> Show the browser window (watch it run)</label>
           {check?.ok && check.chrome && (check.channelSupport ? (
             <label className="chk"><input type="checkbox" checked={useChrome} onChange={(e) => setUseChrome(e.target.checked)} /> Use my installed Google Chrome (recommended if Playwright's own browser doesn't open on this PC)</label>
@@ -170,6 +107,21 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
         </>
       )}
     </div>
+  );
+}
+
+/** Progress of a setup job (clone, install tools). */
+export function JobLog({ job, log, err }: { job: string | null; log: string[]; err: string }) {
+  return (
+    <>
+      {job && (
+        <div className="stack" aria-live="polite">
+          <div className="row"><span className="spin" /> <b className="grow">{job}</b></div>
+          <pre className="agentlog">{log.slice(-10).join('\n') || 'Starting…'}</pre>
+        </div>
+      )}
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </>
   );
 }
 

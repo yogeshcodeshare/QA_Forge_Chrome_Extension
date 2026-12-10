@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
 import { REPO, cloneSteps, pickFolder, playwrightTools } from './setup.mjs';
 
-export const VERSION = '0.9.0';
+export const VERSION = '0.10.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -104,6 +104,18 @@ export function findChrome() {
         ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
         : ['/usr/bin/google-chrome', '/opt/google/chrome/chrome'];
   return c.find((f) => existsSync(f)) ?? null;
+}
+
+/** What this PC has, for the Setup screen: Git (cloning), Chrome (runs), Claude Code (the healer). */
+export function machineTools() {
+  let git = false;
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' });
+    git = true;
+  } catch {
+    /* not installed */
+  }
+  return { git, chrome: !!findChrome(), claude: !!findClaude(), folder: HERE };
 }
 
 /** Results without embedded screenshots (Chrome limits a host message to 1 MB). */
@@ -300,7 +312,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
   const handle = (msg) => {
     switch (msg?.type) {
       case 'hello':
-        return send({ type: 'hello', version: VERSION, node: process.version, platform: process.platform });
+        return send({ type: 'hello', version: VERSION, node: process.version, platform: process.platform, ...machineTools() });
       case 'check': {
         const c = checkProject(msg.projectPath);
         return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name, chrome: c.chrome, channelSupport: c.channelSupport, tools: c.tools });

@@ -7,6 +7,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 import lego from '../fixtures/lego-repo.json' with { type: 'json' };
 import { fakeFetch, newState, type FakeState } from '../unit/fakeGitHub.ts';
 
+/** A new project opens on the Setup screen first (plan 1A): continue to Home. */
+async function skipSetup(panel: Page): Promise<void> {
+  await panel.getByRole('button', { name: /Continue without|Done: go to Home/ }).click();
+}
+
 /**
  * Loads the built extension (dist/) into Chromium and drives the side panel page.
  * api.github.com is answered by the in-memory fake, so no real account or network is used.
@@ -69,7 +74,24 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await expect(panel.getByRole('note')).toContainText(/This token can use \d+ repositories/); // advice: one repo per token
   await panel.getByRole('button', { name: 'Add project' }).click();
 
-  // Home
+  // Setup first (plan 1A): the steps, what is done, and what works now.
+  await expect(panel.getByRole('heading', { name: 'Set up QA Forge' })).toBeVisible();
+  await expect(panel.getByTestId('setup-github')).toContainText('Connected · project chosen');
+  await expect(panel.getByTestId('setup-github').locator('.setupnum')).toHaveText('✓');
+  await expect(panel.getByTestId('setup-runner')).not.toContainText('Checking…', { timeout: 10_000 });
+  await expect(panel.getByTestId('setup-site')).toContainText('Not allowed yet');
+  await expect(panel.getByTestId('setup-ai')).toContainText('optional');
+  const works = panel.getByRole('region', { name: 'What works now' });
+  await expect(works).toContainText('✓ Save test cases and code to GitHub');
+  await expect(works).toContainText('○ Record a test or a feature · needs website access (step 5)');
+  await panel.screenshot({ path: 'test-results/shots/setup.png', fullPage: true });
+  await skipSetup(panel);
+
+  // Home: setup is still incomplete, so Home offers to finish it.
+  await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
+  await expect(panel.getByRole('note', { name: 'Setup needed' })).toContainText('Finish setup');
+  // Next time this project opens on Home, not on Setup.
+  await panel.reload();
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
   const stat = panel.locator('.stat');
   await expect(stat).toContainText('10Test cases');
@@ -124,6 +146,7 @@ test('new project from template writes manifest and removes examples', async ({ 
     chrome.permissions.request = (async (p: chrome.permissions.Permissions) => { w.__asked.push(p); return true; }) as typeof chrome.permissions.request;
   });
   await panel.getByRole('button', { name: 'Create project repo' }).click();
+  await skipSetup(panel);
 
   await expect(panel.getByRole('heading', { name: 'Acme Shop' })).toBeVisible({ timeout: 20_000 });
   const repo = gh.repos['tester/acme-shop-tests'];
@@ -141,6 +164,7 @@ test('suite builder → permission screen → run in GitHub Actions → results 
   await connect(panel, gh.token);
   await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
 
   // Build a suite from two cases.
@@ -197,6 +221,7 @@ test('Local mode: runner setup → run on this PC with live progress → results
   await connect(panel, gh.token);
   await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
   await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
 
   // The real panel (nothing faked yet) can talk to native apps: the permission is part of the manifest.
@@ -251,7 +276,7 @@ test('Local mode: runner setup → run on this PC with live progress → results
   await panel.getByRole('button', { name: 'Run', exact: true }).click();
   await panel.getByRole('button', { name: 'Run smoke' }).click();
   await panel.getByRole('button', { name: '🖥 On this PC (watch)' }).click();
-  await panel.getByRole('button', { name: 'Connect' }).click();
+  // Connects by itself (no button press) when the runner answers.
   await expect(panel.getByText('connected', { exact: true })).toBeVisible();
   await panel.getByLabel(/Project folder on this PC/).fill('C:\work\NotAProject');
   await panel.getByRole('button', { name: 'Check folder' }).click();
