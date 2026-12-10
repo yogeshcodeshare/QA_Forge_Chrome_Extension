@@ -14,6 +14,7 @@ export type RunnerEvent =
   | { type: 'event'; ev: 'end'; status: string }
   | { type: 'log'; text: string }
   | { type: 'notice'; kind?: string; text: string }
+  | { type: 'shot'; title: string; project: string; name: string; contentType: string; data: string }
   | { type: 'done'; code: number | null; results: PwReport | null }
   | { type: 'error'; message: string }
   | { type: 'stopped' };

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { applyEvent, healTarget, LocalRunner, type LiveTest, type RunnerEvent } from '../../core/local';
-import { parseResults, type RunPlan, type RunRecord } from '../../core/runs';
+import { parseResults, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { storage } from '../../shared/storage';
 import { isReleaseBuild, useLocalEnv } from '../components/localEnv';
@@ -20,6 +20,23 @@ interface Session {
   log: string[];
   done: boolean;
   error?: string;
+  /** Failed tests' screenshots sent by the runner before the results. */
+  shots?: Extract<RunnerEvent, { type: 'shot' }>[];
+}
+
+/** Put the runner's screenshots back on the failed tests: per step, and the screen at failure. */
+export function withShots<T extends { cases: CaseResult[] }>(res: T, shots: { title: string; project: string; name: string; contentType: string; data: string }[]): T {
+  for (const c of res.cases) {
+    for (const s of shots.filter((x) => x.title === c.title && x.project === c.project)) {
+      const url = `data:${s.contentType};base64,${s.data}`;
+      if (s.name === 'screenshot') c.failureShot ??= url;
+      else {
+        const step = c.steps.find((st) => `step: ${st.title}` === s.name);
+        if (step) step.shot = url;
+      }
+    }
+  }
+  return res;
 }
 let session: Session | null = null;
 const subs = new Set<(s: Session | null) => void>();
@@ -142,6 +159,8 @@ async function onEvent(runId: string, e: RunnerEvent): Promise<void> {
     if (cur) await db.putRun({ ...cur, phase: running ? `Running ${running.title.slice(0, 60)}` : 'Running tests' });
   } else if (e.type === 'log') {
     session.log = [...session.log.slice(-40), e.text];
+  } else if (e.type === 'shot') {
+    session.shots = [...(session.shots ?? []), e];
   } else if (e.type === 'notice') {
     const cur = await db.getRun(runId);
     if (cur) await db.putRun({ ...cur, notices: [...(cur.notices ?? []), e.text] });
@@ -150,7 +169,7 @@ async function onEvent(runId: string, e: RunnerEvent): Promise<void> {
     const cur = await db.getRun(runId);
     if (cur) {
       if (e.type === 'done' && e.results) {
-        const res = parseResults(e.results);
+        const res = withShots(parseResults(e.results), session.shots ?? []);
         await db.putRun({ ...cur, status: 'completed', conclusion: res.totals.failed ? 'failure' : 'success', phase: '', finishedAt: Date.now(), results: { ...res, commit: undefined } });
       } else {
         const msg = e.type === 'error' ? e.message : `The run ended without results (exit code ${e.code}). ${session.log.slice(-3).join(' ')}`;

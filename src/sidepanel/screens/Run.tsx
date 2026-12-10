@@ -6,6 +6,7 @@ import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
+import { explainFailure } from '../../core/failure';
 import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
@@ -158,6 +159,9 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       label,
       mode,
       rawGrep: !!plan.rawGrep,
+      selected: plan.automated.map((t) => ({ id: t.id, title: t.title })),
+      manualCases: plan.manual.map((t) => ({ id: t.id, title: t.title })),
+      by: app.user?.login,
       status: 'starting',
       startedAt: Date.now(),
     };
@@ -392,6 +396,8 @@ function Results({ r }: { r: RunRecord }) {
   const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
   const [open, setOpen] = useState<string | null>(res.cases.find((c) => c.status === 'failed')?.title ?? null);
   const failedCases = res.cases.filter((c) => c.status === 'failed');
+  // Known bugs still failing count as passed for the run, but are shown on their own.
+  const knownBugs = res.cases.filter((c) => c.knownBug && c.status === 'passed').length;
   const setupOnly = failedCases.length > 0 && failedCases.every((c) => SETUP_ERROR.test(c.error ?? ''));
   const [busy, setBusy] = useState(false);
 
@@ -399,7 +405,7 @@ function Results({ r }: { r: RunRecord }) {
     setBusy(true);
     try {
       const { buildRunReportPdf } = await import('../../core/report');
-      buildRunReportPdf({ run: r, projectName: app.active!.name, repo: app.active!.id, defaultBaseUrl: app.active!.baseUrl }).save(`${r.suite}-${new Date(r.startedAt).toISOString().slice(0, 10)}.pdf`);
+      buildRunReportPdf({ run: r, projectName: app.active!.name, repo: app.active!.id, defaultBaseUrl: app.active!.baseUrl, testCases: app.data?.testCases }).save(`${r.suite}-${new Date(r.startedAt).toISOString().slice(0, 10)}.pdf`);
     } finally {
       setBusy(false);
     }
@@ -413,7 +419,8 @@ function Results({ r }: { r: RunRecord }) {
         </div>
         <div className="stack grow" style={{ marginTop: 0 }}>
           <div className="row" style={{ flexWrap: 'wrap' }}>
-            <span className="pill ok">{t.passed} passed</span>
+            <span className="pill ok">{t.passed - knownBugs} passed</span>
+            {knownBugs > 0 && <span className="pill warn">🐞 {knownBugs} known bug{knownBugs > 1 ? 's' : ''}</span>}
             {t.flaky > 0 && <span className="pill warn">{t.flaky} flaky</span>}
             {t.failed > 0 && <span className="pill bad">{t.failed} failed</span>}
             {t.skipped > 0 && <span className="pill">{t.skipped} skipped</span>}
@@ -452,20 +459,35 @@ function LocalReport({ projectId }: { projectId: string }) {
 }
 
 function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle: () => void }) {
-  const icon = { passed: '✓', failed: '✗', flaky: '≈', skipped: '⏭' }[c.status];
-  const cls = { passed: 'ok', failed: 'bad', flaky: 'warn', skipped: '' }[c.status];
+  const known = !!c.knownBug && c.status === 'passed';
+  const icon = known ? '🐞' : { passed: '✓', failed: '✗', flaky: '≈', skipped: '⏭' }[c.status];
+  const cls = known ? 'warn' : { passed: 'ok', failed: 'bad', flaky: 'warn', skipped: '' }[c.status];
+  const why = c.status === 'failed' ? explainFailure(c) : null;
   return (
     <div data-testid="result-row">
       <div className={`li click ${c.status === 'failed' ? 'failrow' : ''}`} role="button" tabIndex={0} aria-expanded={open} onClick={onToggle} onKeyDown={(e) => e.key === 'Enter' && onToggle()}>
         <span className={`pill ${cls}`}>{icon}</span>
         <div className="t">
           <b>{c.title}</b>
-          <small>{c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
+          <small>{known ? `known bug: ${c.knownBug} (still failing, as expected)` : c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
+          {why && <small className="warntext">{why.label}</small>}
         </div>
       </div>
       {open && (
         <div className="casedetail stack">
-          {c.error && <pre className="json" aria-label="Error">{c.error}</pre>}
+          {why && (
+            <div className="alert warn stack" aria-label="Why it failed">
+              <b>{why.label}</b>
+              <div>{why.reason}</div>
+              <div className="muted">Next: {why.next}</div>
+            </div>
+          )}
+          {c.error && (
+            <details>
+              <summary className="muted">Details (error from the test)</summary>
+              <pre className="json" aria-label="Error">{c.error}</pre>
+            </details>
+          )}
           {c.aiNote && <div className="alert info">🤖 {c.aiNote}</div>}
           {c.failureShot && (
             <figure>

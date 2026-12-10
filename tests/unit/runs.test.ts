@@ -5,7 +5,7 @@ import lego from '../fixtures/lego-repo.json';
 import { fakeFetch, newState } from './fakeGitHub.ts';
 import { GitHubClient } from '../../src/core/github';
 import { loadProjectData } from '../../src/core/project';
-import { environmentOf, findRun, parseArtifact, phaseOf, planRun, PROD_EXCLUDE, startRun } from '../../src/core/runs';
+import { environmentOf, findRun, parseArtifact, parseResults, phaseOf, planRun, PROD_EXCLUDE, startRun } from '../../src/core/runs';
 import type { Project } from '../../src/core/types';
 
 const project: Project = { id: 'tester/Lego_QA_Forge', owner: 'tester', repo: 'Lego_QA_Forge', name: 'LEGO KSA', baseUrl: 'https://lego.saudiblocks.com', defaultBranch: 'main', addedAt: 0 };
@@ -97,14 +97,56 @@ describe('run report PDF', () => {
       startedAt: Date.UTC(2026, 10, 30, 10), finishedAt: Date.UTC(2026, 10, 30, 10, 3), htmlUrl: 'https://github.com/x/y/actions/runs/1',
       results: { totals: { ...res.totals, total: 3, failed: 1 }, cases: [...res.cases, failed], commit: 'abc1234def' },
     };
-    const pdf = buildRunReportPdf({ run, projectName: 'LEGO KSA', repo: 'tester/Lego_QA_Forge', defaultBaseUrl: 'https://lego.saudiblocks.com' });
+    const known = { ...res.cases[0], id: 'TC-HOME-008', title: 'TC-HOME-008 Short search does nothing', knownBug: '1-2 characters open a results page' };
+    const runV2 = { ...run, by: 'tester', manualCases: [{ id: 'TC-CHECKOUT-001', title: 'Click & Collect with OTP' }], selected: [{ id: 'TC-HOME-004', title: 'Product price shows SAR format' }], results: { ...run.results, cases: [...run.results.cases, known] } };
+    const testCases = [{ id: 'TC-HOME-004', title: 'Product price shows SAR format', page: 'home', feature: 'price-format', priority: 'p1', suites: ['sanity'], automation: 'automated', steps: [], expected: 'Prices start with SAR' }] as never;
+    const pdf = buildRunReportPdf({ run: runV2, projectName: 'LEGO KSA', repo: 'tester/Lego_QA_Forge', defaultBaseUrl: 'https://lego.saudiblocks.com', testCases });
     const out = pdf.output();
     expect(out.startsWith('%PDF-')).toBe(true);
-    expect(out).toContain('Test run report: sanity');
-    expect(out).toContain('67% passed');
-    expect(out).toContain('Failed: TC-HOME-004 Product price shows SAR format');
-    expect(out).toContain('Currency label changed on the site.');
-    expect(pdf.getNumberOfPages()).toBeGreaterThanOrEqual(3); // summary, failure, details
+    for (const t of ['(Test run report)', '(sanity)', 'FAILED: 1 of', '(1 known bug)', '(1 manual \\(not run\\))', 'Expected: Prices start with SAR', 'The site shows something different from what is expected', 'Expected /^SAR/, but the page shows "SR 159".', 'Likely cause \\(AI\\): Currency label changed on the site.', '(Known bugs)', '(still there)', 'Manual checks', 'TC-CHECKOUT-001 Click & Collect with OTP', 'Started by', '(price-format)', 'GitHub Actions \\(Chromium on a GitHub server\\)']) expect(out).toContain(t);
+    expect(pdf.getNumberOfPages()).toBeGreaterThanOrEqual(4); // summary + table, failure, known bugs, details
     expect(out.length).toBeGreaterThan(200_000); // screenshots embedded
+  });
+});
+
+describe('plan 1D: known bugs and manual cases in the results data', () => {
+  const rep = (status: string, expectedStatus: string) => ({
+    suites: [{ specs: [{ title: 'TC-HOME-008 Short search does nothing', tags: ['@regression'], tests: [{ projectName: 'chromium', status, expectedStatus, annotations: [{ type: 'fail', description: 'Known bug: 1-2 characters open a results page' }], results: [{ status: 'failed', duration: 1000, retry: 0, steps: [], attachments: [] }] }] }] }],
+  });
+
+  it('test.fail still failing → passed, marked as a known bug', () => {
+    const [c] = parseResults(rep('expected', 'failed')).cases;
+    expect(c).toMatchObject({ status: 'passed', knownBug: '1-2 characters open a results page' });
+    expect(c.error).toBeUndefined();
+  });
+
+  it('test.fail that passed → failed: the known bug may be fixed', () => {
+    const [c] = parseResults(rep('unexpected', 'failed')).cases;
+    expect(c).toMatchObject({ status: 'failed', knownBug: '1-2 characters open a results page' });
+    expect(c.error).toContain('seems fixed');
+  });
+
+  it('a normal test has no known bug', () => {
+    const [c] = parseResults(rep('expected', 'passed')).cases;
+    expect(c.knownBug).toBeUndefined();
+  });
+
+  it("puts the runner's screenshots back on the failed test (local runs)", async () => {
+    const { withShots } = await import('../../src/sidepanel/screens/LocalRun');
+    const res = { cases: [{ id: 'TC-SEARCH-001', title: 'TC-SEARCH-001 Search', project: 'chromium', tags: [], status: 'failed' as const, durationMs: 1, steps: [{ title: 'Search "Game Boy"', ok: true }, { title: 'Results page lists the product', ok: false }] }] };
+    withShots(res, [
+      { title: 'TC-SEARCH-001 Search', project: 'chromium', name: 'step: Results page lists the product', contentType: 'image/jpeg', data: 'AAA' },
+      { title: 'TC-SEARCH-001 Search', project: 'chromium', name: 'screenshot', contentType: 'image/png', data: 'BBB' },
+    ]);
+    expect(res.cases[0].steps[1]).toMatchObject({ shot: 'data:image/jpeg;base64,AAA' });
+    expect(res.cases[0]).toMatchObject({ failureShot: 'data:image/png;base64,BBB' });
+  });
+
+  it('explains failures in plain words (setup, missing element, known bug fixed, different content)', async () => {
+    const { explainFailure } = await import('../../src/core/failure');
+    expect(explainFailure({ status: 'failed', error: "browserContext.newPage: Executable doesn't exist at C:/x/ffmpeg-1013/ffmpeg-win64.exe" }).category).toBe('setup');
+    expect(explainFailure({ status: 'failed', error: "expect(locator).toBeVisible() failed\nLocator: getByRole('link', { name: /Game Boy/i })\nError: element(s) not found" })).toMatchObject({ category: 'missing', reason: '"Game Boy" was not found on the page.' });
+    expect(explainFailure({ status: 'failed', knownBug: 'x', error: 'Known bug "x" seems fixed' }).category).toBe('fixed');
+    expect(explainFailure({ status: 'failed', error: 'Step 4 "Heading" failed: page heading should contain "Cyber Monday" (it is "Brick Friday offers")' }).reason).toBe('The page heading should contain "Cyber Monday", but it is "Brick Friday offers".');
   });
 });

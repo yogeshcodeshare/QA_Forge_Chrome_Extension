@@ -118,6 +118,36 @@ export function machineTools() {
   return { git, chrome: !!findChrome(), claude: !!findClaude(), folder: HERE };
 }
 
+/**
+ * For each failed test: its last two step screenshots (inline, from visualStep) and Playwright's failure
+ * screenshot (a file). Each must fit in one native message.
+ */
+export function failureShots(json, maxChars = 900_000) {
+  const out = [];
+  const walk = (suite) => {
+    for (const spec of suite.specs ?? []) {
+      for (const t of spec.tests) {
+        if (t.status !== 'unexpected') continue;
+        const last = t.results.at(-1);
+        const atts = last?.attachments ?? [];
+        const steps = atts.filter((a) => a.name.startsWith('step: ') && a.body).slice(-2);
+        const fail = atts.find((a) => a.name === 'screenshot' && a.contentType?.startsWith('image/') && a.path);
+        for (const a of steps) out.push({ title: spec.title, project: t.projectName, name: a.name, contentType: a.contentType, data: a.body });
+        if (fail) {
+          try {
+            out.push({ title: spec.title, project: t.projectName, name: 'screenshot', contentType: fail.contentType, data: readFileSync(fail.path).toString('base64') });
+          } catch {
+            /* file already gone */
+          }
+        }
+      }
+    }
+    (suite.suites ?? []).forEach(walk);
+  };
+  (json.suites ?? []).forEach(walk);
+  return out.filter((s) => s.data && s.data.length <= maxChars);
+}
+
 /** Results without embedded screenshots (Chrome limits a host message to 1 MB). */
 export function slimResults(json) {
   const strip = (s) => {
@@ -200,7 +230,11 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     child.on('close', (code) => {
       let results = null;
       try {
-        results = slimResults(JSON.parse(readFileSync(jsonOut, 'utf8')));
+        const full = JSON.parse(readFileSync(jsonOut, 'utf8'));
+        // Failed tests' screenshots go to the panel one by one (Chrome allows 1 MB per message), so the
+        // report shows the screen at the failure; then the results are sent without the image data.
+        for (const s of failureShots(full)) send({ type: 'shot', ...s });
+        results = slimResults(full);
       } catch {
         /* no results (e.g. stopped early) */
       }

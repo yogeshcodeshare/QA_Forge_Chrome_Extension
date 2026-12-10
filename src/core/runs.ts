@@ -26,6 +26,11 @@ export interface CaseResult {
   steps: { title: string; ok: boolean; shot?: string }[];
   /** Screenshot taken by Playwright at the moment of failure. */
   failureShot?: string;
+  /**
+   * A known bug (Playwright test.fail): the test checks the expected behaviour and is expected to fail while the
+   * site has the bug. status "passed" = still failing as expected; "failed" = it passed, so the bug may be fixed.
+   */
+  knownBug?: string;
 }
 
 export interface RunRecord {
@@ -48,6 +53,12 @@ export interface RunRecord {
   localOpts?: { headed: boolean; useChrome: boolean };
   /** Things the runner told us (e.g. videos off because ffmpeg is missing). */
   notices?: string[];
+  /** The tests chosen for this run (names for the report, instead of the raw grep). */
+  selected?: { id: string; title: string }[];
+  /** Manual test cases in the selection: a checklist in the report. */
+  manualCases?: { id: string; title: string }[];
+  /** Who started the run (GitHub login). */
+  by?: string;
   status: RunStatus;
   ghRunId?: number;
   htmlUrl?: string;
@@ -176,7 +187,7 @@ export function phaseOf(jobs: GhJob[]): string {
 type PwAttachment = { name: string; contentType: string; path?: string; body?: string };
 type PwStep = { title: string; error?: unknown; steps?: PwStep[] };
 type PwResult = { status: string; duration: number; error?: { message?: string }; retry: number; steps?: PwStep[]; attachments?: PwAttachment[] };
-type PwTest = { projectName: string; results: PwResult[]; status: string };
+type PwTest = { projectName: string; results: PwResult[]; status: string; expectedStatus?: string; annotations?: { type: string; description?: string }[] };
 type PwSpec = { title: string; tags?: string[]; tests: PwTest[] };
 type PwSuite = { specs?: PwSpec[]; suites?: PwSuite[] };
 
@@ -219,6 +230,8 @@ export function parseResults(
       for (const t of spec.tests) {
         const last = t.results[t.results.length - 1];
         const status: CaseResult['status'] = t.status === 'skipped' ? 'skipped' : t.status === 'flaky' ? 'flaky' : t.status === 'expected' ? 'passed' : 'failed';
+        // test.fail(): Playwright expects a failure. "expected" = it still fails (the known bug is still there).
+        const knownBug = t.expectedStatus === 'failed' ? (t.annotations ?? []).find((a) => a.type === 'fail')?.description?.replace(/^Known bug:\s*/, '') || 'known bug' : undefined;
         const shots = (last?.attachments ?? []).filter((a) => a.name.startsWith('step: ') && a.body);
         const topSteps = (last?.steps ?? []).filter((st) => !/^(Before|After) Hooks$/.test(st.title));
         const steps = topSteps.map((st) => {
@@ -234,7 +247,8 @@ export function parseResults(
           tags: (spec.tags ?? []).map((t) => (t.startsWith('@') ? t : `@${t}`)),
           status,
           durationMs: t.results.reduce((a, r) => a + r.duration, 0),
-          error: status === 'failed' ? stripAnsi(last?.error?.message).split('\n').slice(0, 8).join('\n') : undefined,
+          error: knownBug && status === 'failed' ? `Known bug "${knownBug}" seems fixed: the test passed. Remove test.fail() from the spec.` : status === 'failed' ? stripAnsi(last?.error?.message).split('\n').slice(0, 8).join('\n') : undefined,
+          ...(knownBug ? { knownBug } : {}),
           aiNote: summary?.rows.find((r) => r.title === spec.title && r.project === t.projectName)?.aiNote,
           steps,
           failureShot: failAtt ? (failAtt.body ? `data:${failAtt.contentType};base64,${failAtt.body}` : failAtt.path ? fileData(failAtt.path) : undefined) : undefined,

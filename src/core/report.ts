@@ -1,22 +1,49 @@
 import { jsPDF } from 'jspdf';
+import { explainFailure } from './failure';
 import { ascii } from './pdf';
-import type { RunRecord } from './runs';
+import type { CaseResult, RunRecord } from './runs';
+import type { TestCase } from './types';
 
 /**
- * Run report PDF: cover + summary, results table, one section per failure
- * (error, AI note, screen at failure, step screenshots), and environment details.
+ * Run report PDF, v2 (plan 1D):
+ *  1. Cover: what ran, where, when, by whom, and the result (passed / failed / known bugs / manual).
+ *  2. Results table: ID, test, feature, priority, status (incl. "known bug"), time.
+ *  3. One page per failed test: expected result, why it failed in plain words + what to do next, the steps
+ *     with ✓/✗, the screen at the failure and the step before it, the raw error in small print.
+ *  4. Known bugs, 5. Manual checks (a checklist), 6. Run details (test names, commit, links), legend.
  */
-export function buildRunReportPdf(input: { run: RunRecord; projectName: string; repo: string; defaultBaseUrl: string }): jsPDF {
+export interface ReportInput {
+  run: RunRecord;
+  projectName: string;
+  repo: string;
+  defaultBaseUrl: string;
+  /** The project's test cases (expected result, feature, priority). */
+  testCases?: TestCase[];
+}
+
+type RGB = [number, number, number];
+const INK: RGB = [29, 36, 48];
+const MUTED: RGB = [107, 117, 132];
+const BRAND: RGB = [91, 75, 219];
+const COL: Record<string, RGB> = { passed: [31, 157, 85], failed: [214, 69, 69], flaky: [154, 101, 18], skipped: [107, 117, 132], 'known bug': [183, 121, 31], manual: [43, 108, 176] };
+
+export const statusOf = (c: CaseResult): string => (c.knownBug && c.status === 'passed' ? 'known bug' : c.status);
+
+export function whereText(run: RunRecord): string {
+  if (run.mode === 'tab') return 'This Chrome (a "QA Forge" tab group, run by the extension)';
+  if (run.mode === 'local') return `This PC with the QA Forge Runner · ${run.localOpts?.useChrome ? 'installed Google Chrome' : "Playwright's Chromium"}${run.localOpts?.headed === false ? ' (hidden)' : ''}`;
+  return 'GitHub Actions (Chromium on a GitHub server)';
+}
+
+export function buildRunReportPdf(input: ReportInput): jsPDF {
   const { run, projectName, repo } = input;
   const res = run.results;
+  const tcs = new Map((input.testCases ?? []).map((t) => [t.id, t]));
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const M = 40;
   let y = M;
-  const brand: [number, number, number] = [91, 75, 219];
-  const muted: [number, number, number] = [107, 117, 132];
-  const colors = { passed: [31, 157, 85], failed: [214, 69, 69], flaky: [154, 101, 18], skipped: [107, 117, 132] } as const;
 
   const ensure = (need: number): void => {
     if (y + need > H - M) {
@@ -24,134 +51,241 @@ export function buildRunReportPdf(input: { run: RunRecord; projectName: string; 
       y = M;
     }
   };
-  const text = (s: string, size: number, o: { bold?: boolean; color?: readonly number[]; x?: number; width?: number } = {}): void => {
-    doc.setFont('helvetica', o.bold ? 'bold' : 'normal');
+  const text = (s: string, size: number, o: { bold?: boolean; color?: RGB; x?: number; width?: number; font?: string } = {}): void => {
+    doc.setFont(o.font ?? 'helvetica', o.bold ? 'bold' : 'normal');
     doc.setFontSize(size);
-    doc.setTextColor(...((o.color ?? [29, 36, 48]) as [number, number, number]));
+    doc.setTextColor(...(o.color ?? INK));
     for (const line of doc.splitTextToSize(ascii(s), o.width ?? W - 2 * M - (o.x ?? 0)) as string[]) {
       ensure(size * 1.35);
       doc.text(line, M + (o.x ?? 0), y + size);
       y += size * 1.35;
     }
   };
-  const image = (dataUrl: string, maxH: number, x = 0): void => {
+  const pill = (label: string, x: number, yy: number, color: RGB, size = 8): number => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(size);
+    const w = doc.getTextWidth(label) + 10;
+    doc.setFillColor(...color);
+    doc.roundedRect(x, yy, w, size + 6, 3, 3, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.text(label, x + 5, yy + size + 1.5);
+    return w;
+  };
+  const image = (dataUrl: string, maxH: number, caption: string): void => {
     try {
       const props = doc.getImageProperties(dataUrl);
-      const w = Math.min(W - 2 * M - x, props.width);
+      const maxW = W - 2 * M;
+      let w = Math.min(maxW, props.width);
       let h = (props.height * w) / props.width;
-      let ww = w;
       if (h > maxH) {
-        ww = (w * maxH) / h;
+        w = (w * maxH) / h;
         h = maxH;
       }
-      ensure(h + 8);
-      doc.addImage(dataUrl, props.fileType, M + x, y + 2, ww, h);
+      ensure(h + 24);
+      text(caption, 9, { bold: true, color: MUTED });
+      doc.addImage(dataUrl, props.fileType, M, y + 2, w, h);
       doc.setDrawColor(227, 231, 238);
-      doc.rect(M + x, y + 2, ww, h);
-      y += h + 8;
+      doc.rect(M, y + 2, w, h);
+      y += h + 10;
     } catch {
-      /* skip unreadable image */
+      /* unreadable image: skip */
     }
   };
+  const section = (title: string): void => {
+    ensure(40);
+    y += 8;
+    text(title, 14, { bold: true, color: BRAND });
+    y += 2;
+  };
 
-  // Cover
-  doc.setFillColor(...brand);
+  // ---------- 1. Cover ----------
+  doc.setFillColor(...BRAND);
   doc.rect(0, 0, W, 6, 'F');
-  text(`Test run report: ${run.suite}`, 20, { bold: true });
-  text(`${projectName} (${repo})`, 11, { color: muted });
-  text(`${new Date(run.startedAt).toLocaleString()} · ${run.baseUrl || input.defaultBaseUrl} (${run.environment})`, 10, { color: muted });
-  y += 8;
+  text('Test run report', 11, { color: MUTED, bold: true });
+  text(run.suite, 22, { bold: true });
+  text(`${projectName} · ${repo}`, 11, { color: MUTED });
+  y += 6;
+  const facts: [string, string][] = [
+    ['Website', `${run.baseUrl || input.defaultBaseUrl} (${run.environment === 'production' ? 'production' : 'test environment'})`],
+    ['Where', whereText(run)],
+    ['When', `${new Date(run.startedAt).toLocaleString()}${run.finishedAt ? ` · ${Math.round((run.finishedAt - run.startedAt) / 1000)} s` : ''}`],
+    ...(run.by ? ([['Started by', run.by]] as [string, string][]) : []),
+    ...(res?.commit ? ([['Tests at commit', res.commit.slice(0, 7)]] as [string, string][]) : []),
+  ];
+  doc.setFillColor(246, 247, 250);
+  doc.roundedRect(M, y, W - 2 * M, facts.length * 15 + 10, 4, 4, 'F');
+  y += 6;
+  for (const [k, v] of facts) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...MUTED);
+    doc.text(k, M + 8, y + 10);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(...INK);
+    doc.text(ascii(v).slice(0, 110), M + 95, y + 10);
+    y += 15;
+  }
+  y += 14;
 
   if (!res) {
-    text(run.error ?? `Run ${run.status}; no results.`, 12);
-    return doc;
+    text(run.error ?? `Run ${run.status}; no results.`, 12, { color: COL.failed });
+    return finish();
   }
-  const t = res.totals;
-  const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
-  text(`${pct}% passed`, 28, { bold: true, color: t.failed ? colors.failed : colors.passed });
-  text(`${t.total} tests · ${t.passed} passed · ${t.failed} failed · ${t.flaky} flaky · ${t.skipped} skipped${run.finishedAt ? ` · ${Math.round((run.finishedAt - run.startedAt) / 1000)} s` : ''}`, 11);
-  y += 10;
+  const cases = res.cases;
+  const known = cases.filter((c) => statusOf(c) === 'known bug');
+  const failed = cases.filter((c) => c.status === 'failed');
+  const passed = cases.filter((c) => statusOf(c) === 'passed');
+  const manual = run.manualCases ?? [];
+  const verdict = failed.length ? `FAILED: ${failed.length} of ${cases.length} test${cases.length > 1 ? 's' : ''}` : 'PASSED';
+  text(verdict, 26, { bold: true, color: failed.length ? COL.failed : COL.passed });
+  y += 4;
+  let x = M;
+  const chips: [string, number, RGB][] = [
+    ['passed', passed.length, COL.passed],
+    ['failed', failed.length, COL.failed],
+    ['known bug', known.length, COL['known bug']],
+    ['flaky', cases.filter((c) => c.status === 'flaky').length, COL.flaky],
+    ['skipped', cases.filter((c) => c.status === 'skipped').length, COL.skipped],
+    ['manual (not run)', manual.length, COL.manual],
+  ];
+  for (const [label, n, color] of chips) if (n) x += pill(`${n} ${label}`, x, y, color, 10) + 6;
+  y += 26;
+  if (failed.length) {
+    text('Failed tests at a glance', 11, { bold: true });
+    for (const c of failed) text(`- ${c.title}: ${explainFailure(c).label}`, 9.5, { x: 6 });
+  }
+  if (run.notices?.length) {
+    y += 4;
+    for (const n of run.notices) text(`Note: ${n}`, 9, { color: COL.flaky });
+  }
 
-  // Table
-  text('Results', 14, { bold: true });
-  const colX = [0, 95, W - 2 * M - 120, W - 2 * M - 50];
+  // ---------- 2. Results table ----------
+  section('Results');
+  const cols = [0, 80, 290, 375, 410, 480];
+  const head = ['ID', 'Test', 'Feature', 'Prio', 'Status', 'Time'];
   const header = (): void => {
     ensure(18);
     doc.setFillColor(246, 247, 250);
     doc.rect(M, y, W - 2 * M, 16, 'F');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(...muted);
-    ['ID', 'Test', 'Status', 'Time'].forEach((h, i) => doc.text(h, M + colX[i] + 4, y + 11));
+    doc.setFontSize(8.5);
+    doc.setTextColor(...MUTED);
+    head.forEach((h, i) => doc.text(h, M + cols[i] + 4, y + 11));
     y += 18;
   };
   header();
-  for (const c of res.cases) {
-    const title = doc.splitTextToSize(ascii(c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '')), colX[2] - colX[1] - 8) as string[];
-    const h = Math.max(14, title.length * 11 + 3);
+  for (const c of cases) {
+    const tc = tcs.get(c.id);
+    const title = doc.splitTextToSize(ascii(c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '')), cols[2] - cols[1] - 8) as string[];
+    const h = Math.max(16, title.length * 10.5 + 5);
     if (y + h > H - M) {
       doc.addPage();
       y = M;
       header();
     }
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(29, 36, 48);
-    doc.text(c.id || '-', M + 4, y + 10);
-    doc.text(title, M + colX[1] + 4, y + 10);
-    doc.setTextColor(...(colors[c.status] as unknown as [number, number, number]));
-    doc.setFont('helvetica', 'bold');
-    doc.text(c.status, M + colX[2] + 4, y + 10);
+    doc.setFontSize(8.5);
+    doc.setTextColor(...INK);
+    doc.text(c.id || '-', M + cols[0] + 4, y + 10);
+    doc.text(title, M + cols[1] + 4, y + 10);
+    doc.text(ascii(tc?.feature ?? '-').slice(0, 16), M + cols[2] + 4, y + 10);
+    doc.text(tc?.priority ?? '-', M + cols[3] + 4, y + 10);
+    const st = statusOf(c);
+    pill(st, M + cols[4] + 2, y + 2, COL[st] ?? MUTED, 7);
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(29, 36, 48);
-    doc.text(`${(c.durationMs / 1000).toFixed(1)}s`, M + colX[3] + 4, y + 10);
+    doc.setFontSize(8.5);
+    doc.setTextColor(...INK);
+    doc.text(`${(c.durationMs / 1000).toFixed(1)}s`, M + cols[5] + 4, y + 10);
     doc.setDrawColor(227, 231, 238);
     doc.line(M, y + h, W - M, y + h);
     y += h + 2;
   }
 
-  // Failures
-  const failures = res.cases.filter((c) => c.status === 'failed');
-  for (const c of failures) {
+  // ---------- 3. One page per failure ----------
+  for (const c of failed) {
     doc.addPage();
     y = M;
-    text(`Failed: ${c.title}`, 14, { bold: true, color: colors.failed });
+    const tc = tcs.get(c.id);
+    const why = explainFailure(c);
+    pill('FAILED', M, y, COL.failed, 9);
+    y += 20;
+    text(c.title, 15, { bold: true });
+    if (tc?.expected) text(`Expected: ${tc.expected}`, 10, { color: MUTED });
+    y += 6;
+    doc.setFillColor(253, 234, 234);
+    const boxTop = y;
+    y += 6;
+    text(why.label, 11, { bold: true, color: COL.failed, x: 8, width: W - 2 * M - 16 });
+    text(why.reason, 10, { x: 8, width: W - 2 * M - 16 });
+    text(`What to do: ${why.next}`, 9.5, { color: MUTED, x: 8, width: W - 2 * M - 16 });
+    y += 6;
+    doc.setDrawColor(214, 69, 69);
+    doc.roundedRect(M, boxTop, W - 2 * M, y - boxTop, 4, 4, 'S');
+    y += 10;
+    if (c.aiNote) text(`Likely cause (AI): ${c.aiNote}`, 9.5, { color: [43, 108, 176] });
+    text('Steps', 11, { bold: true });
+    c.steps.forEach((s, i) => text(`${s.ok ? '[ok]' : '[FAILED]'} ${i + 1}. ${s.title}`, 9.5, { bold: !s.ok, color: s.ok ? INK : COL.failed, x: 6 }));
+    const failIdx = c.steps.findIndex((s) => !s.ok);
+    const failShot = c.failureShot ?? (failIdx >= 0 ? c.steps[failIdx].shot : undefined);
+    const before = failIdx > 0 ? c.steps[failIdx - 1].shot : undefined;
+    y += 6;
+    if (failShot) image(failShot, 300, failIdx >= 0 ? `Screen at the failure (step ${failIdx + 1})` : 'Screen at the failure');
+    if (before) image(before, 200, `Step before it (step ${failIdx})`);
+    if (!failShot && !before) text('No screenshot was captured for this test.', 9, { color: MUTED });
     if (c.error) {
       y += 4;
-      doc.setFont('courier', 'normal');
-      text(c.error, 8.5, { color: [60, 60, 60] });
+      text('Error from the test', 8.5, { bold: true, color: MUTED });
+      text(c.error, 7.5, { color: MUTED, font: 'courier' });
     }
-    if (c.aiNote) {
-      y += 4;
-      text(`Likely cause (AI): ${c.aiNote}`, 10, { color: [43, 108, 176] });
-    }
-    if (c.failureShot) {
-      y += 6;
-      text('Screen at failure', 10, { bold: true });
-      image(c.failureShot, 330);
-    }
-    for (const [i, s] of c.steps.entries()) {
-      text(`${i + 1}. ${s.title} ${s.ok ? '(ok)' : '(failed)'}`, 10, { bold: !s.ok, color: s.ok ? undefined : colors.failed });
-      if (s.shot && !s.ok) image(s.shot, 260, 14);
+    if (run.htmlUrl) text(`Video and trace: ${run.htmlUrl}`, 8.5, { color: [43, 108, 176] });
+  }
+
+  // ---------- 4. Known bugs ----------
+  const allKnown = cases.filter((c) => c.knownBug);
+  if (allKnown.length) {
+    doc.addPage();
+    y = M;
+    section('Known bugs');
+    text('Tests that check the expected behaviour of a known site bug. While the bug is there they fail, as expected, and count as passed for the run.', 9.5, { color: MUTED });
+    y += 4;
+    for (const c of allKnown) {
+      const fixed = c.status === 'failed';
+      pill(fixed ? 'looks fixed' : 'still there', M, y + 1, fixed ? COL.passed : COL['known bug'], 7.5);
+      text(`${c.title}: ${c.knownBug}`, 9.5, { x: 72 });
+      y += 2;
     }
   }
 
-  // Appendix
-  doc.addPage();
-  y = M;
-  text('Run details', 14, { bold: true });
-  text(`Suite: ${run.suite} (grep ${run.grep}${run.grepInvert ? `, excluding ${run.grepInvert}` : ''})`, 10);
-  text(`Website: ${run.baseUrl || input.defaultBaseUrl} · environment: ${run.environment}`, 10);
-  if (res.commit) text(`Tests at commit: ${res.commit}`, 10);
-  if (run.htmlUrl) text(`GitHub run (HTML report, videos, traces): ${run.htmlUrl}`, 10, { color: [43, 108, 176] });
-
-  const pages = doc.getNumberOfPages();
-  for (let i = 1; i <= pages; i++) {
-    doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...muted);
-    doc.text(`QA Forge · ${ascii(projectName)} · ${ascii(run.suite)} · page ${i}/${pages}`, W / 2, H - 18, { align: 'center' });
+  // ---------- 5. Manual checks ----------
+  if (manual.length) {
+    section('Manual checks (not automated: tick them by hand)');
+    for (const m of manual) {
+      ensure(16);
+      doc.setDrawColor(...MUTED);
+      doc.rect(M + 2, y + 2, 9, 9);
+      text(`${m.id} ${m.title}`, 9.5, { x: 18 });
+    }
   }
-  return doc;
+
+  // ---------- 6. Run details ----------
+  section('Run details');
+  text(`Tests in this run (${(run.selected ?? cases).length}):`, 9.5, { bold: true });
+  for (const t of run.selected ?? cases.map((c) => ({ id: c.id, title: c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '') }))) text(`${t.id} ${t.title}`, 8.5, { x: 8, color: MUTED });
+  if (run.grepInvert) text(`Left out on purpose: tests tagged ${run.grepInvert.split('|').join(', ')} (production safety).`, 8.5, { color: MUTED });
+  if (run.htmlUrl) text(`GitHub run (HTML report, videos, traces): ${run.htmlUrl}`, 8.5, { color: [43, 108, 176] });
+  y += 6;
+  text('Status: passed = all checks passed · failed = a check failed · known bug = still failing as expected · flaky = passed on retry · skipped = not run · manual = a person checks it.', 8, { color: MUTED });
+  return finish();
+
+  function finish(): jsPDF {
+    const pages = doc.getNumberOfPages();
+    for (let i = 1; i <= pages; i++) {
+      doc.setPage(i);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      doc.setTextColor(...MUTED);
+      doc.text(`QA Forge · ${ascii(projectName)} · ${ascii(run.suite)} · page ${i}/${pages}`, W / 2, H - 18, { align: 'center' });
+    }
+    return doc;
+  }
 }

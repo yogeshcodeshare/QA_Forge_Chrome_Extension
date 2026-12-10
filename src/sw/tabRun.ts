@@ -182,7 +182,7 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
     status,
     durationMs: Date.now() - started,
     error: c.knownBug ? (failed ? undefined : `Known bug "${c.knownBug}" seems fixed: the test passed. Remove test.fail() from the spec.`) : error,
-    aiNote: c.knownBug ? `Known bug: ${c.knownBug}${failed ? ` (still failing as expected: ${error})` : ''}` : undefined,
+    ...(c.knownBug ? { knownBug: c.knownBug } : {}),
     steps,
     failureShot: failed && !c.knownBug ? steps.at(-1)?.shot : undefined,
   };
