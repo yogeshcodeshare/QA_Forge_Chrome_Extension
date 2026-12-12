@@ -51,6 +51,8 @@ export interface ProjectManifest {
   pages?: string[];
   features?: string[];
   createdBy?: string;
+  /** G9: named environments (see core/environments.ts). */
+  environments?: { name: string; baseUrl: string; production?: boolean; suites?: string[]; note?: string }[];
 }
 
 /** A project as the extension stores it locally (pointer to a repo + cached data). */

@@ -378,3 +378,39 @@ test('Healer → pull request (plan 1F): a failed local run is healed and the fi
   const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string }[] }).__sent.map((m) => m.type));
   expect(sent).toEqual(expect.arrayContaining(['agent', 'read-changes', 'stash-changes']));
 });
+
+test('Environments (G9): add staging in Settings, then choose it when running; production keeps its guards and allowed suites', async ({ panel, gh }) => {
+  // The team allows only sanity + smoke on production (set in the file, as a team would).
+  const file = JSON.parse(gh.repos['tester/Lego_QA_Forge'].files['qa-forge.project.json']);
+  file.environments = [{ name: 'production', baseUrl: 'https://lego.saudiblocks.com', production: true, suites: ['sanity', 'smoke'] }];
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  repo.files['qa-forge.project.json'] = JSON.stringify(file);
+  repo.commits.at(-1)!.files['qa-forge.project.json'] = repo.files['qa-forge.project.json']; // the fake reads files through commits
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: /Settings/ }).last().click();
+  const box = panel.getByLabel('Environments', { exact: true });
+  await expect(box).toContainText('🛡 production');
+  await box.getByLabel('Environment name').fill('staging');
+  await box.getByLabel('Environment address').fill('https://uat.saudiblocks.com');
+  await box.getByRole('button', { name: 'Save environment to GitHub' }).click();
+  await expect(box.getByRole('status')).toContainText('Saved "staging"');
+  await expect(box).toContainText('https://uat.saudiblocks.com');
+  const saved = JSON.parse(gh.repos['tester/Lego_QA_Forge'].files['qa-forge.project.json']);
+  expect(saved.environments).toEqual([file.environments[0], { name: 'staging', baseUrl: 'https://uat.saudiblocks.com', production: false }]);
+  await panel.screenshot({ path: 'test-results/shots/environments.png', fullPage: true });
+
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run regression' }).click();
+  const envs = panel.getByRole('group', { name: 'Environment' });
+  await expect(envs.getByRole('button')).toHaveText(['🛡 production', 'staging', 'Other address']); // the main website first (the default)
+  await envs.getByRole('button', { name: '🛡 production' }).click();
+  await expect(panel.getByRole('alert')).toContainText('"regression" is not allowed on production. Allowed there: sanity, smoke');
+  await envs.getByRole('button', { name: 'staging' }).click();
+  await expect(panel.getByText('test environment', { exact: true })).toBeVisible();
+  await expect(panel.getByText('Test environment: all tests in the suite run.')).toBeVisible();
+  await expect(panel.getByText(/staging · uat\.saudiblocks\.com/)).toBeVisible();
+  await panel.screenshot({ path: 'test-results/shots/run-environment.png', fullPage: true });
+});

@@ -44,6 +44,8 @@ export interface RunRecord {
   grepInvert: string;
   baseUrl: string;
   environment: 'production' | 'test';
+  /** G9: the named environment it ran on (staging, production, …). */
+  envName?: string;
   expectedCases: number;
   label: string;
   /** cloud = GitHub Actions; local = QA Forge Runner on this PC. */
@@ -117,17 +119,18 @@ export interface Selection {
 
 export const idsGrep = (ids: string[]): string => `\\b(${ids.map((i) => i.replace(/[^\w-]/g, '')).join('|')})\\b`;
 
-export function planSelection(cases: TestCase[], sel: Selection, baseUrl: string, allowDestructive = false): RunPlan {
+export function planSelection(cases: TestCase[], sel: Selection, baseUrl: string, allowDestructive = false, production?: boolean): RunPlan {
   const suites: SuitesFile = { suites: { [sel.name]: { description: 'selected test cases', grep: idsGrep(sel.ids) } } };
-  return { ...planRun(cases, suites, sel.name, baseUrl, allowDestructive), rawGrep: true };
+  return { ...planRun(cases, suites, sel.name, baseUrl, allowDestructive, production), rawGrep: true };
 }
 
 const tagsOf = (tc: TestCase): string[] => [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`];
 
-export function planRun(cases: TestCase[], suites: SuitesFile, suite: string, baseUrl: string, allowDestructive = false): RunPlan {
+/** `production`: what the project's environments say about this URL (G9); without it, guessed from the URL. */
+export function planRun(cases: TestCase[], suites: SuitesFile, suite: string, baseUrl: string, allowDestructive = false, production?: boolean): RunPlan {
   const def = suites.suites[suite];
   if (!def) throw new Error(`Unknown suite "${suite}"`);
-  const environment = environmentOf(baseUrl);
+  const environment = production === undefined ? environmentOf(baseUrl) : production ? 'production' : 'test';
   const inSuite = cases.filter((tc) => matchesGrep(tc, def.grep));
   const risky = (tc: TestCase): boolean => tagsOf(tc).some((t) => (allowDestructive ? t === '@payment' : t === '@payment' || t === '@destructive'));
   const excluded = environment === 'production' ? inSuite.filter(risky) : [];

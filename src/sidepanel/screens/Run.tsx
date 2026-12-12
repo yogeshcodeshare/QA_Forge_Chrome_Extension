@@ -6,6 +6,7 @@ import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
+import { environmentFor, environmentsOf, suiteBlocked } from '../../core/environments';
 import { explainFailure, shortError } from '../../core/failure';
 import { EVIDENCE_BRANCH, fileBug, openBugIssues, suggestVerdict, VERDICTS, verdictLabel, type Triage, type Verdict } from '../../core/triage';
 import { storage } from '../../shared/storage';
@@ -114,7 +115,12 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   const app = useApp();
   const p = app.active!;
   const d = app.data!;
-  const [target, setTarget] = useState(p.baseUrl);
+  // G9: named environments from qa-forge.project.json ("Other address" = type a URL).
+  const envs = useMemo(() => environmentsOf(d.manifest, p.baseUrl), [d.manifest, p.baseUrl]);
+  const [target, setTarget] = useState(envs[0]?.baseUrl ?? p.baseUrl);
+  const [other, setOther] = useState(false);
+  const env = other ? environmentFor(envs, target) : environmentFor(envs, target) ?? envs[0];
+  const blocked = sel ? null : suiteBlocked(env, suite);
   const [allowDestructive, setAllowDestructive] = useState(false);
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,7 +132,8 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: false, headed: true, useChrome: true });
   const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
-  const plan = useMemo(() => (sel ? planSelection(d.testCases, sel, target, allowDestructive) : planRun(d.testCases, d.suites, suite, target, allowDestructive)), [d, suite, sel, target, allowDestructive]);
+  const isProd = env?.production;
+  const plan = useMemo(() => (sel ? planSelection(d.testCases, sel, target, allowDestructive, isProd) : planRun(d.testCases, d.suites, suite, target, allowDestructive, isProd)), [d, suite, sel, target, allowDestructive, isProd]);
   const prod = plan.environment === 'production';
   // In this Chrome only the tests it can run itself are run.
   const runCount = mode === 'tab' ? (tabPlan?.runnable ?? []).filter((c) => plan.automated.some((t) => t.id === c.id)).length : plan.automated.length;
@@ -138,10 +145,10 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   }, [mode, tabPlan, app.gh, p, plan]);
   // Tests that would change real data: only these are affected by the "@destructive" option.
   const destructive = useMemo(() => {
-    const mk = (allow: boolean): RunPlan => (sel ? planSelection(d.testCases, sel, target, allow) : planRun(d.testCases, d.suites, suite, target, allow));
+    const mk = (allow: boolean): RunPlan => (sel ? planSelection(d.testCases, sel, target, allow, isProd) : planRun(d.testCases, d.suites, suite, target, allow, isProd));
     const withAllow = new Set(mk(true).excluded.map((t) => t.id));
     return mk(false).excluded.filter((t) => !withAllow.has(t.id));
-  }, [d, sel, suite, target]);
+  }, [d, sel, suite, target, isProd]);
 
   async function start(): Promise<void> {
     if (!app.gh) return;
@@ -156,6 +163,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       grepInvert: plan.grepInvert,
       baseUrl: target === p.baseUrl ? '' : target,
       environment: plan.environment,
+      envName: env?.name,
       expectedCases: plan.automated.length,
       label,
       mode,
@@ -216,7 +224,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
         )}
         <div className="row">
           <span className="muted" style={{ width: 96 }}>Website</span>
-          <b className="grow">{hostOf(target)}</b>
+          <b className="grow">{env ? `${env.name} · ` : ''}{hostOf(target)}</b>
           <span className={`pill ${prod ? 'bad' : 'ok'}`}>{prod ? 'production' : 'test environment'}</span>
         </div>
         <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>{mode === 'cloud' ? `GitHub Actions in ${p.id} (headless; video + trace kept for failures)` : mode === 'tab' ? 'This Chrome: a "QA Forge" tab group in its own window (keep working in your tabs; screenshots of every step)' : 'This PC, with the QA Forge Runner (you can watch the browser)'}</span></div>
@@ -230,10 +238,23 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       {mode === 'local' && <LocalSetup projectId={p.id} onReady={onLocalReady} />}
       {mode === 'tab' && <TabRunInfo plan={tabPlan} err={tabErr} automatedIds={plan.automated.map((t) => t.id)} />}
 
-      <label className="f">
-        Target URL (change to run against staging)
-        <input value={target} onChange={(e) => { setTarget(e.target.value); setOk(false); }} spellCheck={false} />
-      </label>
+      <div className="seg" role="group" aria-label="Environment">
+        {envs.map((e) => (
+          <button key={e.name} aria-pressed={!other && env?.name === e.name} onClick={() => { setOther(false); setTarget(e.baseUrl); setOk(false); setAllowDestructive(false); }}>
+            {e.production ? '🛡 ' : ''}{e.name}
+          </button>
+        ))}
+        <button aria-pressed={other} onClick={() => { setOther(true); setOk(false); }}>Other address</button>
+      </div>
+      {other && (
+        <label className="f">
+          Website address
+          <input value={target} onChange={(e) => { setTarget(e.target.value); setOk(false); }} spellCheck={false} aria-label="Website address" />
+        </label>
+      )}
+      {env?.note && <div className="muted">{env.note}</div>}
+      {envs.length < 2 && <div className="muted">Add staging or other environments in Settings → Environments.</div>}
+      {blocked && <div className="alert bad" role="alert">{blocked}</div>}
 
       {prod ? (
         <div className="alert warn">
@@ -257,7 +278,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row">
         <button className="btn grow" onClick={onCancel}>Cancel</button>
-        <button className="btn primary grow" disabled={!ok || busy || !plan.automated.length || (mode === 'local' && !local.ok) || (mode === 'tab' && !tabPlan?.runnable.some((c) => plan.automated.some((t) => t.id === c.id)))} onClick={() => void start()}>
+        <button className="btn primary grow" disabled={!ok || busy || !!blocked || !plan.automated.length || (mode === 'local' && !local.ok) || (mode === 'tab' && !tabPlan?.runnable.some((c) => plan.automated.some((t) => t.id === c.id)))} onClick={() => void start()}>
           {busy ? <span className="spin" /> : '▶ Start run'}
         </button>
       </div>
@@ -354,7 +375,7 @@ function RunView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpe
         <StatusPill r={r} />
       </div>
       <div className="muted">
-        {new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || p.baseUrl)} ({r.environment}) · {r.mode === 'local' ? 'this PC' : r.mode === 'tab' ? 'this Chrome' : 'GitHub Actions'}
+        {new Date(r.startedAt).toLocaleString()} · {r.envName ? `${r.envName} · ` : ''}{hostOf(r.baseUrl || p.baseUrl)} ({r.environment}) · {r.mode === 'local' ? 'this PC' : r.mode === 'tab' ? 'this Chrome' : 'GitHub Actions'}
         {r.htmlUrl && <> · <a href={r.htmlUrl} target="_blank" rel="noreferrer">open on GitHub</a></>}
       </div>
 
