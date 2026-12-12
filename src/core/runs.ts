@@ -1,4 +1,5 @@
 import type { Triage } from './triage';
+import { browsersParam, cleanBrowsers, type BrowserKey } from './browsers';
 import { unzipSync, strFromU8 } from 'fflate';
 import type { GhJob, GhRun, GitHubClient } from './github';
 import { matchesGrep } from './library';
@@ -56,6 +57,8 @@ export interface RunRecord {
   rawGrep?: boolean;
   /** Local runs: how it ran, so "Run again" does the same. */
   localOpts?: { headed: boolean; useChrome: boolean };
+  /** G11: the browsers chosen (none = Desktop Chrome). */
+  browsers?: string[];
   /** Things the runner told us (e.g. videos off because ffmpeg is missing). */
   notices?: string[];
   /** The tests chosen for this run (names for the report, instead of the raw grep). */
@@ -109,6 +112,8 @@ export interface RunPlan {
   excluded: TestCase[];
   /** A selection (not a suite in suites.json): the workflow gets the grep directly. */
   rawGrep?: boolean;
+  /** G11: browsers to run in (none = the project's default: Desktop Chrome). */
+  browsers: BrowserKey[];
 }
 
 /** A run of chosen test cases (e.g. the cases just saved, or one feature from the Library). */
@@ -145,6 +150,7 @@ export function planRun(cases: TestCase[], suites: SuitesFile, suite: string, ba
     automated: runnable.filter((t) => t.automation === 'automated'),
     manual: runnable.filter((t) => t.automation !== 'automated'),
     excluded,
+    browsers: cleanBrowsers(def.browsers),
   };
 }
 
@@ -161,6 +167,8 @@ export async function startRun(gh: GitHubClient, p: Project, plan: RunPlan, labe
     grep_invert: plan.grepInvert,
     base_url: plan.baseUrl === '' ? '' : plan.baseUrl,
     run_label: label,
+    // Only when chosen: a project workflow older than G11 has no "browsers" input and GitHub refuses unknown inputs.
+    ...(browsersParam(plan.browsers) ? { browsers: browsersParam(plan.browsers) } : {}),
   });
 }
 

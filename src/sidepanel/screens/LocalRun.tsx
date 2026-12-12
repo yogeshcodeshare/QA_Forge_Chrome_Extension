@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { browsersParam, cleanBrowsers } from '../../core/browsers';
+import { SETUP } from '../../core/failure';
 import { applyEvent, healTarget, LocalRunner, type ChangedFile, type LiveTest, type LocalChanges, type RunnerEvent } from '../../core/local';
 import { openHealPr, type HealPrResult } from '../../core/healPr';
 import { verdictFromHealer, verdictLabel, type Verdict } from '../../core/triage';
@@ -55,7 +57,8 @@ export function useSession(): Session | null {
 
 /** Runner status + project folder, shown in the permission screen when "On this PC" is chosen. */
 /** Failures that come from this PC's setup (missing Playwright downloads), not from the tests or the site. */
-export const SETUP_ERROR = /Executable doesn't exist|requires ffmpeg|playwright install|browserType\.launch|Failed to launch|side-by-side configuration/i;
+// One list of "couldn't start the browser" errors, shared with the failure explanations.
+export const SETUP_ERROR = SETUP;
 
 export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }) => void }) {
   const env = useLocalEnv(projectId);
@@ -148,7 +151,7 @@ export async function startLocal(rec: RunRecord, plan: RunPlan, opts: { path: st
   session = { runId: rec.id, projectPath: opts.path, tests: [], total: 0, log: [], done: false };
   emit();
   await db.putRun({ ...rec, mode: 'local', status: 'in_progress', phase: 'Starting the browser', localOpts: { headed: opts.headed, useChrome: !!opts.useChrome } });
-  runner.run({ projectPath: opts.path, grep: plan.grep, grepInvert: plan.grepInvert || undefined, baseUrl: rec.baseUrl || undefined, headed: opts.headed, pull: opts.pull, useChrome: opts.useChrome }, (e: RunnerEvent) => void onEvent(rec.id, e));
+  runner.run({ projectPath: opts.path, grep: plan.grep, grepInvert: plan.grepInvert || undefined, baseUrl: rec.baseUrl || undefined, headed: opts.headed, pull: opts.pull, useChrome: opts.useChrome, browsers: browsersParam(cleanBrowsers(rec.browsers)) || undefined }, (e: RunnerEvent) => void onEvent(rec.id, e));
 }
 
 async function onEvent(runId: string, e: RunnerEvent): Promise<void> {

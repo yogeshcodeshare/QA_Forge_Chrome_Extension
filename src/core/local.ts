@@ -124,7 +124,7 @@ export class LocalRunner {
   }
 
   /** Start a run; `onEvent` receives progress until `done` (or an error/disconnect). */
-  run(opts: { projectPath: string; grep: string; grepInvert?: string; baseUrl?: string; headed: boolean; pull: boolean; useChrome?: boolean }, onEvent: (e: RunnerEvent) => void): void {
+  run(opts: { projectPath: string; grep: string; grepInvert?: string; baseUrl?: string; headed: boolean; pull: boolean; useChrome?: boolean; browsers?: string }, onEvent: (e: RunnerEvent) => void): void {
     const port = this.connect();
     const on = (m: Record<string, unknown>): void => {
       if (m.type === '__disconnected__') {

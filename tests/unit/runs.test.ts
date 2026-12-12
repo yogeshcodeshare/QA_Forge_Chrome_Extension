@@ -69,7 +69,7 @@ describe('dispatch → find → phase', () => {
   it('dispatches with a label and finds the run by its name', async () => {
     const state = newState(lego as Record<string, string>);
     const gh = new GitHubClient(state.token, fakeFetch(state));
-    const plan = { suite: 'smoke', grep: '@smoke', grepInvert: PROD_EXCLUDE, baseUrl: '', environment: 'production' as const, automated: [], manual: [], excluded: [] };
+    const plan = { suite: 'smoke', grep: '@smoke', grepInvert: PROD_EXCLUDE, baseUrl: '', environment: 'production' as const, automated: [], manual: [], excluded: [], browsers: [] };
     const since = Date.now();
     await startRun(gh, project, plan, 'QA Forge · smoke · x1');
     expect(state.dispatches?.[0]).toMatchObject({ ref: 'main', inputs: { suite: 'smoke', grep_invert: PROD_EXCLUDE, run_label: 'QA Forge · smoke · x1' } });

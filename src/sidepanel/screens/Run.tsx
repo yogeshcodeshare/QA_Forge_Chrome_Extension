@@ -7,6 +7,7 @@ import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, st
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
 import { environmentFor, environmentsOf, suiteBlocked } from '../../core/environments';
+import { BROWSERS, browserLabel, browsersLabel, cleanBrowsers, type BrowserKey } from '../../core/browsers';
 import { explainFailure, shortError } from '../../core/failure';
 import { EVIDENCE_BRANCH, fileBug, openBugIssues, suggestVerdict, VERDICTS, verdictLabel, type Triage, type Verdict } from '../../core/triage';
 import { storage } from '../../shared/storage';
@@ -122,6 +123,11 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   const env = other ? environmentFor(envs, target) : environmentFor(envs, target) ?? envs[0];
   const blocked = sel ? null : suiteBlocked(env, suite);
   const [allowDestructive, setAllowDestructive] = useState(false);
+  // G11: browsers, starting from the suite's own (suites.json "browsers"), else Desktop Chrome.
+  const [browsers, setBrowsers] = useState<BrowserKey[]>(() => {
+    const own = sel ? [] : cleanBrowsers(d.suites.suites[suite]?.browsers);
+    return own.length ? own : ['chromium'];
+  });
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -137,6 +143,8 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   const prod = plan.environment === 'production';
   // In this Chrome only the tests it can run itself are run.
   const runCount = mode === 'tab' ? (tabPlan?.runnable ?? []).filter((c) => plan.automated.some((t) => t.id === c.id)).length : plan.automated.length;
+  // In this Chrome, everything runs in this desktop Chrome.
+  const runBrowsers: BrowserKey[] = mode === 'tab' ? ['chromium'] : browsers;
 
   useEffect(() => {
     if (mode !== 'tab' || tabPlan || !app.gh) return;
@@ -164,7 +172,9 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       baseUrl: target === p.baseUrl ? '' : target,
       environment: plan.environment,
       envName: env?.name,
-      expectedCases: plan.automated.length,
+      browsers: runBrowsers,
+      // One result per test per browser.
+      expectedCases: plan.automated.length * Math.max(1, runBrowsers.length),
       label,
       mode,
       rawGrep: !!plan.rawGrep,
@@ -190,7 +200,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
     }
     if (mode === 'local') {
       try {
-        await startLocal(rec, plan, local);
+        await startLocal(rec, { ...plan, browsers: runBrowsers }, local);
         onStarted(rec.id);
       } catch (e) {
         setErr((e as Error).message);
@@ -199,13 +209,15 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       return;
     }
     try {
-      await startRun(app.gh, p, { ...plan, baseUrl: rec.baseUrl }, label);
+      await startRun(app.gh, p, { ...plan, baseUrl: rec.baseUrl, browsers: runBrowsers }, label);
       await db.putRun(rec);
       onStarted(rec.id);
     } catch (e) {
       const m = (e as Error).message;
       setErr(
-        e instanceof GitHubError && (e.status === 403 || e.status === 404)
+        e instanceof GitHubError && e.status === 422 && /unexpected inputs/i.test(m)
+          ? `This project's workflow is older than QA Forge's browser choice. Copy .github/workflows/playwright.yml from the QA Forge template into ${p.id}, or run in Desktop Chrome only.`
+          : e instanceof GitHubError && (e.status === 403 || e.status === 404)
           ? `GitHub refused to start the workflow (${e.status}). Check the token has Actions: read & write, and that .github/workflows/playwright.yml exists on ${p.defaultBranch}.`
           : m,
       );
@@ -227,6 +239,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
           <b className="grow">{env ? `${env.name} · ` : ''}{hostOf(target)}</b>
           <span className={`pill ${prod ? 'bad' : 'ok'}`}>{prod ? 'production' : 'test environment'}</span>
         </div>
+        <div className="row"><span className="muted" style={{ width: 96 }}>Browsers</span><span>{browsersLabel(runBrowsers)}</span></div>
         <div className="row"><span className="muted" style={{ width: 96 }}>Where</span><span>{mode === 'cloud' ? `GitHub Actions in ${p.id} (headless; video + trace kept for failures)` : mode === 'tab' ? 'This Chrome: a "QA Forge" tab group in its own window (keep working in your tabs; screenshots of every step)' : 'This PC, with the QA Forge Runner (you can watch the browser)'}</span></div>
       </div>
 
@@ -235,6 +248,21 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
         <button aria-pressed={mode === 'local'} onClick={() => setMode('local')}>🖥 On this PC (watch)</button>
         <button aria-pressed={mode === 'tab'} onClick={() => setMode('tab')}>🧩 In this Chrome</button>
       </div>
+      {mode === 'tab' ? (
+        <div className="muted">In this Chrome, tests run in this desktop Chrome. For phones, Safari or Firefox, run on GitHub Actions or on this PC.</div>
+      ) : (
+        <div className="stack" role="group" aria-label="Browsers">
+          <span className="muted">Browsers</span>
+          <div className="chips">
+            {BROWSERS.map((b) => (
+              <label key={b.key} className="chk chip">
+                <input type="checkbox" checked={browsers.includes(b.key)} onChange={(e) => { const next = cleanBrowsers(e.target.checked ? [...browsers, b.key] : browsers.filter((x) => x !== b.key)); setBrowsers(next.length ? next : ['chromium']); setOk(false); }} /> {b.label}
+              </label>
+            ))}
+          </div>
+          {browsers.length > 1 && <div className="muted">Each test runs in all {browsers.length} browsers ({plan.automated.length * browsers.length} results).</div>}
+        </div>
+      )}
       {mode === 'local' && <LocalSetup projectId={p.id} onReady={onLocalReady} />}
       {mode === 'tab' && <TabRunInfo plan={tabPlan} err={tabErr} automatedIds={plan.automated.map((t) => t.id)} />}
 
@@ -273,7 +301,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
 
       <label className="chk">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
-        I confirm running {runCount} test{runCount === 1 ? '' : 's'} against {hostOf(target)}
+        I confirm running {runCount} test{runCount === 1 ? '' : 's'}{runBrowsers.length > 1 ? ` in ${runBrowsers.length} browsers` : ''} against {hostOf(target)}
       </label>
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row">
@@ -416,7 +444,10 @@ function Results({ r }: { r: RunRecord }) {
   const res = r.results!;
   const t = res.totals;
   const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
-  const [open, setOpen] = useState<string | null>(res.cases.find((c) => c.status === 'failed')?.title ?? null);
+  const firstFail = res.cases.find((c) => c.status === 'failed');
+  const [open, setOpen] = useState<string | null>(firstFail ? `${firstFail.title}|${firstFail.project}` : null);
+  // G11: more than one browser in this run → each row says which.
+  const manyBrowsers = new Set(res.cases.map((c) => c.project)).size > 1;
   // Plan 1G: the tester's verdicts (and bug issues) are stored on the run's cases.
   const [cases, setCases] = useState(res.cases);
   const [issues, setIssues] = useState<Map<string, { number: number; url: string }>>(new Map());
@@ -477,7 +508,7 @@ function Results({ r }: { r: RunRecord }) {
 
       <div className="list" aria-label="Results">
         {cases.map((c) => (
-          <CaseRow key={`${c.title}-${c.project}`} c={c} open={open === c.title} onToggle={() => setOpen(open === c.title ? null : c.title)}
+          <CaseRow key={`${c.title}-${c.project}`} c={c} many={manyBrowsers} open={open === `${c.title}|${c.project}`} onToggle={() => setOpen(open === `${c.title}|${c.project}` ? null : `${c.title}|${c.project}`)}
             issue={c.triage?.issue ?? issues.get(c.id)} canFile={canFile} onTriage={(t) => void setTriage(c, t)} onDraftBug={() => draftBug(c)} />
         ))}
       </div>
@@ -485,7 +516,11 @@ function Results({ r }: { r: RunRecord }) {
       {t.failed > 0 && (setupOnly ? (
         <div className="alert warn stack" role="note" aria-label="Setup problem">
           <b>This is a setup problem on this PC, not a test problem.</b>
-          <div>Every failure says Playwright couldn't start its browser or video recorder, so no test step ran and the healer can't help. Open <b>Run → 🖥 On this PC</b>: tick <b>Use my installed Google Chrome</b> and press <b>Install browser tools</b>, then <b>↻ Run again</b>.</div>
+          {failedCases.some((c) => /webkit|safari|firefox/i.test(c.project)) ? (
+            <div>Safari or Firefox could not start on this PC (Windows or company policy may block Playwright's own browsers), so no test step ran and the healer can't help. Run those browsers on <b>☁ GitHub Actions</b> instead.</div>
+          ) : (
+            <div>Every failure says Playwright couldn't start its browser or video recorder, so no test step ran and the healer can't help. Open <b>Run → 🖥 On this PC</b>: tick <b>Use my installed Google Chrome</b> and press <b>Install browser tools</b>, then <b>↻ Run again</b>.</div>
+          )}
         </div>
       ) : (
         <HealPanel projectId={r.projectId} failedTitles={res.cases.filter((c) => c.status === 'failed').map((c) => c.title)} onVerdict={healerSaid} />
@@ -507,6 +542,7 @@ function LocalReport({ projectId }: { projectId: string }) {
 
 interface CaseRowProps {
   c: CaseResult;
+  many?: boolean;
   open: boolean;
   onToggle: () => void;
   issue?: { number: number; url: string };
@@ -515,7 +551,7 @@ interface CaseRowProps {
   onDraftBug?: () => Promise<{ number: number; created: boolean }>;
 }
 
-function CaseRow({ c, open, onToggle, issue, canFile, onTriage, onDraftBug }: CaseRowProps) {
+function CaseRow({ c, many, open, onToggle, issue, canFile, onTriage, onDraftBug }: CaseRowProps) {
   const known = !!c.knownBug && c.status === 'passed';
   const icon = known ? '🐞' : { passed: '✓', failed: '✗', flaky: '≈', skipped: '⏭' }[c.status];
   const cls = known ? 'warn' : { passed: 'ok', failed: 'bad', flaky: 'warn', skipped: '' }[c.status];
@@ -526,6 +562,7 @@ function CaseRow({ c, open, onToggle, issue, canFile, onTriage, onDraftBug }: Ca
         <span className={`pill ${cls}`}>{icon}</span>
         <div className="t">
           <b>{c.title}</b>
+          {many && <small className="muted">{browserLabel(c.project)}</small>}
           <small>{known ? `known bug: ${c.knownBug} (still failing, as expected)` : c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
           {why && <small className="warntext">{c.triage?.by === 'tester' || c.triage?.by === 'healer' ? verdictLabel(c.triage.verdict) : why.label}{issue ? ` · bug #${issue.number}` : ''}</small>}
           {known && issue && <small className="muted">bug #{issue.number}</small>}
@@ -585,8 +622,8 @@ function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void })
     setBusy(true);
     setErr(null);
     try {
-      const plan = { suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, automated: [], manual: [], excluded: [], rawGrep: r.rawGrep } as RunPlan;
-      const rec: RunRecord = { id: `run_${Date.now().toString(36)}`, projectId: r.projectId, suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, expectedCases: r.expectedCases, label: newLabel(r.suite), mode: r.mode, rawGrep: r.rawGrep, status: 'starting', startedAt: Date.now() };
+      const plan = { suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, automated: [], manual: [], excluded: [], rawGrep: r.rawGrep, browsers: cleanBrowsers(r.browsers) } as RunPlan;
+      const rec: RunRecord = { id: `run_${Date.now().toString(36)}`, projectId: r.projectId, suite: r.suite, grep: r.grep, grepInvert: r.grepInvert, baseUrl: r.baseUrl, environment: r.environment, expectedCases: r.expectedCases, label: newLabel(r.suite), mode: r.mode, rawGrep: r.rawGrep, browsers: r.browsers, envName: r.envName, status: 'starting', startedAt: Date.now() };
       if (r.mode === 'tab') {
         const tabRec: RunRecord = { ...rec, tabCases: r.tabCases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
         await db.putRun(tabRec);

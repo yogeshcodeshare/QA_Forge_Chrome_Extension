@@ -17,7 +17,18 @@ export function browsersDir() {
   return path.join(homedir(), '.cache', 'ms-playwright');
 }
 
-const FOLDER = { chromium: 'chromium', 'chromium-headless-shell': 'chromium_headless_shell', ffmpeg: 'ffmpeg' };
+const FOLDER = { chromium: 'chromium', 'chromium-headless-shell': 'chromium_headless_shell', ffmpeg: 'ffmpeg', webkit: 'webkit', firefox: 'firefox' };
+
+/** G11: browser names (Playwright projects in the template) and the Playwright download each needs. */
+export const BROWSER_ENGINE = { chromium: 'chromium', 'mobile-chrome': 'chromium', webkit: 'webkit', 'mobile-safari': 'webkit', firefox: 'firefox' };
+
+/** "webkit,mobile-safari" → { list: ['webkit','mobile-safari'], engines: ['webkit'] }; unknown names → error. */
+export function parseBrowsers(value) {
+  const list = [...new Set(String(value ?? '').split(',').map((b) => b.trim()).filter(Boolean))];
+  const bad = list.filter((b) => !BROWSER_ENGINE[b]);
+  if (bad.length) return { error: `Unknown browser: ${bad.join(', ')}. Use: ${Object.keys(BROWSER_ENGINE).join(', ')}` };
+  return { list, engines: [...new Set((list.length ? list : ['chromium']).map((b) => BROWSER_ENGINE[b]))] };
+}
 
 /** { ffmpeg: {revision, installed}, chromium: {...}, 'chromium-headless-shell': {...} } for this project's Playwright. */
 export function playwrightTools(projectDir, dir = browsersDir()) {

@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { browserLabel, browsersLabel } from './browsers';
 import { explainFailure, shortError } from './failure';
 import { verdictLabel } from './triage';
 import { ascii } from './pdf';
@@ -140,6 +141,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   const facts: [string, string][] = [
     ['Website', `${run.baseUrl || input.defaultBaseUrl} (${run.environment === 'production' ? 'production' : 'test environment'})`],
     ['Where', whereText(run)],
+    ...(run.browsers?.length ? ([['Browsers', browsersLabel(run.browsers)]] as [string, string][]) : []),
     ['When', `${new Date(run.startedAt).toLocaleString()}${run.finishedAt ? ` · took ${took(run.finishedAt - run.startedAt)}` : ''}`],
     ...(run.by ? ([['Started by', run.by]] as [string, string][]) : []),
     ...(res?.commit ? ([['Tests at commit', res.commit.slice(0, 7)]] as [string, string][]) : []),
@@ -206,9 +208,10 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     y += 18;
   };
   header();
+  const manyBrowsers = new Set(cases.map((c) => c.project)).size > 1;
   for (const c of cases) {
     const tc = tcs.get(c.id);
-    const title = doc.splitTextToSize(ascii(c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '')), cols[2] - cols[1] - 8) as string[];
+    const title = doc.splitTextToSize(ascii(c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '') + (manyBrowsers ? ` (${browserLabel(c.project)})` : '')), cols[2] - cols[1] - 8) as string[];
     const h = Math.max(16, title.length * 10.5 + 5);
     if (y + h > H - M) {
       doc.addPage();
@@ -242,6 +245,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     pill('FAILED', M, y, COL.failed, 9);
     y += 20;
     text(c.title, 15, { bold: true });
+    if (new Set(cases.map((x) => x.project)).size > 1) text(browserLabel(c.project), 10, { color: MUTED });
     if (tc?.expected) text(`Expected: ${tc.expected}`, 10, { color: MUTED });
     y += 6;
     doc.setFillColor(253, 234, 234);

@@ -24,7 +24,7 @@ describe('Setup first (plan 1A)', () => {
   });
 
   it('everything set up: all required done, every capability works', () => {
-    const all: SetupFacts = { ...fresh, runner: { connected: true, version: '0.11.0', git: true, chrome: true, claude: true }, folder: { ok: true, path: 'C:\\work\\p' }, ffmpeg: true, site: { project: true, allSites: true }, ai: true };
+    const all: SetupFacts = { ...fresh, runner: { connected: true, version: '0.12.0', git: true, chrome: true, claude: true }, folder: { ok: true, path: 'C:\\work\\p' }, ffmpeg: true, site: { project: true, allSites: true }, ai: true };
     expect(missingRequired(setupSteps(all))).toEqual([]);
     expect(capabilities(all).every((c) => c.ok)).toBe(true);
   });
@@ -35,7 +35,7 @@ describe('Setup first (plan 1A)', () => {
   });
 
   it('missing ffmpeg is a step to do, but runs still work (without videos)', () => {
-    const f = { ...fresh, runner: { connected: true, version: '0.11.0' }, folder: { ok: true }, ffmpeg: false };
+    const f = { ...fresh, runner: { connected: true, version: '0.12.0' }, folder: { ok: true }, ffmpeg: false };
     expect(setupSteps(f)[3]).toMatchObject({ done: false, status: 'Video recorder (ffmpeg) missing: tests run without videos' });
     expect(capabilities(f).find((c) => c.label === 'Run on this PC and watch')?.ok).toBe(true);
   });

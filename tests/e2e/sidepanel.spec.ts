@@ -414,3 +414,52 @@ test('Environments (G9): add staging in Settings, then choose it when running; p
   await expect(panel.getByText(/staging · uat\.saudiblocks\.com/)).toBeVisible();
   await panel.screenshot({ path: 'test-results/shots/run-environment.png', fullPage: true });
 });
+
+test('Browsers (G11): the mobile suite runs on phones; the tester adds Safari; results say which browser', async ({ panel, gh }) => {
+  const { unzipSync, zipSync, strFromU8, strToU8 } = await import('fflate');
+  // The suite as in the template: sanity on Mobile Chrome + Mobile Safari.
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const suites = JSON.parse(repo.files['suites.json']);
+  suites.suites['mobile-sanity'] = { description: 'Sanity on phones', grep: '@smoke', browsers: ['mobile-chrome', 'mobile-safari'] };
+  repo.files['suites.json'] = repo.commits.at(-1)!.files['suites.json'] = JSON.stringify(suites);
+  // The run's results: the real LEGO artifact, each test once per browser.
+  const zip = unzipSync(new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip'))));
+  const results = JSON.parse(strFromU8(zip['results/results.json']));
+  const perBrowser = (s: { specs?: { tests: { projectName: string }[] }[]; suites?: unknown[] }): void => {
+    for (const sp of s.specs ?? []) sp.tests = ['mobile-chrome', 'webkit', 'mobile-safari'].flatMap((b) => sp.tests.map((t) => ({ ...t, projectName: b })));
+    (s.suites as never[] | undefined)?.forEach(perBrowser);
+  };
+  results.suites.forEach(perBrowser);
+  zip['results/results.json'] = strToU8(JSON.stringify(results));
+  gh.artifactZip = zipSync(zip);
+  await panel.evaluate(() => localStorage.setItem('qfPollMs', '200'));
+
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run mobile-sanity' }).click();
+  const browsers = panel.getByRole('group', { name: 'Browsers' });
+  await expect(browsers.getByLabel('Mobile Chrome (Pixel 7)')).toBeChecked();
+  await expect(browsers.getByLabel('Mobile Safari (iPhone 14)')).toBeChecked();
+  await expect(browsers.getByLabel('Desktop Chrome')).not.toBeChecked();
+  await browsers.getByLabel('Desktop Safari').check();
+  await expect(panel.getByText('Mobile Chrome (Pixel 7), Desktop Safari, Mobile Safari (iPhone 14)')).toBeVisible();
+  await expect(browsers).toContainText(/Each test runs in all 3 browsers/);
+  await panel.screenshot({ path: 'test-results/shots/run-browsers.png', fullPage: true });
+  // In this Chrome there is no browser choice.
+  await panel.getByRole('button', { name: '🧩 In this Chrome' }).click();
+  await expect(panel.getByText(/In this Chrome, tests run in this desktop Chrome/)).toBeVisible();
+  await panel.getByRole('button', { name: '☁ GitHub Actions' }).click();
+
+  await panel.getByLabel(/I confirm running \d+ tests? in 3 browsers against lego\.saudiblocks\.com/).check();
+  await panel.getByRole('button', { name: '▶ Start run' }).click();
+  await expect.poll(() => gh.dispatches?.[0]?.inputs.browsers).toBe('mobile-chrome,webkit,mobile-safari');
+  await expect(panel.getByText('6/6 passed')).toBeVisible({ timeout: 20_000 });
+  const rows = panel.getByTestId('result-row');
+  await expect(rows).toHaveCount(6);
+  await expect(rows.filter({ hasText: 'Mobile Safari (iPhone 14)' })).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'Desktop Safari' })).toHaveCount(2);
+  await panel.screenshot({ path: 'test-results/shots/results-browsers.png', fullPage: true });
+});

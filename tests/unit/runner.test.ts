@@ -63,7 +63,7 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.11.0', git: true });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.12.0', git: true });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });
@@ -92,6 +92,24 @@ describe('runner: host process', () => {
       s.close();
     },
     180_000,
+  );
+
+  it.runIf(!!process.env.QA_FORGE_RUNNER_PROJECT)(
+    'G11: runs the same test in Safari and on an iPhone',
+    async () => {
+      const s = session();
+      s.send({ type: 'run', projectPath: process.env.QA_FORGE_RUNNER_PROJECT, grep: '\\b(TC-HOME-001)\\b', headed: false, browsers: 'webkit,mobile-safari' });
+      const done = await s.next((m) => m.type === 'done', 240_000);
+      expect(done.code).toBe(0);
+      const ends = s.all.filter((m) => m.type === 'event' && m.ev === 'testEnd');
+      expect(ends).toHaveLength(2);
+      const projects = JSON.stringify(done.results).match(/"projectName":"[a-z-]+"/g) ?? [];
+      expect(new Set(projects)).toEqual(new Set(['"projectName":"webkit"', '"projectName":"mobile-safari"']));
+      s.send({ type: 'run', projectPath: process.env.QA_FORGE_RUNNER_PROJECT, grep: 'x', browsers: 'opera' });
+      expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: expect.stringMatching(/^Unknown browser: opera/) });
+      s.close();
+    },
+    300_000,
   );
 });
 
@@ -134,7 +152,17 @@ describe('runner: setting up a PC (browser tools, folder, clone)', () => {
     fs.writeFileSync(path.join(proj, 'node_modules', 'playwright-core', 'browsers.json'), JSON.stringify({ browsers: [{ name: 'chromium', revision: '1255' }, { name: 'ffmpeg', revision: '1013' }, { name: 'webkit', revision: '1' }] }));
     fs.mkdirSync(path.join(pw, 'chromium-1255'));
     // Like the tester's PC: Chrome-for-testing present, ffmpeg missing → every test failed "requires ffmpeg".
-    expect(playwrightTools(proj, pw)).toEqual({ chromium: { revision: '1255', installed: true }, ffmpeg: { revision: '1013', installed: false } });
+    expect(playwrightTools(proj, pw)).toEqual({ chromium: { revision: '1255', installed: true }, ffmpeg: { revision: '1013', installed: false }, webkit: { revision: '1', installed: false } });
+  });
+
+  it('G11: reads the chosen browsers and the downloads they need', async () => {
+    // @ts-expect-error plain JS module
+    const { parseBrowsers } = await import('../../runner/setup.mjs');
+    expect(parseBrowsers('')).toEqual({ list: [], engines: ['chromium'] });
+    expect(parseBrowsers(undefined)).toEqual({ list: [], engines: ['chromium'] });
+    expect(parseBrowsers('webkit, mobile-safari,webkit')).toEqual({ list: ['webkit', 'mobile-safari'], engines: ['webkit'] });
+    expect(parseBrowsers('mobile-chrome,firefox')).toEqual({ list: ['mobile-chrome', 'firefox'], engines: ['chromium', 'firefox'] });
+    expect(parseBrowsers('chromium;rm -rf').error).toMatch(/^Unknown browser: chromium;rm -rf/);
   });
 
   it('clones with fixed commands only and rejects odd repo names', async () => {

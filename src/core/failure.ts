@@ -1,3 +1,4 @@
+import { browserLabel } from './browsers';
 import type { CaseResult } from './runs';
 
 /**
@@ -27,7 +28,7 @@ const LABELS: Record<FailureCategory, string> = {
   other: 'Failed',
 };
 
-const SETUP = /Executable doesn't exist|requires ffmpeg|playwright install|browserType\.launch|Failed to launch|side-by-side configuration/i;
+export const SETUP = /Executable doesn't exist|requires ffmpeg|playwright install|browserType\.launch|Failed to launch|side-by-side configuration|spawn (UNKNOWN|EACCES|EPERM)/i;
 
 const last = (re: RegExp, s: string): string | undefined => [...s.matchAll(re)].at(-1)?.[1];
 
@@ -52,11 +53,13 @@ export function shortError(e: string): string {
   return e.replace(/\u001b\[[0-9;]*m/g, '').split(/\n\s*Call log:/)[0].replace(/\n{2,}/g, '\n').trim();
 }
 
-export function explainFailure(c: Pick<CaseResult, 'error' | 'knownBug' | 'status'>): FailureExplained {
+export function explainFailure(c: Pick<CaseResult, 'error' | 'knownBug' | 'status'> & { project?: string }): FailureExplained {
   const e = (c.error ?? '').replace(/\u001b\[[0-9;]*m/g, '');
   const mk = (category: FailureCategory, reason: string, next: string): FailureExplained => ({ category, label: LABELS[category], reason, next });
 
   if (c.knownBug && c.status === 'failed') return mk('fixed', `The known bug "${c.knownBug}" did not happen: the test passed.`, 'Check the site by hand; if it is really fixed, remove test.fail() from the spec (or ask the healer).');
+  // G11: Safari / Firefox are Playwright's own builds; some PCs (company policy, unsigned programs) don't let them start.
+  if (SETUP.test(e) && /webkit|safari|firefox/i.test(c.project ?? '')) return mk('setup', `${browserLabel(c.project ?? '')} could not start on this PC, so no test step ran.`, 'Run this browser on GitHub Actions instead (it works there), or ask IT whether Playwright\'s browsers may run on this PC.');
   if (SETUP.test(e)) return mk('setup', 'Playwright could not start its browser or video recorder, so no test step ran.', 'Run → On this PC: tick "Use my installed Google Chrome" and press "Install browser tools", then Run again.');
   if (/net::ERR|ERR_NAME_NOT_RESOLVED|ECONNREFUSED|navigation timeout|Navigation failed|page\.goto: Timeout/i.test(e)) return mk('network', 'The website did not load (network error or the site was down).', 'Open the site in Chrome; if it loads, run again.');
 

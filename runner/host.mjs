@@ -12,7 +12,8 @@
  * Protocol (Chrome Native Messaging: 4-byte little-endian length + UTF-8 JSON, both directions):
  *   → {type:'hello'}                                   ← {type:'hello', version, node, platform}
  *   → {type:'check', projectPath}                      ← {type:'check', ok, reason?, branch?, commit?, dirty?}
- *   → {type:'run', projectPath, grep, grepInvert?, baseUrl?, headed?, pull?}
+ *   → {type:'run', projectPath, grep, grepInvert?, baseUrl?, headed?, pull?, useChrome?, browsers?}
+ *     browsers: "webkit,mobile-safari" (G11); Playwright's WebKit / Firefox are downloaded once when missing
  *        ← {type:'log', text} … ← {type:'event', ev:'begin'|'testBegin'|'step'|'testEnd'|'end', …} … ← {type:'done', code, results}
  *   → {type:'stop'}                                    ← {type:'stopped'}
  *   → {type:'open-report', projectPath}                ← {type:'opened'}
@@ -34,9 +35,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
-import { REPO, cloneSteps, pickFolder, playwrightTools } from './setup.mjs';
+import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
 
-export const VERSION = '0.11.0';
+export const VERSION = '0.12.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -227,6 +228,8 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     const chk = checkProject(msg.projectPath);
     if (!chk.ok) return send({ type: 'error', message: chk.reason });
     if (typeof msg.grep !== 'string' || msg.grep.length > 2000) return send({ type: 'error', message: 'Invalid grep.' });
+    const browsers = parseBrowsers(msg.browsers);
+    if (browsers.error) return send({ type: 'error', message: browsers.error });
 
     if (msg.pull) {
       try {
@@ -248,6 +251,8 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     delete env.BASE_URL;
     if (msg.baseUrl) env.BASE_URL = String(msg.baseUrl);
     delete env.PW_CHANNEL;
+    delete env.QA_BROWSERS;
+    if (browsers.list.length) env.QA_BROWSERS = browsers.list.join(',');
     const useChrome = msg.useChrome && chk.chrome && chk.channelSupport;
     if (useChrome) env.PW_CHANNEL = 'chrome';
     // Without Playwright's ffmpeg, every test fails before it starts ("Video rendering requires ffmpeg").
@@ -257,9 +262,29 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       send({ type: 'notice', kind: 'ffmpeg', text: 'Videos of failed tests are off: Playwright\'s video recorder (ffmpeg) is not installed on this PC. Press "Install browser tools" to add it.' });
     }
     const pwBrowser = msg.headed !== false ? chk.tools.chromium : chk.tools['chromium-headless-shell'];
-    if (!useChrome && pwBrowser && !pwBrowser.installed) {
+    if (browsers.engines.includes('chromium') && !useChrome && pwBrowser && !pwBrowser.installed) {
       return send({ type: 'error', message: 'Playwright\'s own browser is not installed on this PC. Tick "Use my installed Google Chrome", or press "Install browser tools".' });
     }
+    // Safari (WebKit) / Firefox: Playwright's own builds, downloaded once (free) when a run first needs them.
+    const download = browsers.engines.filter((e) => e !== 'chromium' && chk.tools[e] && !chk.tools[e].installed);
+    if (download.length) {
+      send({ type: 'log', text: `Downloading Playwright's ${download.join(' + ')} (one time)…` });
+      child = spawn(process.execPath, [chk.cli, 'install', ...download], { cwd: chk.path, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child.stdout.on('data', (d) => send({ type: 'log', text: d.toString('utf8').trim().slice(-300) }));
+      child.stderr.on('data', (d) => send({ type: 'log', text: d.toString('utf8').trim().slice(-300) }));
+      child.on('close', (code) => {
+        child = null;
+        if (code !== 0) return send({ type: 'error', message: `Couldn't download Playwright's ${download.join(' + ')} (exit ${code}). Check the internet connection and try again.` });
+        startTests(chk, args, env);
+      });
+      return;
+    }
+    startTests(chk, args, env);
+  }
+
+  function startTests(chk, args, env) {
+    const jsonOut = env.PLAYWRIGHT_JSON_OUTPUT_NAME;
+    const tmp = path.dirname(jsonOut);
 
     if (DEBUG) process.stderr.write(`[runner] spawn ${process.execPath} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(process.execPath, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false });

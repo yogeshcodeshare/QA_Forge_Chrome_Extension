@@ -32,6 +32,8 @@ export interface TestCase {
 export interface SuiteDef {
   description?: string;
   grep: string;
+  /** G11: the browsers this suite runs in (see core/browsers.ts); none = Desktop Chrome. */
+  browsers?: string[];
 }
 
 export interface SuitesFile {
