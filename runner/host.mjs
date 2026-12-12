@@ -24,6 +24,9 @@
  *   → {type:'pick-folder', title?}                     ← {type:'folder', path|null}   (the OS folder dialog)
  *   → {type:'clone', parentPath, repo:'owner/name'}    git clone + npm ci + ffmpeg into parentPath/name
  *        ← {type:'setup-log', text} … ← {type:'setup-done', code, path}
+ *   → {type:'read-changes', projectPath}               the folder's uncommitted changes, for a pull request (plan 1F)
+ *        ← {type:'changes', base, branch, files:[{path, content(base64)|null}], skipped:[{path, reason}]}
+ *   → {type:'stash-changes', projectPath, message}     git stash push -u (a backup, nothing is lost) ← {type:'stashed', ok, error?}
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -33,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
 import { REPO, cloneSteps, pickFolder, playwrightTools } from './setup.mjs';
 
-export const VERSION = '0.10.0';
+export const VERSION = '0.11.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -146,6 +149,58 @@ export function failureShots(json, maxChars = 900_000) {
   };
   (json.suites ?? []).forEach(walk);
   return out.filter((s) => s.data && s.data.length <= maxChars);
+}
+
+/**
+ * Uncommitted changes of a git folder: [{status, file, from?}] (untracked files one by one; renames keep the old path).
+ */
+export function changedFiles(cwd) {
+  const out = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const parts = out.split('\0').filter(Boolean);
+  const list = [];
+  for (let i = 0; i < parts.length; i++) {
+    const status = parts[i].slice(0, 2).trim();
+    const file = parts[i].slice(3);
+    if (status.startsWith('R') || status.startsWith('C')) list.push({ status, file, from: parts[++i] });
+    else list.push({ status, file });
+  }
+  return list;
+}
+
+/**
+ * The changed files' contents for a pull request: inside the project only, no .env / secrets, each under 400 KB and
+ * all together under Chrome's 1 MB message limit. Deleted files have content null.
+ */
+export function readChanges(root, maxTotal = 700_000) {
+  const files = [];
+  const skipped = [];
+  let total = 0;
+  const SECRET = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|credentials.*\.json|\.npmrc)$/i;
+  const SKIP_DIR = /^(node_modules|test-results|playwright-report|blob-report|results|\.git)\//;
+  for (const c of changedFiles(root)) {
+    if (c.from) files.push({ path: c.from, content: null });
+    const rel = c.file.replace(/\\/g, '/');
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(path.resolve(root) + path.sep) || rel.includes('..')) { skipped.push({ path: rel, reason: 'outside the project' }); continue; }
+    if (SECRET.test(rel)) { skipped.push({ path: rel, reason: 'looks like a secret' }); continue; }
+    if (SKIP_DIR.test(rel)) { skipped.push({ path: rel, reason: 'generated folder' }); continue; }
+    if (c.status === 'D' || !existsSync(abs)) { files.push({ path: rel, content: null }); continue; }
+    const buf = readFileSync(abs);
+    if (buf.length > 400_000) { skipped.push({ path: rel, reason: 'larger than 400 KB' }); continue; }
+    const b64 = buf.toString('base64');
+    if (total + b64.length > maxTotal) { skipped.push({ path: rel, reason: 'too many changes for one message' }); continue; }
+    total += b64.length;
+    files.push({ path: rel, content: b64 });
+  }
+  let base = '';
+  let branch = '';
+  try {
+    base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    /* no commits */
+  }
+  return { base, branch, files, skipped };
 }
 
 /** Results without embedded screenshots (Chrome limits a host message to 1 MB). */
@@ -261,6 +316,12 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     // The healer replays tests too: same browser choice as local runs (installed Chrome when the project allows it).
     if (chk.chrome && chk.channelSupport) env.PW_CHANNEL = 'chrome';
     if (chk.tools.ffmpeg && !chk.tools.ffmpeg.installed) env.PW_VIDEO = 'off';
+    let before = new Set();
+    try {
+      before = new Set(changedFiles(chk.path).map((c) => c.file));
+    } catch {
+      /* not a git checkout */
+    }
     const args = agentArgs(msg.agent, target);
     if (DEBUG) process.stderr.write(`[runner] spawn ${claude} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(claude, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -288,10 +349,8 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       child = null;
       let changed = [];
       try {
-        changed = execFileSync('git', ['status', '--porcelain'], { cwd: chk.path, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-          .split('\n')
-          .filter(Boolean)
-          .map((l) => ({ status: l.slice(0, 2).trim(), file: l.slice(3) }));
+        // before: the file already had uncommitted edits when the healer started (they would go in a PR too).
+        changed = changedFiles(chk.path).map((c) => ({ status: c.status, file: c.file, ...(before.has(c.file) ? { before: true } : {}) }));
       } catch {
         /* not a git checkout */
       }
@@ -357,6 +416,27 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         return agent(msg);
       case 'install-tools':
         return installTools(msg);
+      case 'read-changes': {
+        if (child) return send({ type: 'error', message: 'Something is already running.' });
+        const c = checkProject(msg.projectPath);
+        if (!c.ok) return send({ type: 'error', message: c.reason });
+        try {
+          return send({ type: 'changes', ...readChanges(c.path) });
+        } catch (e) {
+          return send({ type: 'error', message: `Could not read the changes: ${String(e.message).split('\n')[0]}` });
+        }
+      }
+      case 'stash-changes': {
+        if (child) return send({ type: 'error', message: 'Something is already running.' });
+        const c = checkProject(msg.projectPath);
+        if (!c.ok) return send({ type: 'error', message: c.reason });
+        try {
+          execFileSync('git', ['stash', 'push', '-u', '-m', String(msg.message ?? 'QA Forge').slice(0, 200)], { cwd: c.path, stdio: ['ignore', 'pipe', 'pipe'] });
+          return send({ type: 'stashed', ok: true });
+        } catch (e) {
+          return send({ type: 'stashed', ok: false, error: String(e.message).split('\n')[0] });
+        }
+      }
       case 'clone':
         return clone(msg);
       case 'pick-folder':

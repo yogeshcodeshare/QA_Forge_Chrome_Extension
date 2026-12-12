@@ -183,6 +183,18 @@ export class GitHubClient {
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  /** Does this commit exist in the repository (e.g. a tester's local commit that was never pushed)? */
+  async hasCommit(owner: string, repo: string, sha: string): Promise<boolean> {
+    if (!/^[0-9a-f]{7,40}$/i.test(sha)) return false;
+    try {
+      await this.request('GET', `/repos/${owner}/${repo}/git/commits/${sha}`);
+      return true;
+    } catch (e) {
+      if (e instanceof GitHubError && (e.status === 404 || e.status === 422)) return false;
+      throw e;
+    }
+  }
+
   async createBranch(owner: string, repo: string, branch: string, fromSha: string): Promise<void> {
     await this.request('POST', `/repos/${owner}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: fromSha });
   }

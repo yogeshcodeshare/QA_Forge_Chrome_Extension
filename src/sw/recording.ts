@@ -82,6 +82,7 @@ async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | '
   let id = uid('s');
   let oldShot: string | undefined;
   await updateDraft(st.draftId, (d) => {
+    if (d.status !== 'recording') return d; // stopped meanwhile
     // Same typing session as the last step: update its value (and screenshot) instead of adding a step.
     const last = d.steps.filter((x) => x.type !== 'note').at(-1);
     // Clicked into a box, then typed in it: the "Type" step says it all, so it replaces the click.
@@ -151,9 +152,11 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
     case 'REC_STOP': {
       const st = await getState();
       if (!st) return null;
-      await toTab(st.tabId, { type: 'REC_STOP' });
-      await updateDraft(st.draftId, (d) => ({ ...d, status: 'review' }));
+      // Stop first, tell the page after: anything that happens once the tester pressed Stop (a navigation, a late
+      // click) must not become a step. (Seen on a busy PC: "Open /" recorded after Stop.)
       await setState(null);
+      await updateDraft(st.draftId, (d) => ({ ...d, status: 'review' }));
+      await toTab(st.tabId, { type: 'REC_STOP' });
       return { draftId: st.draftId };
     }
 

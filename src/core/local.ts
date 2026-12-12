@@ -20,9 +20,24 @@ export type RunnerEvent =
   | { type: 'stopped' };
 
 export type AgentName = 'healer' | 'planner' | 'generator';
+/** A file the healer (or the tester) changed in the local folder; before = it already had edits when the healer started. */
+export interface ChangedFile {
+  status: string;
+  file: string;
+  before?: boolean;
+}
+
+/** The changed files' contents, read by the runner for a pull request (base64; null = deleted). */
+export interface LocalChanges {
+  base: string;
+  branch: string;
+  files: { path: string; content: string | null }[];
+  skipped: { path: string; reason: string }[];
+}
+
 export type AgentEvent =
   | { type: 'agent-log'; text: string }
-  | { type: 'agent-done'; code: number | null; summary: string; changed: { status: string; file: string }[] }
+  | { type: 'agent-done'; code: number | null; summary: string; changed: ChangedFile[] }
   | { type: 'error'; message: string };
 
 /** What to heal: the TC ids of the failed tests (the runner accepts only plain ids/paths). */
@@ -165,6 +180,16 @@ export class LocalRunner {
     };
     this.listeners.add(on);
     port.postMessage({ type: 'agent', ...opts });
+  }
+
+  /** The folder's uncommitted changes (for a pull request). */
+  readChanges(projectPath: string): Promise<LocalChanges> {
+    return this.ask<LocalChanges>({ type: 'read-changes', projectPath }, 'changes', 30_000);
+  }
+
+  /** Put the folder's changes aside with git stash (recoverable), so it matches GitHub again. */
+  stashChanges(projectPath: string, message: string): Promise<{ ok: boolean; error?: string }> {
+    return this.ask({ type: 'stash-changes', projectPath, message }, 'stashed', 30_000);
   }
 
   stop(): void {

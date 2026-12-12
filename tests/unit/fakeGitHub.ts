@@ -104,12 +104,14 @@ export function fakeFetch(state: FakeState): typeof fetch {
     if (rest === '/git/refs' && method === 'POST') {
       const b = String(body.ref).replace('refs/heads/', '');
       if (branchHead(b)) return json(422, { message: 'Reference already exists' });
+      if (!snap(String(body.sha))) return json(422, { message: 'Object does not exist' }); // like GitHub: the commit must exist
       repo.branches = { ...(repo.branches ?? {}), [b]: body.sha };
       return json(201, { ref: body.ref, object: { sha: body.sha } });
     }
 
     const commitGet = rest.match(/^\/git\/commits\/(\w+)$/);
     if (commitGet && method === 'GET') {
+      if (!snap(commitGet[1])) return json(404, { message: 'No commit found for SHA' });
       const treeSha = `tree-${commitGet[1]}`;
       trees.set(treeSha, snap(commitGet[1]) ?? {});
       return json(200, { sha: commitGet[1], tree: { sha: treeSha } });

@@ -22,7 +22,7 @@ export interface SetupStep {
   title: string;
   required: boolean;
   done: boolean;
-  /** Short status line ("Runner 0.10.0 · Git ✓"), or what is missing. */
+  /** Short status line ("Runner 0.11.0 · Git ✓"), or what is missing. */
   status: string;
   /** Why this step is needed, in one line. */
   why: string;

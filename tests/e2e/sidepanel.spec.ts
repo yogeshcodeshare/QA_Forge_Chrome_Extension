@@ -306,3 +306,75 @@ test('Local mode: runner setup → run on this PC with live progress → results
   const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string }[] }).__sent);
   expect(sent.find((m) => m.type === 'run')).toMatchObject({ projectPath: 'C:\work\Lego_QA_Forge', grep: '@smoke', grepInvert: '@destructive|@payment', headed: true, pull: false });
 });
+
+test('Healer → pull request (plan 1F): a failed local run is healed and the fix goes to a new branch + PR, never main', async ({ panel, gh }) => {
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const zip = unzipSync(new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip'))));
+  const results = JSON.parse(strFromU8(zip['results/results.json']));
+  // Make TC-SEARCH-001 fail, as it does on the live site.
+  const walk = (s: { specs?: { title: string; tests: { status: string; results: { status: string; error?: unknown }[] }[] }[]; suites?: unknown[] }): void => {
+    for (const sp of s.specs ?? []) if (sp.title.startsWith('TC-SEARCH-001')) for (const t of sp.tests) { t.status = 'unexpected'; t.results.at(-1)!.status = 'failed'; t.results.at(-1)!.error = { message: "Error: element(s) not found\nLocator: getByRole('link', { name: /Game Boy/i })" }; }
+    (s.suites as never[] | undefined)?.forEach(walk);
+  };
+  results.suites.forEach(walk);
+
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.evaluate((resultsJson) => {
+    const w = window as unknown as { __sent: { type: string }[] };
+    w.__sent = [];
+    (chrome.runtime as unknown as { connectNative: unknown }).connectNative = () => {
+      const msgL: ((m: unknown) => void)[] = [];
+      const emit = (m: unknown, ms: number): void => void setTimeout(() => msgL.forEach((l) => l(m)), ms);
+      return {
+        onMessage: { addListener: (l: (m: unknown) => void) => msgL.push(l) },
+        onDisconnect: { addListener: () => undefined },
+        disconnect: () => undefined,
+        postMessage: (m: { type: string; projectPath?: string }) => {
+          w.__sent.push(m);
+          if (m.type === 'hello') emit({ type: 'hello', version: '0.10.0', node: 'v24', platform: 'win32' }, 10);
+          if (m.type === 'check') emit({ type: 'check', ok: true, name: 'LEGO KSA', branch: 'main', commit: '3a6f746', dirty: false }, 10);
+          if (m.type === 'run') emit({ type: 'done', code: 1, results: resultsJson }, 100);
+          if (m.type === 'agent') {
+            emit({ type: 'agent-log', text: 'Replaying TC-SEARCH-001…' }, 50);
+            emit({ type: 'agent-done', code: 0, summary: 'Fixed the locator: product cards no longer have an Add to cart button.', changed: [{ status: 'M', file: 'tests/search/search.spec.ts' }] }, 300);
+          }
+          if (m.type === 'read-changes') emit({ type: 'changes', base: 'not-on-github', branch: 'main', files: [{ path: 'tests/search/search.spec.ts', content: btoa('// healed spec') }], skipped: [] }, 20);
+          if (m.type === 'stash-changes') emit({ type: 'stashed', ok: true }, 20);
+        },
+      };
+    };
+  }, results);
+
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run smoke' }).click();
+  await panel.getByRole('button', { name: '🖥 On this PC (watch)' }).click();
+  await panel.getByLabel(/Project folder on this PC/).fill('C:\\work\\Lego_QA_Forge');
+  await panel.getByRole('button', { name: 'Check folder' }).click();
+  await panel.getByLabel(/I confirm running/).check();
+  await panel.getByRole('button', { name: '▶ Start run' }).click();
+  await expect(panel.getByText('1/2 passed')).toBeVisible({ timeout: 10_000 });
+
+  const heal = panel.getByLabel('Heal failed tests');
+  await heal.getByRole('button', { name: '🩹 Heal with Playwright healer' }).click();
+  await expect(heal.getByLabel('Healer result')).toContainText('Fixed the locator');
+  await expect(heal).toContainText('never straight to main');
+  const commitsBefore = gh.repos['tester/Lego_QA_Forge'].commits.length;
+  await heal.getByRole('button', { name: '⬆ Open a pull request with these fixes' }).click();
+  const done = heal.getByLabel('Healer pull request');
+  await expect(done).toContainText('Pull request #1 opened on branch qa-forge/heal-');
+  await expect(done).toContainText('starts from main'); // the folder's commit is not on GitHub
+  await expect(done.getByRole('link', { name: 'Open it on GitHub' })).toHaveAttribute('href', 'https://github.com/tester/Lego_QA_Forge/pull/1');
+  await panel.screenshot({ path: 'test-results/shots/heal-pr.png' });
+  expect(gh.repos['tester/Lego_QA_Forge'].commits.length).toBe(commitsBefore); // main untouched
+  expect(gh.pulls![0]).toMatchObject({ title: 'Heal: TC-SEARCH-001', base: 'main' });
+  expect(gh.pulls![0].head).toMatch(/^qa-forge\/heal-\d{8}-\d{6}$/);
+  expect(gh.pulls![0].body).toContain('Fixed the locator');
+
+  await done.getByRole('button', { name: 'Tidy my folder (put the changes aside)' }).click();
+  await expect(done.getByRole('status')).toContainText('the folder matches GitHub again');
+  const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string }[] }).__sent.map((m) => m.type));
+  expect(sent).toEqual(expect.arrayContaining(['agent', 'read-changes', 'stash-changes']));
+});

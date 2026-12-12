@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { applyEvent, healTarget, LocalRunner, type LiveTest, type RunnerEvent } from '../../core/local';
+import { applyEvent, healTarget, LocalRunner, type ChangedFile, type LiveTest, type LocalChanges, type RunnerEvent } from '../../core/local';
+import { openHealPr, type HealPrResult } from '../../core/healPr';
 import { parseResults, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { storage } from '../../shared/storage';
@@ -226,13 +227,14 @@ export function OpenReportButton({ path }: { path: string }) {
 
 /**
  * Heal failed tests with the project's Playwright healer agent (runs Claude Code on this PC, in the project folder).
- * Nothing is committed: the tester sees the summary and changed files, re-runs, then commits.
+ * Nothing is committed by the healer: the tester sees the summary and changed files, then (plan 1F) sends them as a
+ * pull request on a new branch, never to main.
  */
 export function HealPanel({ projectId, failedTitles }: { projectId: string; failedTitles: string[] }) {
   const [path, setPath] = useState('');
   const [state, setState] = useState<'idle' | 'running' | 'done'>('idle');
   const [log, setLog] = useState<string[]>([]);
-  const [done, setDone] = useState<{ summary: string; changed: { status: string; file: string }[]; code: number | null } | null>(null);
+  const [done, setDone] = useState<{ summary: string; changed: ChangedFile[]; code: number | null } | null>(null);
   const [error, setError] = useState('');
   useEffect(() => void storage.getLocalPath(projectId).then(setPath), [projectId]);
   const target = healTarget(failedTitles);
@@ -261,7 +263,7 @@ export function HealPanel({ projectId, failedTitles }: { projectId: string; fail
         <span className="pill">{failedTitles.length} failed</span>
       </div>
       <div className="muted">
-        Runs the project's <code>playwright-test-healer</code> agent with Claude Code on this PC: it replays {target ? <b>{target}</b> : 'the failed tests'}, debugs them and fixes locators or waits. It never weakens a check; if the site is really broken it says so. Changes stay in your local folder until you commit.
+        Runs the project's <code>playwright-test-healer</code> agent with Claude Code on this PC: it replays {target ? <b>{target}</b> : 'the failed tests'}, debugs them and fixes locators or waits. It never weakens a check; if the site is really broken it says so. Its changes stay in your local folder; then you can send them to GitHub as a pull request for review.
       </div>
       {!path ? (
         <div className="alert info">Set the project's local folder first (Run → 🖥 On this PC), and install Claude Code on this PC.</div>
@@ -279,12 +281,76 @@ export function HealPanel({ projectId, failedTitles }: { projectId: string; fail
           <div className={`alert ${done.code === 0 ? 'ok' : 'warn'}`}>{done.code === 0 ? 'Healer finished.' : `Healer stopped (exit ${done.code}).`} Re-run the suite to confirm.</div>
           {done.summary && <pre className="agentlog">{done.summary}</pre>}
           {done.changed.length ? (
-            <div className="muted">Changed in {path}: {done.changed.map((c) => `${c.file} (${c.status})`).join(', ')}. Review, then commit and push.</div>
+            <>
+              <div className="muted">Changed in {path}: {done.changed.map((c) => `${c.file} (${c.status})`).join(', ')}.</div>
+              <HealPr projectId={projectId} path={path} failedTitles={failedTitles} summary={done.summary} changed={done.changed} />
+            </>
           ) : (
             <div className="muted">No files changed.</div>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Plan 1F: send the healer's changes to GitHub as a pull request (new branch, never main). */
+function HealPr({ projectId, path, failedTitles, summary, changed }: { projectId: string; path: string; failedTitles: string[]; summary: string; changed: ChangedFile[] }) {
+  const app = useApp();
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [pr, setPr] = useState<HealPrResult | null>(null);
+  const [skipped, setSkipped] = useState<LocalChanges['skipped']>([]);
+  const [err, setErr] = useState('');
+  const [tidy, setTidy] = useState('');
+  const project = app.projects.find((p) => p.id === projectId);
+  const earlier = changed.filter((c) => c.before);
+  if (!project || project.local || !app.gh) return null;
+
+  async function send(): Promise<void> {
+    setState('sending');
+    setErr('');
+    try {
+      const changes = await runner.readChanges(path);
+      setSkipped(changes.skipped);
+      const r = await openHealPr(app.gh!, project!, { changes, failedTitles, summary });
+      setPr(r);
+      setState('sent');
+    } catch (e) {
+      setErr((e as Error).message);
+      setState('error');
+    }
+  }
+
+  async function stash(): Promise<void> {
+    const r = await runner.stashChanges(path, `QA Forge: healer changes sent as ${pr?.branch ?? 'a pull request'}`).catch((e: Error) => ({ ok: false, error: e.message }));
+    setTidy(r.ok ? 'Done: the folder matches GitHub again. The changes are kept in "git stash" (and in the pull request).' : `Could not tidy the folder: ${r.error}`);
+  }
+
+  if (state === 'sent' && pr) {
+    return (
+      <div className="stack" aria-label="Healer pull request">
+        <div className="alert ok">
+          Pull request #{pr.number} opened on branch <code>{pr.branch}</code> ({pr.files.length} file{pr.files.length === 1 ? '' : 's'}).{' '}
+          <a href={pr.url} target="_blank" rel="noreferrer">Open it on GitHub</a> to review, run the suite on that branch, then merge.
+        </div>
+        {pr.fromDefault && <div className="alert warn">Your folder was on a commit GitHub doesn't have, so the branch starts from {project.defaultBranch}. Check the diff carefully.</div>}
+        {skipped.length > 0 && <div className="muted">Left out: {skipped.map((s) => `${s.path} (${s.reason})`).join(', ')}.</div>}
+        {tidy ? (
+          <div className="muted" role="status">{tidy}</div>
+        ) : (
+          <button className="btn sm" onClick={stash} title="git stash push -u: the changes are put aside, nothing is lost">Tidy my folder (put the changes aside)</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="stack">
+      {earlier.length > 0 && <div className="alert warn">These files already had your own edits before the healer started; they will be in the pull request too: {earlier.map((c) => c.file).join(', ')}.</div>}
+      <button className="btn primary" onClick={send} disabled={state === 'sending'}>
+        {state === 'sending' ? <><span className="spin" /> Opening a pull request…</> : '⬆ Open a pull request with these fixes'}
+      </button>
+      <div className="muted">Goes to a new branch <code>qa-forge/heal-…</code> in {project.id}, never straight to {project.defaultBranch}. You review and merge it on GitHub.</div>
+      {err && <div className="alert bad" role="alert">Could not open the pull request: {err}</div>}
     </div>
   );
 }
