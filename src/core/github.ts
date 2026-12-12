@@ -183,6 +183,28 @@ export class GitHubClient {
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  listIssues(owner: string, repo: string, q: { labels?: string; state?: 'open' | 'closed' | 'all' }): Promise<GhIssue[]> {
+    const qs = new URLSearchParams({ per_page: '100', state: q.state ?? 'open', ...(q.labels ? { labels: q.labels } : {}) });
+    return this.request('GET', `/repos/${owner}/${repo}/issues?${qs}`);
+  }
+
+  createIssue(owner: string, repo: string, opts: { title: string; body: string; labels?: string[] }): Promise<GhIssue> {
+    return this.request('POST', `/repos/${owner}/${repo}/issues`, opts);
+  }
+
+  createIssueComment(owner: string, repo: string, issue: number, body: string): Promise<unknown> {
+    return this.request('POST', `/repos/${owner}/${repo}/issues/${issue}/comments`, { body });
+  }
+
+  /** Create a label if the repository doesn't have it yet. */
+  async ensureLabel(owner: string, repo: string, name: string, color: string, description: string): Promise<void> {
+    try {
+      await this.request('POST', `/repos/${owner}/${repo}/labels`, { name, color, description });
+    } catch (e) {
+      if (!(e instanceof GitHubError && e.status === 422)) throw e; // 422 = already exists
+    }
+  }
+
   /** Does this commit exist in the repository (e.g. a tester's local commit that was never pushed)? */
   async hasCommit(owner: string, repo: string, sha: string): Promise<boolean> {
     if (!/^[0-9a-f]{7,40}$/i.test(sha)) return false;
@@ -255,6 +277,13 @@ export interface GhArtifact {
   name: string;
   size_in_bytes: number;
   expired: boolean;
+}
+
+export interface GhIssue {
+  number: number;
+  title: string;
+  html_url: string;
+  labels?: { name: string }[];
 }
 
 export interface GhPull {

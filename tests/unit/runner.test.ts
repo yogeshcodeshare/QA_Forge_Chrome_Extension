@@ -71,7 +71,7 @@ describe('runner: host process', () => {
     s.send({ type: 'agent', projectPath: 'C:/Windows', agent: 'healer' });
     expect(await s.next((m) => m.type === 'error' && String(m.message).includes('Not a QA Forge project'))).toBeTruthy();
     s.close();
-  });
+  }, 30_000); // starts the real runner, which checks git, Chrome and Claude Code: slow when the suite runs in parallel
 
   // Real Playwright run in a QA Forge project folder (set QA_FORGE_RUNNER_PROJECT to a cloned, installed project).
   it.runIf(!!process.env.QA_FORGE_RUNNER_PROJECT)(

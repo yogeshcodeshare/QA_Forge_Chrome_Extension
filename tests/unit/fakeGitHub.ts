@@ -18,6 +18,9 @@ export interface FakeState {
   repos: Record<string, FakeRepo>;
   calls: string[];
   pulls?: { title: string; head: string; base: string; body: string; number: number }[];
+  /** Issues share GitHub's numbering with pulls in real life; here they have their own. */
+  issues?: { number: number; title: string; body: string; labels: string[]; state: 'open' | 'closed'; comments: string[] }[];
+  labels?: string[];
   dispatches?: { ref: string; inputs: Record<string, string> }[];
   runs?: { id: number; display_title: string; status: string; conclusion: string | null; html_url: string; created_at: string; updated_at: string; head_sha: string; reads: number }[];
   /** Zip returned as the run's "qa-forge-results" artifact. */
@@ -207,6 +210,29 @@ export function fakeFetch(state: FakeState): typeof fetch {
     }
     if (rest === '/actions/artifacts/777/zip' && state.artifactZip) {
       return new Response(state.artifactZip, { status: 200, headers: { 'Content-Type': 'application/zip' } });
+    }
+    if (rest === '/issues' && method === 'GET') {
+      const want = url.searchParams.get('labels')?.split(',').filter(Boolean) ?? [];
+      const st = url.searchParams.get('state') ?? 'open';
+      const list = (state.issues ?? []).filter((i) => (st === 'all' || i.state === st) && want.every((l) => i.labels.includes(l)));
+      return json(200, list.map((i) => ({ number: i.number, title: i.title, html_url: `https://github.com/${key}/issues/${i.number}`, labels: i.labels.map((name) => ({ name })) })).reverse());
+    }
+    if (rest === '/issues' && method === 'POST') {
+      const it = { number: (state.issues?.length ?? 0) + 1, title: body.title, body: body.body, labels: body.labels ?? [], state: 'open' as const, comments: [] };
+      state.issues = [...(state.issues ?? []), it];
+      return json(201, { number: it.number, title: it.title, html_url: `https://github.com/${key}/issues/${it.number}` });
+    }
+    const comment = rest.match(/^\/issues\/(\d+)\/comments$/);
+    if (comment && method === 'POST') {
+      const it = state.issues?.find((i) => i.number === Number(comment[1]));
+      if (!it) return json(404, { message: 'Not Found' });
+      it.comments.push(body.body);
+      return json(201, { id: it.comments.length });
+    }
+    if (rest === '/labels' && method === 'POST') {
+      if (state.labels?.includes(body.name)) return json(422, { message: 'Validation Failed', errors: [{ code: 'already_exists' }] });
+      state.labels = [...(state.labels ?? []), body.name];
+      return json(201, { name: body.name });
     }
     if (rest === '/pulls' && method === 'POST') {
       state.pulls = [...(state.pulls ?? []), { ...body, number: (state.pulls?.length ?? 0) + 1 }];

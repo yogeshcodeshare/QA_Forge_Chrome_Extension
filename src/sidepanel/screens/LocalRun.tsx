@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { applyEvent, healTarget, LocalRunner, type ChangedFile, type LiveTest, type LocalChanges, type RunnerEvent } from '../../core/local';
 import { openHealPr, type HealPrResult } from '../../core/healPr';
+import { verdictFromHealer, verdictLabel, type Verdict } from '../../core/triage';
 import { parseResults, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { storage } from '../../shared/storage';
@@ -230,7 +231,7 @@ export function OpenReportButton({ path }: { path: string }) {
  * Nothing is committed by the healer: the tester sees the summary and changed files, then (plan 1F) sends them as a
  * pull request on a new branch, never to main.
  */
-export function HealPanel({ projectId, failedTitles }: { projectId: string; failedTitles: string[] }) {
+export function HealPanel({ projectId, failedTitles, onVerdict }: { projectId: string; failedTitles: string[]; onVerdict?: (v: Verdict) => void }) {
   const [path, setPath] = useState('');
   const [state, setState] = useState<'idle' | 'running' | 'done'>('idle');
   const [log, setLog] = useState<string[]>([]);
@@ -248,6 +249,8 @@ export function HealPanel({ projectId, failedTitles }: { projectId: string; fail
       if (e.type === 'agent-log') setLog((l) => [...l.slice(-60), e.text]);
       else if (e.type === 'agent-done') {
         setDone({ summary: e.summary, changed: e.changed, code: e.code });
+        const v = verdictFromHealer(e.summary);
+        if (v) onVerdict?.(v);
         setState('done');
       } else {
         setError(e.message);
@@ -280,6 +283,7 @@ export function HealPanel({ projectId, failedTitles }: { projectId: string; fail
         <div className="stack" aria-label="Healer result">
           <div className={`alert ${done.code === 0 ? 'ok' : 'warn'}`}>{done.code === 0 ? 'Healer finished.' : `Healer stopped (exit ${done.code}).`} Re-run the suite to confirm.</div>
           {done.summary && <pre className="agentlog">{done.summary}</pre>}
+          {verdictFromHealer(done.summary) && <div className="muted">Healer says: <b>{verdictLabel(verdictFromHealer(done.summary)!)}</b> (set on the failed tests; change it there if you disagree).</div>}
           {done.changed.length ? (
             <>
               <div className="muted">Changed in {path}: {done.changed.map((c) => `${c.file} (${c.status})`).join(', ')}.</div>

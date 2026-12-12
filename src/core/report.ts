@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { explainFailure, shortError } from './failure';
+import { verdictLabel } from './triage';
 import { ascii } from './pdf';
 import type { CaseResult, RunRecord } from './runs';
 import type { TestCase } from './types';
@@ -253,6 +254,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     doc.setDrawColor(214, 69, 69);
     doc.roundedRect(M, boxTop, W - 2 * M, y - boxTop, 4, 4, 'S');
     y += 10;
+    if (c.triage && c.triage.by !== 'auto') text(`Verdict: ${verdictLabel(c.triage.verdict)} (${c.triage.by === 'healer' ? 'Playwright healer' : 'tester'})${c.triage.issue ? ` · bug #${c.triage.issue.number}: ${c.triage.issue.url}` : ''}`, 9.5, { bold: true, color: c.triage.verdict === 'site-bug' ? COL.failed : INK });
     if (c.aiNote) text(`Likely cause (AI): ${c.aiNote}`, 9.5, { color: [43, 108, 176] });
     text('Steps', 11, { bold: true });
     c.steps.forEach((s, i) => text(`${s.ok ? '[ok]' : '[FAILED]'} ${i + 1}. ${s.title}`, 9.5, { bold: !s.ok, color: s.ok ? INK : COL.failed, x: 6 }));

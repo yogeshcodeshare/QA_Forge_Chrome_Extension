@@ -1,3 +1,4 @@
+import type { Triage } from './triage';
 import { unzipSync, strFromU8 } from 'fflate';
 import type { GhJob, GhRun, GitHubClient } from './github';
 import { matchesGrep } from './library';
@@ -31,6 +32,8 @@ export interface CaseResult {
    * site has the bug. status "passed" = still failing as expected; "failed" = it passed, so the bug may be fixed.
    */
   knownBug?: string;
+  /** Plan 1G: what the failure is (site bug, test needs an update, …) and its bug issue. */
+  triage?: Triage;
 }
 
 export interface RunRecord {

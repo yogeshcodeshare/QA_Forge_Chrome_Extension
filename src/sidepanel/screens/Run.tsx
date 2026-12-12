@@ -7,6 +7,7 @@ import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, st
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
 import { explainFailure, shortError } from '../../core/failure';
+import { EVIDENCE_BRANCH, fileBug, openBugIssues, suggestVerdict, VERDICTS, verdictLabel, type Triage, type Verdict } from '../../core/triage';
 import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
@@ -395,9 +396,33 @@ function Results({ r }: { r: RunRecord }) {
   const t = res.totals;
   const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
   const [open, setOpen] = useState<string | null>(res.cases.find((c) => c.status === 'failed')?.title ?? null);
-  const failedCases = res.cases.filter((c) => c.status === 'failed');
+  // Plan 1G: the tester's verdicts (and bug issues) are stored on the run's cases.
+  const [cases, setCases] = useState(res.cases);
+  const [issues, setIssues] = useState<Map<string, { number: number; url: string }>>(new Map());
+  const failedCases = cases.filter((c) => c.status === 'failed');
   // Known bugs still failing count as passed for the run, but are shown on their own.
-  const knownBugs = res.cases.filter((c) => c.knownBug && c.status === 'passed').length;
+  const knownBugs = cases.filter((c) => c.knownBug && c.status === 'passed').length;
+  const canFile = !!app.gh && !!app.active && !app.active.local;
+  useEffect(() => {
+    if (!canFile || !res.cases.some((c) => c.status === 'failed' || c.knownBug)) return;
+    openBugIssues(app.gh!, app.active!).then(setIssues).catch(() => undefined);
+  }, [canFile, app.gh, app.active, res.cases]);
+
+  async function saveCases(next: CaseResult[]): Promise<void> {
+    setCases(next);
+    await db.putRun({ ...r, results: { ...res, cases: next } });
+  }
+  const setTriage = (c: CaseResult, t: Triage): Promise<void> => saveCases(cases.map((x) => (x === c ? { ...x, triage: t } : x)));
+  function healerSaid(v: Verdict): void {
+    void saveCases(cases.map((x) => (x.status === 'failed' && x.triage?.by !== 'tester' ? { ...x, triage: { ...x.triage, verdict: v, by: 'healer' } } : x)));
+  }
+  async function draftBug(c: CaseResult): Promise<{ number: number; url: string; created: boolean }> {
+    const tc = app.data?.testCases.find((t) => t.id === c.id);
+    const b = await fileBug(app.gh!, app.active!, { c, tc, run: r, defaultBaseUrl: app.active!.baseUrl });
+    setIssues((m) => new Map(m).set(c.id, { number: b.number, url: b.url }));
+    await setTriage(c, { verdict: 'site-bug', by: c.triage?.by === 'healer' ? 'healer' : 'tester', issue: { number: b.number, url: b.url } });
+    return b;
+  }
   const setupOnly = failedCases.length > 0 && failedCases.every((c) => SETUP_ERROR.test(c.error ?? ''));
   const [busy, setBusy] = useState(false);
 
@@ -405,7 +430,7 @@ function Results({ r }: { r: RunRecord }) {
     setBusy(true);
     try {
       const { buildRunReportPdf } = await import('../../core/report');
-      buildRunReportPdf({ run: r, projectName: app.active!.name, repo: app.active!.id, defaultBaseUrl: app.active!.baseUrl, testCases: app.data?.testCases }).save(`${r.suite}-${new Date(r.startedAt).toISOString().slice(0, 10)}.pdf`);
+      buildRunReportPdf({ run: { ...r, results: { ...res, cases } }, projectName: app.active!.name, repo: app.active!.id, defaultBaseUrl: app.active!.baseUrl, testCases: app.data?.testCases }).save(`${r.suite}-${new Date(r.startedAt).toISOString().slice(0, 10)}.pdf`);
     } finally {
       setBusy(false);
     }
@@ -430,8 +455,9 @@ function Results({ r }: { r: RunRecord }) {
       </div>
 
       <div className="list" aria-label="Results">
-        {res.cases.map((c) => (
-          <CaseRow key={`${c.title}-${c.project}`} c={c} open={open === c.title} onToggle={() => setOpen(open === c.title ? null : c.title)} />
+        {cases.map((c) => (
+          <CaseRow key={`${c.title}-${c.project}`} c={c} open={open === c.title} onToggle={() => setOpen(open === c.title ? null : c.title)}
+            issue={c.triage?.issue ?? issues.get(c.id)} canFile={canFile} onTriage={(t) => void setTriage(c, t)} onDraftBug={() => draftBug(c)} />
         ))}
       </div>
 
@@ -441,7 +467,7 @@ function Results({ r }: { r: RunRecord }) {
           <div>Every failure says Playwright couldn't start its browser or video recorder, so no test step ran and the healer can't help. Open <b>Run → 🖥 On this PC</b>: tick <b>Use my installed Google Chrome</b> and press <b>Install browser tools</b>, then <b>↻ Run again</b>.</div>
         </div>
       ) : (
-        <HealPanel projectId={r.projectId} failedTitles={res.cases.filter((c) => c.status === 'failed').map((c) => c.title)} />
+        <HealPanel projectId={r.projectId} failedTitles={res.cases.filter((c) => c.status === 'failed').map((c) => c.title)} onVerdict={healerSaid} />
       ))}
 
       <div className="row">
@@ -458,7 +484,17 @@ function LocalReport({ projectId }: { projectId: string }) {
   return path ? <OpenReportButton path={path} /> : null;
 }
 
-function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle: () => void }) {
+interface CaseRowProps {
+  c: CaseResult;
+  open: boolean;
+  onToggle: () => void;
+  issue?: { number: number; url: string };
+  canFile?: boolean;
+  onTriage?: (t: Triage) => void;
+  onDraftBug?: () => Promise<{ number: number; created: boolean }>;
+}
+
+function CaseRow({ c, open, onToggle, issue, canFile, onTriage, onDraftBug }: CaseRowProps) {
   const known = !!c.knownBug && c.status === 'passed';
   const icon = known ? '🐞' : { passed: '✓', failed: '✗', flaky: '≈', skipped: '⏭' }[c.status];
   const cls = known ? 'warn' : { passed: 'ok', failed: 'bad', flaky: 'warn', skipped: '' }[c.status];
@@ -470,7 +506,8 @@ function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle
         <div className="t">
           <b>{c.title}</b>
           <small>{known ? `known bug: ${c.knownBug} (still failing, as expected)` : c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
-          {why && <small className="warntext">{why.label}</small>}
+          {why && <small className="warntext">{c.triage?.by === 'tester' || c.triage?.by === 'healer' ? verdictLabel(c.triage.verdict) : why.label}{issue ? ` · bug #${issue.number}` : ''}</small>}
+          {known && issue && <small className="muted">bug #{issue.number}</small>}
         </div>
       </div>
       {open && (
@@ -481,6 +518,13 @@ function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle
               <div>{why.reason}</div>
               <div className="muted">Next: {why.next}</div>
             </div>
+          )}
+          {c.status === 'failed' && onTriage && <TriageBox c={c} issue={issue} canFile={!!canFile} onTriage={onTriage} onDraftBug={onDraftBug} />}
+          {known && issue && (
+            <div className="muted">Known bug, tracked in <a href={issue.url} target="_blank" rel="noreferrer">bug #{issue.number}</a>.</div>
+          )}
+          {c.status === 'failed' && c.knownBug && issue && (
+            <div className="alert ok">If the site is really fixed, close <a href={issue.url} target="_blank" rel="noreferrer">bug #{issue.number}</a> and remove test.fail() from the test.</div>
           )}
           {c.error && (
             <details>
@@ -568,5 +612,56 @@ function TabRunInfo({ plan, err, automatedIds }: { plan: { runnable: SpecCase[];
         </details>
       )}
     </section>
+  );
+}
+
+/** Plan 1G: what is this failure? A suggestion (from the error or the healer) the tester confirms; a site bug -> draft issue. */
+function TriageBox({ c, issue, canFile, onTriage, onDraftBug }: { c: CaseResult; issue?: { number: number; url: string }; canFile: boolean; onTriage: (t: Triage) => void; onDraftBug?: () => Promise<{ number: number; created: boolean }> }) {
+  const suggested = suggestVerdict(c);
+  const t: Triage | undefined = c.triage ?? (suggested ? { verdict: suggested, by: 'auto' } : undefined);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  async function draft(): Promise<void> {
+    setBusy(true);
+    setErr('');
+    try {
+      const b = await onDraftBug!();
+      setMsg(b.created ? `Draft bug #${b.number} created on GitHub (labels: qa-forge-bug, draft).` : `Added this run to bug #${b.number}.`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="box stack" aria-label="What is it">
+      <label className="f">
+        What is it?
+        <select aria-label="What is it?" value={t?.verdict ?? ''} onChange={(e) => onTriage({ ...c.triage, verdict: e.target.value as Verdict, by: 'tester' })}>
+          {!t && <option value="">Choose…</option>}
+          {VERDICTS.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}{t?.verdict === v.id && t.by === 'auto' ? ' (suggested)' : t?.verdict === v.id && t.by === 'healer' ? ' (healer says)' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      {t && <div className="muted">{VERDICTS.find((v) => v.id === t.verdict)?.hint}</div>}
+      {t?.verdict === 'site-bug' && canFile && onDraftBug && (
+        <>
+          {issue && <div className="muted">Open issue: <a href={issue.url} target="_blank" rel="noreferrer">bug #{issue.number}</a></div>}
+          {msg ? (
+            <div className="alert ok" role="status">{msg}</div>
+          ) : (
+            <button className="btn" onClick={() => void draft()} disabled={busy}>
+              {busy ? <><span className="spin" /> Sending…</> : issue ? `🐞 Add this run to bug #${issue.number}` : '🐞 Draft a bug issue on GitHub'}
+            </button>
+          )}
+          {!issue && !msg && <div className="muted">Steps, expected vs actual and the screenshots, as a draft issue in the tests repo. Screenshots go to the branch {EVIDENCE_BRANCH}, not main.</div>}
+          {err && <div className="alert bad" role="alert">Could not send: {err}</div>}
+        </>
+      )}
+    </div>
   );
 }

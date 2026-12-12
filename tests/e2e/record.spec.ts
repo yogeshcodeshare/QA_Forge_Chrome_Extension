@@ -606,6 +606,21 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
   await panel.screenshot({ path: 'test-results/shots/tab-run.png', fullPage: true });
   await rows.filter({ hasText: 'TC-HOME-004' }).scrollIntoViewIfNeeded();
   await panel.screenshot({ path: 'test-results/shots/tab-run-known-bug.png' });
+
+  // Plan 1G: the failure gets a suggested verdict; a site bug becomes a draft GitHub issue (one per test).
+  const triage = rows.filter({ hasText: 'TC-HOME-002' }).getByLabel('What is it', { exact: true });
+  await expect(triage.getByLabel('What is it?')).toHaveValue('site-bug');
+  await expect(triage.getByRole('option', { name: 'Site bug (suggested)' })).toBeAttached();
+  await triage.getByRole('button', { name: '🐞 Draft a bug issue on GitHub' }).click();
+  await expect(triage.getByRole('status')).toContainText('Draft bug #1 created on GitHub');
+  await expect(rows.filter({ hasText: 'TC-HOME-002' }).locator('small.warntext')).toContainText('Site bug · bug #1');
+  await triage.scrollIntoViewIfNeeded();
+  await panel.screenshot({ path: 'test-results/shots/bug-draft.png' });
+  const bug = state.issues![0];
+  expect(bug).toMatchObject({ title: '[TC-HOME-002] Offers heading says Cyber Monday: site bug', labels: ['qa-forge-bug', 'draft'] });
+  expect(bug.body).toContain('The page heading should contain "Cyber Monday", but it is "Brick Friday offers".');
+  expect(bug.body).toContain('blob/qa-forge/bug-evidence/bugs/TC-HOME-002/');
+  expect(state.repos['tester/demo-tests'].branches?.['qa-forge/bug-evidence']).toBeTruthy();
   await expect(panel.locator('body')).toContainText('page heading should contain "Cyber Monday" (it is "Brick Friday offers")');
   // The group's window is closed when the run ends.
   expect(await panel.evaluate(async () => (await chrome.tabGroups.query({ title: 'QA Forge' })).length)).toBe(0);
