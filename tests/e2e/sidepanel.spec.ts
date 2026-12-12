@@ -102,26 +102,36 @@ test('connect → add LEGO project → home stats → library → case detail', 
 
   // Library, by page
   await panel.getByRole('button', { name: '☰ Library' }).click();
+  // Plan 1E: names first, with counts; click a name to see its cases.
+  await expect(panel.getByRole('button', { name: 'Open home (6 cases)' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Open checkout (1 case)' })).toBeVisible();
+  await expect(panel.getByRole('listitem').filter({ hasText: 'home' }).first()).toContainText('automated');
+  await expect(panel.getByText(/TC-HOME-001/)).toHaveCount(0); // no case rows until a name is opened
+  await panel.screenshot({ path: 'test-results/shots/library-names.png' });
+  await panel.getByRole('button', { name: 'Open home (6 cases)' }).click();
   await expect(panel.getByRole('heading', { name: 'home (6)' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: 'checkout (1)' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /TC-HOME-001/ })).toBeVisible();
+  await panel.getByRole('button', { name: '← All pages' }).click();
+  await expect(panel.getByRole('button', { name: 'Open checkout (1 case)' })).toBeVisible();
 
   // Filter + search
   await panel.getByLabel('Search test cases').fill('sku');
   await expect(panel.getByText('1 of 10 cases')).toBeVisible();
   await panel.getByLabel('Search test cases').fill('');
   await panel.getByLabel('Automation filter').selectOption('manual');
-  await expect(panel.getByRole('heading', { name: 'checkout (1)' })).toBeVisible();
-  await expect(panel.getByRole('heading', { name: /home/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Open checkout (1 case)' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /^Open home/ })).toHaveCount(0);
   await panel.getByLabel('Automation filter').selectOption('all');
 
   // By suite
   await panel.getByRole('button', { name: 'By suite' }).click();
-  await expect(panel.getByRole('heading', { name: 'smoke (2)' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Open smoke (2 cases)' })).toBeVisible();
   await expect(panel.getByText('10 of 10 cases')).toBeVisible(); // a case in several suites counts once
   await panel.screenshot({ path: 'test-results/shots/library.png' });
 
   // Detail
   await panel.getByRole('button', { name: 'By page' }).click();
+  await panel.getByLabel('Search test cases').fill('TC-SEARCH-002'); // a search lists the cases directly
   await panel.getByRole('button', { name: /TC-SEARCH-002 Search with SKU/ }).click();
   await expect(panel.getByRole('heading', { name: /TC-SEARCH-002/ })).toBeVisible();
   await expect(panel.getByRole('link', { name: 'tests/search/search.spec.ts' })).toHaveAttribute('href', 'https://github.com/tester/Lego_QA_Forge/blob/HEAD/tests/search/search.spec.ts');

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { filterCases, groupCases, type GroupBy } from '../../core/library';
+import { filterCases, groupCases, plural, summarize, type Group, type GroupBy } from '../../core/library';
 import { grepForIds, saveSuite, validSuiteName } from '../../core/suites';
 import type { Priority, TestCase } from '../../core/types';
 import { useApp } from '../state';
@@ -14,6 +14,8 @@ export function LibraryScreen() {
   const [prio, setPrio] = useState<Priority[]>([]);
   const [auto, setAuto] = useState<'all' | 'automated' | 'manual'>('all');
   const [open, setOpen] = useState<TestCase | null>(null);
+  /** The page / feature / suite whose cases are shown; null = the name cards. */
+  const [group, setGroup] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const toggle = (ids: string[], on: boolean): void =>
@@ -31,6 +33,11 @@ export function LibraryScreen() {
   if (!d) return <p className="muted"><span className="spin" /> Loading…</p>;
   if (open) return <CaseDetail tc={open} onBack={() => setOpen(null)} repo={app.active!.id} />;
 
+  const openGroup = group ? groups.find((g) => g.key === group) : undefined;
+  const cardsView = !openGroup && !text.trim() && !picking;
+  const runGroup = (g: Group): void =>
+    app.runCases({ name: `${g.key} (${by})`, ids: g.cases.filter((c) => c.automation === 'automated').map((c) => c.id) });
+
   // A case can sit in several suites, so count unique ids, not rows.
   const shown = new Set(groups.flatMap((g) => g.cases.map((c) => c.id))).size;
 
@@ -38,7 +45,7 @@ export function LibraryScreen() {
     <div className="stack">
       <div className="seg" role="group" aria-label="Group by">
         {(['page', 'feature', 'suite'] as GroupBy[]).map((g) => (
-          <button key={g} aria-pressed={by === g} onClick={() => setBy(g)}>By {g}</button>
+          <button key={g} aria-pressed={by === g} onClick={() => { setBy(g); setGroup(null); }}>By {g}</button>
         ))}
       </div>
       <input className="in" placeholder="Search id, title, page, feature…" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search test cases" />
@@ -62,43 +69,76 @@ export function LibraryScreen() {
         </button>
       </div>
 
-      {groups.map((g) => (
-        <section key={g.key}>
-          <h3 className="row">
-            {picking && (
-              <input type="checkbox" aria-label={`Select all in ${g.key}`} checked={g.cases.every((c) => picked.has(c.id))} onChange={(e) => toggle(g.cases.map((c) => c.id), e.target.checked)} />
-            )}
-            <span className="grow">{g.key} ({g.cases.length})</span>
-            {!picking && !app.active?.local && g.cases.some((c) => c.automation === 'automated') && (
-              <button className="btn sm" title={`Run the automated cases of ${g.key}`} aria-label={`Run ${g.key}`}
-                onClick={() => app.runCases({ name: `${g.key} (${by})`, ids: g.cases.filter((c) => c.automation === 'automated').map((c) => c.id) })}>▶ Run</button>
-            )}
-          </h3>
-          <div className="list">
-            {g.cases.map((tc) => (
-              <div key={`${g.key}-${tc.id}`} className="li click" role="button" tabIndex={0}
-                onClick={() => (picking ? toggle([tc.id], !picked.has(tc.id)) : setOpen(tc))}
-                onKeyDown={(e) => e.key === 'Enter' && (picking ? toggle([tc.id], !picked.has(tc.id)) : setOpen(tc))}>
-                {picking && <input type="checkbox" aria-label={`Select ${tc.id}`} checked={picked.has(tc.id)} onChange={() => undefined} tabIndex={-1} />}
-                <div className="t">
-                  <b>{tc.id} {tc.title}</b>
-                  <small>{by === 'page' ? tc.feature : tc.page} · {tc.priority}</small>
-                </div>
-                {tc.automation === 'automated' ? (
-                  <span className="pill ok">auto</span>
-                ) : (
-                  <span className="pill warn">{tc.automation}</span>
+      {/* Plan 1E: names first (page / feature / suite cards); a search or building a suite lists the cases directly. */}
+      {cardsView ? (
+        <div className="namecards" role="list" aria-label={`${by}s`}>
+          {groups.map((g) => (
+            <NameCard key={g.key} g={g} canRun={!app.active?.local} onOpen={() => setGroup(g.key)} onRun={() => runGroup(g)} />
+          ))}
+        </div>
+      ) : (
+        <>
+          {openGroup && (
+            <button className="linkbtn" style={{ alignSelf: 'flex-start' }} onClick={() => setGroup(null)}>← All {by === 'feature' ? 'features' : by === 'suite' ? 'suites' : 'pages'}</button>
+          )}
+          {(openGroup ? [openGroup] : groups).map((g) => (
+            <section key={g.key}>
+              <h3 className="row">
+                {picking && (
+                  <input type="checkbox" aria-label={`Select all in ${g.key}`} checked={g.cases.every((c) => picked.has(c.id))} onChange={(e) => toggle(g.cases.map((c) => c.id), e.target.checked)} />
                 )}
+                <span className="grow">{g.key} ({g.cases.length})</span>
+                {!picking && !app.active?.local && g.cases.some((c) => c.automation === 'automated') && (
+                  <button className="btn sm" title={`Run the automated cases of ${g.key}`} aria-label={`Run ${g.key}`}
+                    onClick={() => runGroup(g)}>▶ Run</button>
+                )}
+              </h3>
+              <div className="list">
+                {g.cases.map((tc) => (
+                  <div key={`${g.key}-${tc.id}`} className="li click" role="button" tabIndex={0}
+                    onClick={() => (picking ? toggle([tc.id], !picked.has(tc.id)) : setOpen(tc))}
+                    onKeyDown={(e) => e.key === 'Enter' && (picking ? toggle([tc.id], !picked.has(tc.id)) : setOpen(tc))}>
+                    {picking && <input type="checkbox" aria-label={`Select ${tc.id}`} checked={picked.has(tc.id)} onChange={() => undefined} tabIndex={-1} />}
+                    <div className="t">
+                      <b>{tc.id} {tc.title}</b>
+                      <small>{by === 'page' ? tc.feature : tc.page} · {tc.priority}</small>
+                    </div>
+                    {tc.automation === 'automated' ? (
+                      <span className="pill ok">auto</span>
+                    ) : (
+                      <span className="pill warn">{tc.automation}</span>
+                    )}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </section>
-      ))}
+            </section>
+          ))}
+        </>
+      )}
       {groups.length === 0 && <p className="muted">No cases match.</p>}
       {picking && picked.size > 0 && !app.active?.local && (
         <button className="btn block" onClick={() => app.runCases({ name: `${picked.size} selected case${picked.size > 1 ? 's' : ''}`, ids: [...picked] })}>▶ Run the {picked.size} selected now (no suite needed)</button>
       )}
       {picking && <SuiteBar ids={[...picked]} onDone={() => { setPicking(false); setPicked(new Set()); }} />}
+    </div>
+  );
+}
+
+/** A page / feature / suite name with its counts; click to see its cases. */
+function NameCard({ g, canRun, onOpen, onRun }: { g: Group; canRun: boolean; onOpen: () => void; onRun: () => void }) {
+  const s = summarize(g);
+  return (
+    <div className="namecard" role="listitem">
+      <button className="open" onClick={onOpen} aria-label={`Open ${s.key} (${plural(s.total, 'case')})`}>
+        <b>{s.key}</b>
+        <small>
+          {plural(s.total, 'case')} · {s.automated === 0 ? 'manual only' : `${s.automated} automated${s.manual ? ` · ${s.manual} manual` : ''}`}
+        </small>
+        <small className="muted">{s.priorities}</small>
+      </button>
+      {canRun && s.automated > 0 && (
+        <button className="btn sm" title={`Run the ${plural(s.automated, 'automated case')} of ${s.key}`} aria-label={`Run ${s.key}`} onClick={onRun}>▶ Run</button>
+      )}
     </div>
   );
 }

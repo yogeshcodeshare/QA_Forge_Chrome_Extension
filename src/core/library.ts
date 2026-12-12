@@ -94,3 +94,28 @@ export function stats(cases: TestCase[], suites: SuitesFile): Stats {
     byPage: [...pages.entries()].map(([page, count]) => ({ page, count })).sort((a, b) => b.count - a.count),
   };
 }
+
+export interface GroupSummary {
+  key: string;
+  total: number;
+  automated: number;
+  manual: number;
+  /** "p0 3 · p1 2" */
+  priorities: string;
+}
+
+/** What a name card shows: how many cases, how many run by themselves, priorities. */
+export function summarize(g: Group): GroupSummary {
+  const automated = g.cases.filter((c) => c.automation === 'automated').length;
+  const prio = new Map<string, number>();
+  for (const c of g.cases) prio.set(c.priority, (prio.get(c.priority) ?? 0) + 1);
+  return {
+    key: g.key,
+    total: g.cases.length,
+    automated,
+    manual: g.cases.length - automated,
+    priorities: [...prio.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([p, n]) => `${p} ${n}`).join(' · '),
+  };
+}
+
+export const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
