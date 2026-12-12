@@ -70,3 +70,27 @@ describe('document from what the tester said', () => {
     expect(() => checkWriteUp({}, ids, 'x')).toThrow(/no summary/);
   });
 });
+
+describe('plan 1J: Word document', () => {
+  // 1x1 PNG and a tiny JPEG header (SOF0 says 640x360).
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  it('same content as the PDF: title, summary, expected, steps with the tester words, screenshots; valid package', async () => {
+    const { unzipSync, strFromU8 } = await import('fflate');
+    const { buildStepDocDocx } = await import('../../src/core/docx');
+    const withShot = { ...draft, steps: draft.steps.map((s, i) => (i === 1 ? { ...s, screenshotId: 'a' } : s)) };
+    const z = unzipSync(buildStepDocDocx({ draft: withShot, title: 'Search → results', projectName: 'LEGO KSA', shots: { a: png }, author: 'tester' }));
+    expect(Object.keys(z).sort()).toEqual(['[Content_Types].xml', '_rels/.rels', 'docProps/core.xml', 'word/_rels/document.xml.rels', 'word/document.xml', 'word/media/image1.png', 'word/styles.xml']);
+    const doc = strFromU8(z['word/document.xml']);
+    for (const t of ['Search → results', 'Summary', 'Expected result', 'What the tester explained', 'Tester: On a home page right corner', 'r:embed="rIdImg1"', 'by tester']) expect(doc).toContain(t);
+    expect(doc).toContain('&quot;Minimum Search query length is 3&quot;');
+    expect(strFromU8(z['word/_rels/document.xml.rels'])).toContain('Target="media/image1.png"');
+  });
+
+  it('reads image sizes from PNG and JPEG headers', async () => {
+    const { imageSize } = await import('../../src/core/docx');
+    expect(imageSize(Uint8Array.from(atob(png.split(',')[1]), (c) => c.charCodeAt(0)))).toEqual({ w: 1, h: 1 });
+    const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0x68, 0x02, 0x80, 0x03, 0, 0, 0, 0, 0, 0]);
+    expect(imageSize(jpg)).toEqual({ w: 640, h: 360 });
+  });
+});

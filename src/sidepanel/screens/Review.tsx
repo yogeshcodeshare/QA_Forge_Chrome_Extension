@@ -117,15 +117,38 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
     }
   }
 
+  async function loadShots(): Promise<Record<string, string>> {
+    const shots: Record<string, string> = {};
+    for (const s of draft.steps) if (s.screenshotId) shots[s.screenshotId] = (await db.getShot(s.screenshotId))?.dataUrl ?? '';
+    for (const k of Object.keys(shots)) if (!shots[k]) delete shots[k];
+    return shots;
+  }
+
   async function exportPdf(): Promise<void> {
     setBusy(true);
     try {
-      const shots: Record<string, string> = {};
-      for (const s of draft.steps) if (s.screenshotId) shots[s.screenshotId] = (await db.getShot(s.screenshotId))?.dataUrl ?? '';
-      for (const k of Object.keys(shots)) if (!shots[k]) delete shots[k];
+      const shots = await loadShots();
       const { buildStepDocPdf } = await import('../../core/pdf'); // jsPDF loads only when needed
       const pdf = buildStepDocPdf({ draft, title, projectName: app.active?.name ?? '', shots, author: app.user?.login });
       pdf.save(`${fileSafe(title || 'recording')}.pdf`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Plan 1J: the same document as a Word file. */
+  async function exportDocx(): Promise<void> {
+    setBusy(true);
+    try {
+      const shots = await loadShots();
+      const { buildStepDocDocx } = await import('../../core/docx');
+      const bytes = buildStepDocDocx({ draft, title, projectName: app.active?.name ?? '', shots, author: app.user?.login });
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${fileSafe(title || 'recording')}.docx`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } finally {
       setBusy(false);
     }
@@ -191,6 +214,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
 
       <div className="row">
         <button className="btn primary grow" onClick={exportPdf} disabled={busy || !draft.steps.length}>{busy ? <span className="spin" /> : '⬇ Export PDF'}</button>
+        <button className="btn" onClick={exportDocx} disabled={busy || !draft.steps.length} title="The same document as a Word file">⬇ Word</button>
         <button className="btn danger" onClick={async () => { if (confirm('Delete this recording and its screenshots?')) { await db.deleteDraft(draft.id); app.go('home'); } }}>Delete</button>
       </div>
     </div>

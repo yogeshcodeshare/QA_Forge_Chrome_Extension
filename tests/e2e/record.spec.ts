@@ -200,6 +200,13 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   const pdfPath = await pdf.path();
   expect(fs.readFileSync(pdfPath!).subarray(0, 5).toString()).toBe('%PDF-');
   expect(fs.statSync(pdfPath!).size).toBeGreaterThan(20_000); // has screenshots
+  // Word export (plan 1J): a real .docx (zip) with the screenshots inside.
+  const [word] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('button', { name: '⬇ Word' }).click()]);
+  expect(word.suggestedFilename()).toMatch(/\.docx$/);
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const docx = unzipSync(new Uint8Array(fs.readFileSync((await word.path())!)));
+  expect(strFromU8(docx['word/document.xml'])).toContain('Expected result');
+  expect(Object.keys(docx).filter((k) => k.startsWith('word/media/')).length).toBeGreaterThanOrEqual(1);
 
   // Confirm → test case form with the 7 QA fields; JSON in the template standard.
   await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
