@@ -30,5 +30,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['tests/unit/**/*.test.ts'],
+    // Some tests build PDFs with screenshots or start real git / runner processes: ~1 s alone, but several
+    // seconds when the whole suite runs in parallel on a laptop (and on CI). 5 s (the default) was flaky.
+    testTimeout: 30_000,
   },
 });
