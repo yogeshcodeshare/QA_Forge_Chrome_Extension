@@ -29,16 +29,27 @@ const LABELS: Record<FailureCategory, string> = {
 
 const SETUP = /Executable doesn't exist|requires ffmpeg|playwright install|browserType\.launch|Failed to launch|side-by-side configuration/i;
 
-/** "getByRole('link', { name: /Game Boy/i })" → "Game Boy"; "named \"X\"" → "X". */
+const last = (re: RegExp, s: string): string | undefined => [...s.matchAll(re)].at(-1)?.[1];
+
+/**
+ * "getByRole('link', { name: /Game Boy/i })" → "Game Boy"; "named \"X\"" → "X". In a chained locator
+ * (a card that has an "Add to cart" button → its "Game Boy" link) the last name is the element looked for.
+ */
 function what(e: string): string | undefined {
+  const loc = /Locator: (.+)/.exec(e)?.[1] ?? e.split(/Call log:/)[0];
   return (
-    /name:\s*\/(.+?)\/i?\s*\}/.exec(e)?.[1] ??
-    /name:\s*'([^']+)'/.exec(e)?.[1] ??
+    last(/name:\s*\/(.+?)\/i?\s*\}/g, loc) ??
+    last(/name:\s*'([^']+)'/g, loc) ??
     /named "([^"]+)"/.exec(e)?.[1] ??
     /getByText\('([^']+)'\)/.exec(e)?.[1] ??
     /"([^"]+)" should be visible/.exec(e)?.[1] ??
     /"([^"]+)" not found/.exec(e)?.[1]
   );
+}
+
+/** The useful part of a Playwright error: no colour codes, no call log. */
+export function shortError(e: string): string {
+  return e.replace(/\u001b\[[0-9;]*m/g, '').split(/\n\s*Call log:/)[0].replace(/\n{2,}/g, '\n').trim();
 }
 
 export function explainFailure(c: Pick<CaseResult, 'error' | 'knownBug' | 'status'>): FailureExplained {

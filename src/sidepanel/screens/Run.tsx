@@ -6,7 +6,7 @@ import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
-import { explainFailure } from '../../core/failure';
+import { explainFailure, shortError } from '../../core/failure';
 import { storage } from '../../shared/storage';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
@@ -485,12 +485,12 @@ function CaseRow({ c, open, onToggle }: { c: CaseResult; open: boolean; onToggle
           {c.error && (
             <details>
               <summary className="muted">Details (error from the test)</summary>
-              <pre className="json" aria-label="Error">{c.error}</pre>
+              <pre className="json" aria-label="Error">{shortError(c.error)}</pre>
             </details>
           )}
           {c.aiNote && <div className="alert info">🤖 {c.aiNote}</div>}
           {c.failureShot && (
-            <figure>
+            <figure style={{ marginTop: 10 }}>
               <figcaption className="muted">Screen at failure</figcaption>
               <img className="shot" src={c.failureShot} alt={`Screen when ${c.id} failed`} />
             </figure>

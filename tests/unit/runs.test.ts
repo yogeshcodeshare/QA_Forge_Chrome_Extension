@@ -104,7 +104,7 @@ describe('run report PDF', () => {
     const out = pdf.output();
     expect(out.startsWith('%PDF-')).toBe(true);
     for (const t of ['(Test run report)', '(sanity)', 'FAILED: 1 of', '(1 known bug)', '(1 manual \\(not run\\))', 'Expected: Prices start with SAR', 'The site shows something different from what is expected', 'Expected /^SAR/, but the page shows "SR 159".', 'Likely cause \\(AI\\): Currency label changed on the site.', '(Known bugs)', '(still there)', 'Manual checks', 'TC-CHECKOUT-001 Click & Collect with OTP', 'Started by', '(price-format)', 'GitHub Actions \\(Chromium on a GitHub server\\)']) expect(out).toContain(t);
-    expect(pdf.getNumberOfPages()).toBeGreaterThanOrEqual(4); // summary + table, failure, known bugs, details
+    expect(pdf.getNumberOfPages()).toBe(3); // summary + table, one page for the failure, known bugs + manual + details
     expect(out.length).toBeGreaterThan(200_000); // screenshots embedded
   });
 });
@@ -147,6 +147,20 @@ describe('plan 1D: known bugs and manual cases in the results data', () => {
     expect(explainFailure({ status: 'failed', error: "browserContext.newPage: Executable doesn't exist at C:/x/ffmpeg-1013/ffmpeg-win64.exe" }).category).toBe('setup');
     expect(explainFailure({ status: 'failed', error: "expect(locator).toBeVisible() failed\nLocator: getByRole('link', { name: /Game Boy/i })\nError: element(s) not found" })).toMatchObject({ category: 'missing', reason: '"Game Boy" was not found on the page.' });
     expect(explainFailure({ status: 'failed', knownBug: 'x', error: 'Known bug "x" seems fixed' }).category).toBe('fixed');
+    // A chained locator (card with an "Add to cart" button → its "Game Boy" link): the last name is what was looked for.
+    const chained = "Error: expect(locator).toBeVisible() failed\n\nLocator: getByRole('main').getByRole('listitem').filter({ has: getByRole('button', { name: /add to cart/i }) }).getByRole('heading').getByRole('link', { name: /Game Boy/i }).first()\nExpected: visible\nError: element(s) not found\n\nCall log:\n  - waiting for getByRole('button', { name: /other/i })";
+    expect(explainFailure({ status: 'failed', error: chained }).reason).toBe('"Game Boy" was not found on the page.');
     expect(explainFailure({ status: 'failed', error: 'Step 4 "Heading" failed: page heading should contain "Cyber Monday" (it is "Brick Friday offers")' }).reason).toBe('The page heading should contain "Cyber Monday", but it is "Brick Friday offers".');
+  });
+});
+
+describe('plan 1D: report text helpers', () => {
+  it('took(): seconds and minutes', async () => {
+    const { took } = await import('../../src/core/report');
+    expect([took(34_400), took(300_000), took(275_000)]).toEqual(['34 s', '5 min', '4 min 35 s']);
+  });
+  it('shortError(): no colour codes, no call log', async () => {
+    const { shortError } = await import('../../src/core/failure');
+    expect(shortError('Error: \u001b[2mexpect(\u001b[22mlocator).toBeVisible() failed\n\nLocator: x\n\nCall log:\n  - waiting')).toBe('Error: expect(locator).toBeVisible() failed\nLocator: x');
   });
 });

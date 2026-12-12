@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { explainFailure } from './failure';
+import { explainFailure, shortError } from './failure';
 import { ascii } from './pdf';
 import type { CaseResult, RunRecord } from './runs';
 import type { TestCase } from './types';
@@ -33,6 +33,12 @@ export function whereText(run: RunRecord): string {
   if (run.mode === 'tab') return 'This Chrome (a "QA Forge" tab group, run by the extension)';
   if (run.mode === 'local') return `This PC with the QA Forge Runner · ${run.localOpts?.useChrome ? 'installed Google Chrome' : "Playwright's Chromium"}${run.localOpts?.headed === false ? ' (hidden)' : ''}`;
   return 'GitHub Actions (Chromium on a GitHub server)';
+}
+
+/** "300000" → "5 min", "34400" → "34 s". */
+export function took(ms: number): string {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
 }
 
 export function buildRunReportPdf(input: ReportInput): jsPDF {
@@ -91,6 +97,31 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
       /* unreadable image: skip */
     }
   };
+  /** Two screenshots next to each other, same height. */
+  const images = (list: [string, string][]): void => {
+    try {
+      const gap = 12;
+      const colW = (W - 2 * M - gap) / 2;
+      const sizes = list.map(([u]) => doc.getImageProperties(u));
+      const h = Math.min(220, ...sizes.map((p) => (p.height * colW) / p.width));
+      ensure(h + 24);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      doc.setTextColor(...MUTED);
+      list.forEach(([u, cap], i) => {
+        const p = sizes[i];
+        const w = Math.min(colW, (p.width * h) / p.height);
+        const x = M + i * (colW + gap);
+        doc.text(cap, x, y + 9);
+        doc.addImage(u, p.fileType, x, y + 14, w, h);
+        doc.setDrawColor(227, 231, 238);
+        doc.rect(x, y + 14, w, h);
+      });
+      y += h + 24;
+    } catch {
+      /* unreadable image: skip */
+    }
+  };
   const section = (title: string): void => {
     ensure(40);
     y += 8;
@@ -108,7 +139,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   const facts: [string, string][] = [
     ['Website', `${run.baseUrl || input.defaultBaseUrl} (${run.environment === 'production' ? 'production' : 'test environment'})`],
     ['Where', whereText(run)],
-    ['When', `${new Date(run.startedAt).toLocaleString()}${run.finishedAt ? ` · ${Math.round((run.finishedAt - run.startedAt) / 1000)} s` : ''}`],
+    ['When', `${new Date(run.startedAt).toLocaleString()}${run.finishedAt ? ` · took ${took(run.finishedAt - run.startedAt)}` : ''}`],
     ...(run.by ? ([['Started by', run.by]] as [string, string][]) : []),
     ...(res?.commit ? ([['Tests at commit', res.commit.slice(0, 7)]] as [string, string][]) : []),
   ];
@@ -229,13 +260,16 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     const failShot = c.failureShot ?? (failIdx >= 0 ? c.steps[failIdx].shot : undefined);
     const before = failIdx > 0 ? c.steps[failIdx - 1].shot : undefined;
     y += 6;
-    if (failShot) image(failShot, 300, failIdx >= 0 ? `Screen at the failure (step ${failIdx + 1})` : 'Screen at the failure');
-    if (before) image(before, 200, `Step before it (step ${failIdx})`);
+    const failCap = failIdx >= 0 ? `Screen at the failure (step ${failIdx + 1})` : 'Screen at the failure';
+    // Side by side, so the failure page keeps the reason, steps, both screens and the error together.
+    if (failShot && before) images([[failShot, failCap], [before, `Step before it (step ${failIdx})`]]);
+    else if (failShot) image(failShot, 300, failCap);
+    else if (before) image(before, 240, `Step before it (step ${failIdx})`);
     if (!failShot && !before) text('No screenshot was captured for this test.', 9, { color: MUTED });
     if (c.error) {
       y += 4;
       text('Error from the test', 8.5, { bold: true, color: MUTED });
-      text(c.error, 7.5, { color: MUTED, font: 'courier' });
+      text(shortError(c.error), 7.5, { color: MUTED, font: 'courier' });
     }
     if (run.htmlUrl) text(`Video and trace: ${run.htmlUrl}`, 8.5, { color: [43, 108, 176] });
   }
@@ -270,7 +304,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   // ---------- 6. Run details ----------
   section('Run details');
   text(`Tests in this run (${(run.selected ?? cases).length}):`, 9.5, { bold: true });
-  for (const t of run.selected ?? cases.map((c) => ({ id: c.id, title: c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '') }))) text(`${t.id} ${t.title}`, 8.5, { x: 8, color: MUTED });
+  for (const t of run.selected ?? cases.map((c) => ({ id: c.id, title: c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '') }))) text(t.title.startsWith(t.id) ? t.title : `${t.id} ${t.title}`, 8.5, { x: 8, color: MUTED });
   if (run.grepInvert) text(`Left out on purpose: tests tagged ${run.grepInvert.split('|').join(', ')} (production safety).`, 8.5, { color: MUTED });
   if (run.htmlUrl) text(`GitHub run (HTML report, videos, traces): ${run.htmlUrl}`, 8.5, { color: [43, 108, 176] });
   y += 6;

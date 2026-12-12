@@ -546,8 +546,8 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
 test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; hand-written ones are left to the runner', async ({ panel, context }) => {
   test.setTimeout(120_000);
   const { checkPlan, generateSpec } = await import('../../src/ai/plan');
-  const spec = (id: string, title: string, heading: string): string =>
-    generateSpec({ id, title, page: 'home', feature: 'banner', priority: 'p1', suites: ['regression'], section: 'banner', scenarioNo: '1.1', plan: checkPlan([
+  const spec = (id: string, title: string, heading: string, knownBug?: string): string =>
+    generateSpec({ id, title, page: 'home', feature: 'banner', priority: 'p1', suites: ['regression'], section: 'banner', scenarioNo: '1.1', knownBug, plan: checkPlan([
       { do: 'open', path: '/', say: 'Open the home page' },
       { do: 'click', text: 'Shop now', say: 'Click Shop now' },
       { do: 'landsOnPath', path: '/offers', say: 'The offers page opens' },
@@ -563,8 +563,10 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
     'testcases/home/TC-HOME-001.json': tc('TC-HOME-001', 'Shop now opens the offers', 'tests/home/tc-home-001.spec.ts'),
     'testcases/home/TC-HOME-002.json': tc('TC-HOME-002', 'Offers heading says Cyber Monday', 'tests/home/tc-home-002.spec.ts'),
     'testcases/home/TC-HOME-003.json': tc('TC-HOME-003', 'Hand-written test', 'tests/home/home.spec.ts'),
+    'testcases/home/TC-HOME-004.json': tc('TC-HOME-004', 'Offers heading mentions Cyber Monday', 'tests/home/tc-home-004.spec.ts'),
     'tests/home/tc-home-001.spec.ts': spec('TC-HOME-001', 'Shop now opens the offers', 'Brick Friday offers'),
     'tests/home/tc-home-002.spec.ts': spec('TC-HOME-002', 'Offers heading says Cyber Monday', 'Cyber Monday'),
+    'tests/home/tc-home-004.spec.ts': spec('TC-HOME-004', 'Offers heading mentions Cyber Monday', 'Cyber Monday', 'The offers page still says Brick Friday'),
     'tests/home/home.spec.ts': "test('TC-HOME-003 Hand-written test', async ({ page }) => { await page.goto('/'); });",
   });
   state.repos['tester/demo-tests'] = { ...state.repos['tester/Lego_QA_Forge'], full_name: 'tester/demo-tests' };
@@ -586,19 +588,24 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
   await panel.getByRole('button', { name: 'Run banner' }).click();
   await panel.getByRole('button', { name: '🧩 In this Chrome' }).click();
   const info = panel.getByRole('region', { name: 'In this Chrome' });
-  await expect(info).toContainText('2 tests can run in this Chrome');
+  await expect(info).toContainText('3 tests can run in this Chrome');
   await info.getByText('1 need the runner or GitHub').click();
   await expect(info).toContainText('TC-HOME-003 Hand-written test: hand-written Playwright test (runs with the runner or in GitHub)');
-  await panel.getByLabel(/I confirm running 2 tests/).check();
+  await panel.getByLabel(/I confirm running 3 tests/).check();
   await panel.getByRole('button', { name: '▶ Start run' }).click();
-  await expect(panel.getByText(/In this Chrome: \d\/2 tests/)).toBeVisible();
+  await expect(panel.getByText(/In this Chrome: \d\/3 tests/)).toBeVisible();
   // Runs in a tab group of its own, named QA Forge.
   await expect.poll(() => panel.evaluate(async () => (await chrome.tabGroups.query({ title: 'QA Forge' })).length), { timeout: 15_000 }).toBe(1);
   await expect(panel.getByRole('button', { name: '↻ Run again in this Chrome' })).toBeVisible({ timeout: 90_000 });
   const rows = panel.getByTestId('result-row');
   await expect(rows.filter({ hasText: 'TC-HOME-001' })).toContainText('passed');
   await expect(rows.filter({ hasText: 'TC-HOME-002' })).toContainText('failed');
+  // Plan 1D: a known bug that is still there counts as passed and is marked; the failure is explained.
+  await expect(rows.filter({ hasText: 'TC-HOME-004' })).toContainText('known bug');
+  await expect(rows.filter({ hasText: 'TC-HOME-002' })).toContainText('The page heading should contain "Cyber Monday", but it is "Brick Friday offers".');
   await panel.screenshot({ path: 'test-results/shots/tab-run.png', fullPage: true });
+  await rows.filter({ hasText: 'TC-HOME-004' }).scrollIntoViewIfNeeded();
+  await panel.screenshot({ path: 'test-results/shots/tab-run-known-bug.png' });
   await expect(panel.locator('body')).toContainText('page heading should contain "Cyber Monday" (it is "Brick Friday offers")');
   // The group's window is closed when the run ends.
   expect(await panel.evaluate(async () => (await chrome.tabGroups.query({ title: 'QA Forge' })).length)).toBe(0);
