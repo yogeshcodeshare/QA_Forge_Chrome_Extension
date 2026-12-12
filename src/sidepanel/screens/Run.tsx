@@ -7,12 +7,13 @@ import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, st
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
 import { environmentFor, environmentsOf, suiteBlocked } from '../../core/environments';
+import { Trends } from './Trends';
 import { BROWSERS, browserLabel, browsersLabel, cleanBrowsers, type BrowserKey } from '../../core/browsers';
 import { explainFailure, shortError } from '../../core/failure';
 import { EVIDENCE_BRANCH, fileBug, openBugIssues, suggestVerdict, VERDICTS, verdictLabel, type Triage, type Verdict } from '../../core/triage';
 import { storage } from '../../shared/storage';
 
-type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string };
+type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string } | { kind: 'trends' };
 
 /** Poll interval; tests shorten it via localStorage. */
 const pollMs = (): number => {
@@ -33,8 +34,9 @@ export function RunScreen() {
     }
   }, [app.pendingRun, app]);
   if (view.kind === 'consent') return <Consent suite={view.suite} sel={view.sel} onCancel={() => setView({ kind: 'home' })} onStarted={(id) => setView({ kind: 'run', id })} />;
+  if (view.kind === 'trends') return <Trends onBack={() => setView({ kind: 'home' })} onOpen={(id) => setView({ kind: 'run', id })} />;
   if (view.kind === 'run') return <RunView key={view.id} id={view.id} onBack={() => setView({ kind: 'home' })} onOpen={(id) => setView({ kind: 'run', id })} />;
-  return <RunHome onRun={(suite) => setView({ kind: 'consent', suite })} onOpen={(id) => setView({ kind: 'run', id })} />;
+  return <RunHome onRun={(suite) => setView({ kind: 'consent', suite })} onOpen={(id) => setView({ kind: 'run', id })} onTrends={() => setView({ kind: 'trends' })} />;
 }
 
 function useRuns(projectId: string, tick: unknown): RunRecord[] {
@@ -45,7 +47,7 @@ function useRuns(projectId: string, tick: unknown): RunRecord[] {
   return runs;
 }
 
-function RunHome({ onRun, onOpen }: { onRun: (s: string) => void; onOpen: (id: string) => void }) {
+function RunHome({ onRun, onOpen, onTrends }: { onRun: (s: string) => void; onOpen: (id: string) => void; onTrends: () => void }) {
   const app = useApp();
   const d = app.data!;
   const runs = useRuns(app.active!.id, d);
@@ -76,7 +78,10 @@ function RunHome({ onRun, onOpen }: { onRun: (s: string) => void; onOpen: (id: s
         {!suites.length && <div className="li muted">No suites yet. Build one in the Library.</div>}
       </div>
 
-      <h3>Recent runs</h3>
+      <div className="row">
+        <h3 className="grow">Recent runs</h3>
+        {runs.some((r) => r.status === 'completed' && r.results) && <button className="btn sm" onClick={onTrends}>📈 Trends</button>}
+      </div>
       {!runs.length && <p className="muted">No runs yet.</p>}
       <div className="list">
         {runs.slice(0, 15).map((r) => (

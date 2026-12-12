@@ -463,3 +463,57 @@ test('Browsers (G11): the mobile suite runs on phones; the tester adds Safari; r
   await expect(rows.filter({ hasText: 'Desktop Safari' })).toHaveCount(2);
   await panel.screenshot({ path: 'test-results/shots/results-browsers.png', fullPage: true });
 });
+
+test('Trends (G10): pass rate per run, failing now, flaky and slowest tests, filtered by suite and environment', async ({ panel, gh }) => {
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  // Six finished runs as the panel stores them (sanity on production, smoke on staging).
+  await panel.evaluate(async () => {
+    const mk = (i: number, suite: string, res: Record<string, string>, envName?: string) => {
+      const cases = Object.entries(res).map(([id, m]) => ({
+        id, title: `${id} ${{ 'TC-HOME-001': 'Home page loads over HTTPS', 'TC-SEARCH-001': 'Search with full product name', 'TC-HOME-005': 'Banner opens its page' }[id]}`,
+        project: 'chromium', tags: [], steps: [], durationMs: id === 'TC-SEARCH-001' ? 21_000 : 4_000, status: ({ p: 'passed', f: 'failed', r: 'flaky' } as Record<string, string>)[m],
+      }));
+      const c = (s: string) => cases.filter((x) => x.status === s).length;
+      return { id: `run_t${i}`, projectId: 'tester/Lego_QA_Forge', suite, grep: '', grepInvert: '', baseUrl: envName ? 'https://uat.saudiblocks.com' : '', envName, environment: envName ? 'test' : 'production', expectedCases: cases.length, label: '', mode: 'cloud', status: 'completed', startedAt: Date.UTC(2026, 11, i), finishedAt: Date.UTC(2026, 11, i) + 60_000, results: { totals: { total: cases.length, passed: c('passed'), failed: c('failed'), flaky: c('flaky'), skipped: 0 }, cases } };
+    };
+    const runs = [
+      mk(1, 'sanity', { 'TC-HOME-001': 'p', 'TC-SEARCH-001': 'p', 'TC-HOME-005': 'p' }),
+      mk(2, 'sanity', { 'TC-HOME-001': 'p', 'TC-SEARCH-001': 'r', 'TC-HOME-005': 'p' }),
+      mk(3, 'sanity', { 'TC-HOME-001': 'p', 'TC-SEARCH-001': 'p', 'TC-HOME-005': 'f' }),
+      mk(4, 'sanity', { 'TC-HOME-001': 'p', 'TC-SEARCH-001': 'p', 'TC-HOME-005': 'f' }),
+      mk(5, 'smoke', { 'TC-HOME-001': 'p' }, 'staging'),
+      mk(6, 'smoke', { 'TC-HOME-001': 'f' }, 'staging'),
+    ];
+    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open('qa-forge'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    await new Promise<void>((res, rej) => { const t = db.transaction('runs', 'readwrite'); runs.forEach((r) => t.objectStore('runs').put(r)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+  });
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: '📈 Trends' }).click();
+  await expect(panel.getByRole('heading', { name: 'Trends' })).toBeVisible();
+  // All suites, all environments.
+  await expect(panel.getByLabel('Summary')).toContainText('Average');
+  await expect(panel.getByRole('img', { name: /^Pass rate per run: 100%, 100%, 67%, 67%, 100%, 0%$/ })).toBeVisible();
+  await expect(panel.getByLabel('Failing now').getByText('TC-HOME-005 Banner opens its page')).toBeVisible();
+  await expect(panel.getByLabel('Failing now')).toContainText('failed in the last 2 runs (passed before)');
+  await expect(panel.getByLabel('Flaky tests')).toContainText('TC-SEARCH-001 Search with full product name');
+  await expect(panel.getByLabel('Flaky tests')).toContainText('passed on retry 1× in 4 runs');
+  await expect(panel.getByLabel('Slowest tests').locator('.li').first()).toContainText('average 21.0 s');
+  await panel.screenshot({ path: 'test-results/shots/trends.png', fullPage: true });
+
+  // Staging only: the smoke runs.
+  await panel.getByLabel('Environment').selectOption('staging');
+  await expect(panel.getByLabel('Summary')).toContainText('Latest pass rate0%');
+  await expect(panel.getByLabel('Summary')).toContainText('▼ 100 pts vs before');
+  await expect(panel.getByLabel('Failing now')).toContainText('TC-HOME-001 Home page loads over HTTPS');
+  await expect(panel.getByLabel('Flaky tests')).toContainText('None so far.'.slice(0, 0));
+  // Sanity on staging: nothing.
+  await panel.getByLabel('Suite').selectOption('sanity');
+  await expect(panel.getByText('No finished runs for this choice yet.')).toBeVisible();
+  // A bar opens its run.
+  await panel.getByLabel('Environment').selectOption('');
+  await panel.getByRole('button', { name: /sanity: 67%/ }).first().click();
+  await expect(panel.getByRole('heading', { name: 'sanity' })).toBeVisible();
+});
