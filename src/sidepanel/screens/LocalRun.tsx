@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { browsersParam, cleanBrowsers } from '../../core/browsers';
 import { SETUP } from '../../core/failure';
 import { applyEvent, healTarget, LocalRunner, type ChangedFile, type LiveTest, type LocalChanges, type RunnerEvent } from '../../core/local';
-import { openHealPr, type HealPrResult } from '../../core/healPr';
+import { healBranch, openHealPr, type AgentKind, type HealPrResult } from '../../core/healPr';
 import { verdictFromHealer, verdictLabel, type Verdict } from '../../core/triage';
 import { parseResults, type CaseResult, type RunPlan, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
@@ -301,8 +301,9 @@ export function HealPanel({ projectId, failedTitles, onVerdict }: { projectId: s
   );
 }
 
-/** Plan 1F: send the healer's changes to GitHub as a pull request (new branch, never main). */
-function HealPr({ projectId, path, failedTitles, summary, changed }: { projectId: string; path: string; failedTitles: string[]; summary: string; changed: ChangedFile[] }) {
+/** Plan 1F (+ G14): send an agent's changes to GitHub as a pull request (new branch, never main). */
+export function HealPr({ projectId, path, failedTitles, summary, changed, kind = 'heal', target }: { projectId: string; path: string; failedTitles: string[]; summary: string; changed: ChangedFile[]; kind?: AgentKind; target?: string }) {
+  const who = kind === 'heal' ? 'healer' : kind === 'plan' ? 'planner' : 'generator';
   const app = useApp();
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
   const [pr, setPr] = useState<HealPrResult | null>(null);
@@ -319,7 +320,7 @@ function HealPr({ projectId, path, failedTitles, summary, changed }: { projectId
     try {
       const changes = await runner.readChanges(path);
       setSkipped(changes.skipped);
-      const r = await openHealPr(app.gh!, project!, { changes, failedTitles, summary });
+      const r = await openHealPr(app.gh!, project!, { kind, target, changes, failedTitles, summary });
       setPr(r);
       setState('sent');
     } catch (e) {
@@ -329,13 +330,13 @@ function HealPr({ projectId, path, failedTitles, summary, changed }: { projectId
   }
 
   async function stash(): Promise<void> {
-    const r = await runner.stashChanges(path, `QA Forge: healer changes sent as ${pr?.branch ?? 'a pull request'}`).catch((e: Error) => ({ ok: false, error: e.message }));
+    const r = await runner.stashChanges(path, `QA Forge: ${who} changes sent as ${pr?.branch ?? 'a pull request'}`).catch((e: Error) => ({ ok: false, error: e.message }));
     setTidy(r.ok ? 'Done: the folder matches GitHub again. The changes are kept in "git stash" (and in the pull request).' : `Could not tidy the folder: ${r.error}`);
   }
 
   if (state === 'sent' && pr) {
     return (
-      <div className="stack" aria-label="Healer pull request">
+      <div className="stack" aria-label={kind === 'heal' ? 'Healer pull request' : 'Pull request'}>
         <div className="alert ok">
           Pull request #{pr.number} opened on branch <code>{pr.branch}</code> ({pr.files.length} file{pr.files.length === 1 ? '' : 's'}).{' '}
           <a href={pr.url} target="_blank" rel="noreferrer">Open it on GitHub</a> to review, run the suite on that branch, then merge.
@@ -352,11 +353,11 @@ function HealPr({ projectId, path, failedTitles, summary, changed }: { projectId
   }
   return (
     <div className="stack">
-      {earlier.length > 0 && <div className="alert warn">These files already had your own edits before the healer started; they will be in the pull request too: {earlier.map((c) => c.file).join(', ')}.</div>}
+      {earlier.length > 0 && <div className="alert warn">These files already had your own edits before the {who} started; they will be in the pull request too: {earlier.map((c) => c.file).join(', ')}.</div>}
       <button className="btn primary" onClick={send} disabled={state === 'sending'}>
-        {state === 'sending' ? <><span className="spin" /> Opening a pull request…</> : '⬆ Open a pull request with these fixes'}
+        {state === 'sending' ? <><span className="spin" /> Opening a pull request…</> : `⬆ Open a pull request with ${kind === 'heal' ? 'these fixes' : kind === 'plan' ? 'this plan' : 'these tests'}`}
       </button>
-      <div className="muted">Goes to a new branch <code>qa-forge/heal-…</code> in {project.id}, never straight to {project.defaultBranch}. You review and merge it on GitHub.</div>
+      <div className="muted">Goes to a new branch <code>{healBranch(new Date(0), kind).replace(/-\d.*$/, '-…')}</code> in {project.id}, never straight to {project.defaultBranch}. You review and merge it on GitHub.</div>
       {err && <div className="alert bad" role="alert">Could not open the pull request: {err}</div>}
     </div>
   );

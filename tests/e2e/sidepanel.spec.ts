@@ -517,3 +517,92 @@ test('Trends (G10): pass rate per run, failing now, flaky and slowest tests, fil
   await panel.getByRole('button', { name: /sanity: 67%/ }).first().click();
   await expect(panel.getByRole('heading', { name: 'sanity' })).toBeVisible();
 });
+
+test('Plan & write tests (G14): the planner writes a plan, the generator writes an item, both go to GitHub as pull requests', async ({ panel, gh }) => {
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const plan = fs.readFileSync(path.resolve(here, '../fixtures/search.plan.md'), 'utf8');
+  repo.files['specs/search.plan.md'] = repo.commits.at(-1)!.files['specs/search.plan.md'] = plan;
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  // Stand-in for the runner + Claude Code (the real ones are tested in runner.test.ts).
+  await panel.evaluate(() => {
+    const w = window as unknown as { __sent: { type: string; agent?: string; target?: string }[] };
+    w.__sent = [];
+    let last = '';
+    chrome.permissions.request = (async () => true) as typeof chrome.permissions.request;
+    (chrome.runtime as unknown as { connectNative: unknown }).connectNative = () => {
+      const msgL: ((m: unknown) => void)[] = [];
+      const emit = (m: unknown, ms: number): void => void setTimeout(() => msgL.forEach((l) => l(m)), ms);
+      const cartPlan = '# cart test plan\n\n## Test Scenarios\n\n### 1. cart\n\n#### 1.1 Add a product to the cart\n\n#### 1.2 Remove it again\n';
+      return {
+        onMessage: { addListener: (l: (m: unknown) => void) => msgL.push(l) },
+        onDisconnect: { addListener: () => undefined },
+        disconnect: () => undefined,
+        postMessage: (m: { type: string; agent?: string; target?: string }) => {
+          w.__sent.push(m);
+          if (m.type === 'hello') emit({ type: 'hello', version: '0.12.0', node: 'v24', platform: 'win32' }, 10);
+          if (m.type === 'check') emit({ type: 'check', ok: true, name: 'LEGO KSA', branch: 'main', commit: '3a6f746', dirty: false }, 10);
+          if (m.type === 'agent' && m.agent === 'planner') {
+            last = 'plan';
+            emit({ type: 'agent-log', text: '▸ browser_navigate {"url":"https://lego.saudiblocks.com/saudi-en/"}' }, 50);
+            emit({ type: 'agent-done', code: 0, summary: 'Saved specs/cart.plan.md with 2 scenarios.', changed: [{ status: '??', file: 'specs/cart.plan.md' }] }, 300);
+          }
+          if (m.type === 'agent' && m.agent === 'generator') {
+            last = 'gen';
+            emit({ type: 'agent-log', text: '▸ generator_setup_page {}' }, 50);
+            emit({ type: 'agent-done', code: 0, summary: 'Wrote tests/cart/tc-cart-001.spec.ts and testcases/cart/TC-CART-001.json.', changed: [{ status: '??', file: 'tests/cart/tc-cart-001.spec.ts' }, { status: '??', file: 'testcases/cart/TC-CART-001.json' }] }, 300);
+          }
+          if (m.type === 'read-changes') {
+            const files = last === 'plan'
+              ? [{ path: 'specs/cart.plan.md', content: btoa(cartPlan) }]
+              : [{ path: 'specs/cart.plan.md', content: btoa(cartPlan) }, { path: 'tests/cart/tc-cart-001.spec.ts', content: btoa('// TC-CART-001') }, { path: 'testcases/cart/TC-CART-001.json', content: btoa('{"id":"TC-CART-001"}') }];
+            emit({ type: 'changes', base: 'not-on-github', branch: 'main', files, skipped: [] }, 20);
+          }
+        },
+      };
+    };
+  });
+  // The project folder (set once, in Run → On this PC).
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run smoke' }).click();
+  await panel.getByRole('button', { name: '🖥 On this PC (watch)' }).click();
+  await panel.getByLabel(/Project folder on this PC/).fill('C:\\work\\Lego_QA_Forge');
+  await panel.getByRole('button', { name: 'Check folder' }).click();
+  await expect(panel.getByText(/LEGO KSA · branch main/)).toBeVisible();
+
+  await panel.getByRole('button', { name: /Library/ }).last().click();
+  await panel.getByRole('button', { name: '🤖 Plan & write tests' }).click();
+  await expect(panel.getByRole('heading', { name: 'Plan & write tests' })).toBeVisible();
+  // The plan already on GitHub, its items marked when already automated.
+  const items = panel.getByLabel('Write tests from a plan');
+  await expect(items).toContainText('search test plan');
+  await expect(items.getByRole('button', { name: /^Write code for 1\.\d$/ })).toHaveCount(9);
+
+  // 1. Planner.
+  const planBox = panel.getByLabel('Write a test plan');
+  await planBox.getByLabel('What to plan').fill('cart?x=1');
+  await expect(planBox).toContainText('no ? & =');
+  await planBox.getByLabel('What to plan').fill('the cart on the home page');
+  await planBox.getByRole('button', { name: '🧭 Explore and write a plan' }).click();
+  const result = panel.getByLabel('Agent result');
+  await expect(result).toContainText('Planner finished: Plan: the cart on the home page.');
+  await expect(items).toContainText('cart test plan');
+  await expect(items).toContainText('new, on this PC');
+  await result.getByRole('button', { name: '⬆ Open a pull request with this plan' }).click();
+  await expect(result.getByLabel('Pull request')).toContainText('Pull request #1 opened on branch qa-forge/plan-');
+  expect(gh.pulls![0]).toMatchObject({ title: 'Test plan: the cart on the home page', base: 'main' });
+  await panel.screenshot({ path: 'test-results/shots/studio-plan.png', fullPage: true });
+
+  // 2. Generator for item 1.1 of the new plan (listed first).
+  await items.getByRole('button', { name: 'Write code for 1.1' }).first().click();
+  await expect(result).toContainText('Generator finished: 1.1 Add a product to the cart.');
+  await result.getByRole('button', { name: '⬆ Open a pull request with these tests' }).click();
+  await expect(result.getByLabel('Pull request')).toContainText('Pull request #2 opened on branch qa-forge/tests-');
+  expect(gh.pulls![1]).toMatchObject({ title: 'Tests for specs/cart.plan.md 1.1', base: 'main' });
+  expect(gh.pulls![1].body).toContain('Playwright generator');
+  const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string; agent?: string; target?: string }[] }).__sent.filter((m) => m.type === 'agent').map((m) => [m.agent, m.target]));
+  expect(sent).toEqual([['planner', 'the cart on the home page'], ['generator', 'specs/cart.plan.md 1.1']]);
+  await panel.screenshot({ path: 'test-results/shots/studio-generate.png', fullPage: true });
+});

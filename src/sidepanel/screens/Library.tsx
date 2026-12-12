@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Studio } from './Studio';
 import { filterCases, groupCases, plural, summarize, type Group, type GroupBy } from '../../core/library';
 import { grepForIds, saveSuite, validSuiteName } from '../../core/suites';
 import type { Priority, TestCase } from '../../core/types';
@@ -18,6 +19,7 @@ export function LibraryScreen() {
   const [group, setGroup] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [studio, setStudio] = useState(false);
   const toggle = (ids: string[], on: boolean): void =>
     setPicked((cur) => {
       const n = new Set(cur);
@@ -31,6 +33,7 @@ export function LibraryScreen() {
   }, [d, by, text, prio, auto]);
 
   if (!d) return <p className="muted"><span className="spin" /> Loading…</p>;
+  if (studio) return <Studio onBack={() => setStudio(false)} />;
   if (open) return <CaseDetail tc={open} onBack={() => setOpen(null)} repo={app.active!.id} />;
 
   const openGroup = group ? groups.find((g) => g.key === group) : undefined;
@@ -64,6 +67,7 @@ export function LibraryScreen() {
       </div>
       <div className="row">
         <span className="muted grow">{shown} of {d.testCases.length} cases</span>
+        {!app.active!.local && <button className="btn sm" onClick={() => setStudio(true)} title="Playwright planner + generator with Claude Code on this PC">🤖 Plan &amp; write tests</button>}
         <button className={`btn sm ${picking ? 'primary' : ''}`} onClick={() => { setPicking(!picking); setPicked(new Set()); }} aria-pressed={picking}>
           {picking ? 'Cancel selection' : '☑ Build a suite'}
         </button>
