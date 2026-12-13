@@ -152,6 +152,11 @@ export class GitHubClient {
     return r.workflow_runs;
   }
 
+  /** G1: the latest runs of a workflow, whatever started them. */
+  async listRecentRuns(owner: string, repo: string, workflow: string, perPage = 20): Promise<GhRun[]> {
+    return (await this.request<{ workflow_runs: GhRun[] }>('GET', `/repos/${owner}/${repo}/actions/workflows/${workflow}/runs?per_page=${perPage}`)).workflow_runs;
+  }
+
   getRun(owner: string, repo: string, runId: number): Promise<GhRun> {
     return this.request('GET', `/repos/${owner}/${repo}/actions/runs/${runId}`);
   }
@@ -273,6 +278,10 @@ export interface GhRun {
   run_started_at?: string;
   updated_at: string;
   head_sha: string;
+  /** G1: what started it (schedule, pull_request, push, workflow_dispatch). */
+  event?: string;
+  head_branch?: string;
+  actor?: { login: string };
 }
 
 export interface GhJob {

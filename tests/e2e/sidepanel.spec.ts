@@ -743,3 +743,30 @@ test('Login for tests (G7): a run with signed-in tests says which account secret
   await expect(note).toHaveCount(0);
   expect(gh.calls.filter((c) => c.endsWith('/actions/secrets'))).toHaveLength(2);
 });
+
+test('All runs visible (G1): the nightly and pull-request runs from GitHub show on Home and in Recent runs, with their results', async ({ panel, gh }) => {
+  gh.artifactZip = new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip')));
+  const at = (h: number): string => new Date(Date.now() - h * 3600_000).toISOString();
+  gh.runs = [
+    { id: 501, display_title: 'Playwright tests (schedule)', status: 'completed', conclusion: 'success', html_url: 'https://github.com/tester/Lego_QA_Forge/actions/runs/501', created_at: at(5), updated_at: at(4.9), head_sha: 'n1', reads: 0, event: 'schedule', actor: { login: 'github-actions' } },
+    { id: 502, display_title: 'Playwright tests (pull_request)', status: 'in_progress', conclusion: null, html_url: 'https://github.com/tester/Lego_QA_Forge/actions/runs/502', created_at: at(0.1), updated_at: at(0.1), head_sha: 'p1', reads: 0, event: 'pull_request', actor: { login: 'priya' } },
+  ];
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: /Home/ }).last().click();
+  const nightly = panel.getByRole('status', { name: 'Last nightly run' });
+  await expect(nightly).toContainText(/🌙 Last nightly run \(.+\): \d+\/\d+ passed/);
+  await panel.screenshot({ path: 'test-results/shots/home-nightly.png', fullPage: true });
+  await nightly.getByRole('button', { name: 'Open Run' }).click();
+  const list = panel.locator('.list').last();
+  await expect(list).toContainText('sanitynightly');
+  await expect(list).toContainText('sanitypull request');
+  await expect(list).toContainText('priya');
+  await list.getByRole('button', { name: /nightly/ }).click();
+  await expect(panel.getByText(/passed/).first()).toBeVisible();
+  await expect(panel.getByText('TC-HOME-001').first()).toBeVisible();
+  // Nothing was started from the panel.
+  expect(gh.dispatches ?? []).toHaveLength(0);
+});

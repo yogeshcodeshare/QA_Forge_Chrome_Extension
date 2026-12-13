@@ -69,6 +69,8 @@ export interface RunRecord {
   manualCases?: { id: string; title: string }[];
   /** Who started the run (GitHub login). */
   by?: string;
+  /** G1: a run this panel didn't start (nightly, pull request, another tester, the command line). */
+  trigger?: 'schedule' | 'pull_request' | 'push' | 'workflow_dispatch' | string;
   status: RunStatus;
   ghRunId?: number;
   htmlUrl?: string;
@@ -172,6 +174,49 @@ export async function startRun(gh: GitHubClient, p: Project, plan: RunPlan, labe
     // Only when chosen: a project workflow older than G11 has no "browsers" input and GitHub refuses unknown inputs.
     ...(browsersParam(plan.browsers) ? { browsers: browsersParam(plan.browsers) } : {}),
   });
+}
+
+/** G1: "nightly", "pull request", … for a run started outside this panel. */
+export const TRIGGER_LABEL: Record<string, string> = { schedule: 'nightly', pull_request: 'pull request', push: 'push', workflow_dispatch: 'started on GitHub' };
+export const triggerLabel = (t?: string): string => (t ? TRIGGER_LABEL[t] ?? t.replace(/_/g, ' ') : '');
+
+/** A GitHub run → a run record (suite from a QA Forge label, else the workflow's default: sanity). */
+export function ghRunRecord(projectId: string, run: GhRun, baseUrl: string): RunRecord {
+  const parts = run.display_title.split(' · ');
+  const qaForge = parts[0] === 'QA Forge' && parts.length >= 3;
+  const done = run.status === 'completed';
+  const started = Date.parse(run.run_started_at ?? run.created_at);
+  return {
+    id: `gh-${run.id}`,
+    projectId,
+    suite: qaForge ? parts[1] : 'sanity',
+    grep: '',
+    grepInvert: '',
+    baseUrl,
+    environment: 'production',
+    expectedCases: 0,
+    label: run.display_title,
+    mode: 'cloud',
+    ...(run.actor?.login ? { by: run.actor.login } : {}),
+    trigger: qaForge && run.event === 'workflow_dispatch' ? 'qa-forge' : run.event ?? 'workflow_dispatch',
+    status: done ? 'completed' : run.status === 'in_progress' ? 'in_progress' : 'queued',
+    ghRunId: run.id,
+    htmlUrl: run.html_url,
+    conclusion: run.conclusion,
+    startedAt: started,
+    ...(done ? { finishedAt: Date.parse(run.updated_at) } : {}),
+  };
+}
+
+/**
+ * G1: GitHub runs the panel doesn't know yet (nightly, pull requests, other testers, the command line).
+ * Returns the new records; runs already in the panel (same GitHub run id) are left alone.
+ */
+export async function newGitHubRuns(gh: GitHubClient, p: Project, known: RunRecord[]): Promise<RunRecord[]> {
+  const have = new Set(known.map((r) => r.ghRunId).filter(Boolean));
+  const labels = new Set(known.filter((r) => !r.ghRunId).map((r) => r.label));
+  const runs = await gh.listRecentRuns(p.owner, p.repo, WORKFLOW);
+  return runs.filter((r) => !have.has(r.id) && !labels.has(r.display_title)).map((r) => ghRunRecord(p.id, r, p.baseUrl));
 }
 
 /** The dispatch API returns no id: find our run by its name (run-name = run_label). */

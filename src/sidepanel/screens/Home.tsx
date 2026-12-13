@@ -4,6 +4,9 @@ import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
 import { useDrafts } from '../hooks';
 import { SetupCard } from './Setup';
 import { useApp } from '../state';
+import { db } from '../../shared/db';
+import type { RunRecord } from '../../core/runs';
+import { lastNightly, syncGitHubRuns } from '../syncRuns';
 
 export function HomeScreen() {
   const app = useApp();
@@ -11,6 +14,17 @@ export function HomeScreen() {
   const d = app.data;
   const drafts = useDrafts(p.id);
   const [site, setSite] = useState<boolean | null>(null);
+  // G1: the latest nightly run on GitHub (scheduled), without opening the Run screen.
+  const [nightly, setNightly] = useState<RunRecord | undefined>();
+  useEffect(() => {
+    let alive = true;
+    const show = (): void => void db.listRuns(p.id).then((r) => alive && setNightly(lastNightly(r)));
+    show();
+    if (app.gh && !p.local) void syncGitHubRuns(app.gh, p).then((n) => n && show(), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [app.gh, p]);
 
   useEffect(() => {
     void hasSiteAccess(p.baseUrl).then(setSite);
@@ -78,6 +92,14 @@ export function HomeScreen() {
 
       {p.local && (
         <div className="alert info">Local project: recordings, documents and PDF export work offline. Connect GitHub (Settings) to save test cases and run suites.</div>
+      )}
+
+      {nightly && (
+        <div className={`alert ${nightly.results ? (nightly.results.totals.failed ? 'bad' : 'ok') : nightly.conclusion === 'success' ? 'ok' : 'warn'}`} role="status" aria-label="Last nightly run">
+          🌙 Last nightly run ({new Date(nightly.startedAt).toLocaleString()}):{' '}
+          {nightly.results ? `${nightly.results.totals.passed + nightly.results.totals.flaky}/${nightly.results.totals.total} passed${nightly.results.totals.failed ? `, ${nightly.results.totals.failed} failed` : ''}` : nightly.conclusion ?? 'finished'}.{' '}
+          <button className="linkbtn" onClick={() => app.go('run')}>Open Run</button>
+        </div>
       )}
 
       {!d && app.loading && <p className="muted"><span className="spin" /> Reading test cases from GitHub…</p>}

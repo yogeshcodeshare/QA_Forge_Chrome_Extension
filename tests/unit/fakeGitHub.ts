@@ -24,7 +24,7 @@ export interface FakeState {
   issues?: { number: number; title: string; body: string; labels: string[]; state: 'open' | 'closed'; comments: string[] }[];
   labels?: string[];
   dispatches?: { ref: string; inputs: Record<string, string> }[];
-  runs?: { id: number; display_title: string; status: string; conclusion: string | null; html_url: string; created_at: string; updated_at: string; head_sha: string; reads: number }[];
+  runs?: { id: number; display_title: string; status: string; conclusion: string | null; html_url: string; created_at: string; updated_at: string; head_sha: string; reads: number; event?: string; actor?: { login: string } }[];
   /** Zip returned as the run's "qa-forge-results" artifact. */
   artifactZip?: Uint8Array;
   runConclusion?: 'success' | 'failure';

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitHubError } from '../../core/github';
-import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
+import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, triggerLabel, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
+import { syncGitHubRuns } from '../syncRuns';
 import { db } from '../../shared/db';
 import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
@@ -40,10 +41,23 @@ export function RunScreen() {
 }
 
 function useRuns(projectId: string, tick: unknown): RunRecord[] {
+  const app = useApp();
   const [runs, setRuns] = useState<RunRecord[]>([]);
   useEffect(() => {
-    void db.listRuns(projectId).then(setRuns);
-  }, [projectId, tick]);
+    let alive = true;
+    void db.listRuns(projectId).then((r) => alive && setRuns(r));
+    // G1: also the runs started outside this panel (nightly, pull requests, other testers).
+    const p = app.active;
+    if (app.gh && p && !p.local && p.id === projectId) {
+      void syncGitHubRuns(app.gh, p).then(
+        (n) => n && alive && void db.listRuns(projectId).then((r) => alive && setRuns(r)),
+        () => undefined,
+      );
+    }
+    return () => {
+      alive = false;
+    };
+  }, [projectId, tick, app.gh, app.active]);
   return runs;
 }
 
@@ -87,8 +101,8 @@ function RunHome({ onRun, onOpen, onTrends }: { onRun: (s: string) => void; onOp
         {runs.slice(0, 15).map((r) => (
           <div key={r.id} className="li click" role="button" tabIndex={0} onClick={() => onOpen(r.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(r.id)}>
             <div className="t">
-              <b>{r.suite}</b>
-              <small>{new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || app.active!.baseUrl)}</small>
+              <b>{r.suite}{r.trigger && r.trigger !== 'qa-forge' ? <span className="pill" style={{ marginLeft: 6 }}>{triggerLabel(r.trigger)}</span> : null}</b>
+              <small>{new Date(r.startedAt).toLocaleString()} · {hostOf(r.baseUrl || app.active!.baseUrl)}{r.trigger && r.by ? ` · ${r.by}` : ''}</small>
             </div>
             <StatusPill r={r} />
           </div>
@@ -413,6 +427,24 @@ function RunView({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpe
     // eslint-disable-next-line react-hooks/exhaustive-deps
     // `!!r`: start polling once the run record has loaded (it's null on the first render).
   }, [id, !!r, status === 'completed' || status === 'error', app.gh]);
+
+  // G1: a finished run from GitHub (nightly, pull request…) opened before its results were read.
+  useEffect(() => {
+    if (!r || !app.gh || r.status !== 'completed' || r.results || r.error || !r.ghRunId || r.mode === 'local' || r.mode === 'tab') return;
+    void fetchResults(app.gh, p, r.ghRunId).then(
+      async (res) => {
+        const next = { ...r, results: res, expectedCases: r.expectedCases || res.totals.total };
+        await db.putRun(next);
+        if (alive.current) setR(next);
+      },
+      async (e: Error) => {
+        const next = { ...r, error: e.message };
+        await db.putRun(next);
+        if (alive.current) setR(next);
+      },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r?.id, r?.status, !!r?.results, app.gh]);
 
   if (!r) return <p className="muted"><span className="spin" /> Loading run…</p>;
   const done = r.status === 'completed' || r.status === 'error';
