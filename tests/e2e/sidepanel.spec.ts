@@ -713,3 +713,33 @@ test('Checklist import (G4): Excel → columns → preview → test cases on Git
   await panel.getByRole('button', { name: '🤖 Automate with Claude Code' }).click();
   await expect(panel.getByLabel('What to plan')).toHaveValue(/^TC-CHECKOUT-\d{3} Apply coupon: Add a product. Apply coupon TEST10$/);
 });
+
+test('Login for tests (G7): a run with signed-in tests says which account secrets are missing; this Chrome leaves them out', async ({ panel, gh }) => {
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const auto = Object.keys(repo.files).filter((f) => /^testcases\/.+\.json$/.test(f) && !f.includes('schema') && JSON.parse(repo.files[f]).automation === 'automated' && JSON.parse(repo.files[f]).suites.includes('sanity'));
+  const loginPath = auto[0];
+  const tc = JSON.parse(repo.files[loginPath]);
+  repo.files[loginPath] = repo.commits.at(-1)!.files[loginPath] = JSON.stringify({ ...tc, login: true });
+  repo.secrets = ['TEST_USER_EMAIL'];
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run sanity' }).click();
+  const note = panel.getByRole('note', { name: 'Test account' });
+  await expect(note).toContainText('1 test starts signed in with the test account, but the repo has no TEST_USER_PASSWORD secret: they will be skipped.');
+  await expect(note.getByRole('link', { name: "Open the repo's secrets" })).toHaveAttribute('href', 'https://github.com/tester/Lego_QA_Forge/settings/secrets/actions');
+  await panel.screenshot({ path: 'test-results/shots/run-login.png', fullPage: true });
+  await panel.getByRole('button', { name: '🖥 On this PC (watch)' }).click();
+  await expect(note).toContainText(".env on this PC");
+  await panel.getByRole('button', { name: '🧩 In this Chrome' }).click();
+  await expect(note).toContainText('they run with the runner or on GitHub, not in this Chrome');
+  // With both secrets the note goes away.
+  repo.secrets = ['TEST_USER_EMAIL', 'TEST_USER_PASSWORD'];
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await panel.getByRole('button', { name: 'Run sanity' }).click();
+  await expect(panel.getByRole('group', { name: 'Browsers' })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  expect(gh.calls.filter((c) => c.endsWith('/actions/secrets'))).toHaveLength(2);
+});

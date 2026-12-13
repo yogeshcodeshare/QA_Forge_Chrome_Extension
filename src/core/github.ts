@@ -197,6 +197,16 @@ export class GitHubClient {
   }
 
   /** Create a label if the repository doesn't have it yet. */
+  /** G7: names of the repo's Actions secrets (values are never readable). null = not allowed to look. */
+  async listSecretNames(owner: string, repo: string): Promise<string[] | null> {
+    try {
+      const r = await this.request<{ secrets: { name: string }[] }>('GET', `/repos/${owner}/${repo}/actions/secrets?per_page=100`);
+      return r.secrets.map((s) => s.name);
+    } catch {
+      return null;
+    }
+  }
+
   async ensureLabel(owner: string, repo: string, name: string, color: string, description: string): Promise<void> {
     try {
       await this.request('POST', `/repos/${owner}/${repo}/labels`, { name, color, description });

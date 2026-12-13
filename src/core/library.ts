@@ -2,7 +2,7 @@ import type { Priority, SuitesFile, TestCase } from './types';
 
 /** Tags a test case carries in its Playwright test (template convention). */
 export function tagsOf(tc: TestCase): string[] {
-  return [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`];
+  return [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`, ...(tc.login ? ['@auth'] : [])];
 }
 
 /**

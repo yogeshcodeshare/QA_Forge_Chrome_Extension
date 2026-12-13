@@ -6,7 +6,7 @@ import { useApp } from '../state';
 import { HealPanel, LocalProgress, LocalSetup, OpenReportButton, SETUP_ERROR, startLocal, useSession } from './LocalRun';
 import type { SpecCase } from '../../core/specPlan';
 import { loadTabCases } from '../../core/tabPlan';
-import { environmentFor, environmentsOf, suiteBlocked } from '../../core/environments';
+import { environmentFor, environmentsOf, loginNote, suiteBlocked } from '../../core/environments';
 import { Trends } from './Trends';
 import { BROWSERS, browserLabel, browsersLabel, cleanBrowsers, type BrowserKey } from '../../core/browsers';
 import { explainFailure, shortError } from '../../core/failure';
@@ -156,6 +156,14 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
     setTabErr(null);
     void loadTabCases(app.gh, p, [...plan.automated, ...plan.manual]).then(setTabPlan, (e: Error) => setTabErr(e.message));
   }, [mode, tabPlan, app.gh, p, plan]);
+  // G7: tests that start signed in need the test account (GitHub secrets / .env).
+  const loginCases = plan.automated.filter((t) => t.login).length;
+  const [secrets, setSecrets] = useState<string[] | null | undefined>(undefined);
+  useEffect(() => {
+    if (!loginCases || !app.gh || secrets !== undefined) return;
+    void app.gh.listSecretNames(p.owner, p.repo).then(setSecrets);
+  }, [loginCases, app.gh, p, secrets]);
+  const login = loginNote(loginCases, mode, secrets);
   // Tests that would change real data: only these are affected by the "@destructive" option.
   const destructive = useMemo(() => {
     const mk = (allow: boolean): RunPlan => (sel ? planSelection(d.testCases, sel, target, allow, isProd) : planRun(d.testCases, d.suites, suite, target, allow, isProd));
@@ -302,6 +310,15 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
           <input type="checkbox" checked={allowDestructive} onChange={(e) => setAllowDestructive(e.target.checked)} />
           Also run the {destructive.length} test{destructive.length > 1 ? 's' : ''} tagged @destructive ({destructive.map((t) => t.id).join(', ')}): they create or change real data on the live site (e.g. account details, saved addresses, reviews). Leave this off unless you mean it.
         </label>
+      )}
+
+      {login && (
+        <div className="alert warn" role="note" aria-label="Test account">
+          🔑 {login}{' '}
+          {mode === 'cloud' && secrets !== undefined && (
+            <a href={`https://github.com/${p.id}/settings/secrets/actions`} target="_blank" rel="noreferrer">Open the repo's secrets</a>
+          )}
+        </div>
       )}
 
       <label className="chk">

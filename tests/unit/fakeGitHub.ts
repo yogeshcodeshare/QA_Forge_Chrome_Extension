@@ -10,6 +10,8 @@ export interface FakeRepo {
   commits: { sha: string; message: string; files: Record<string, string> }[];
   /** Non-default branches: name → commit sha. */
   branches?: Record<string, string>;
+  /** Actions secret names (G7). */
+  secrets?: string[];
 }
 
 export interface FakeState {
@@ -94,6 +96,7 @@ export function fakeFetch(state: FakeState): typeof fetch {
     const repo = state.repos[key];
     if (!repo) return json(404, { message: 'Not Found' });
 
+    if (rest.startsWith('/actions/secrets')) return json(200, { total_count: (repo.secrets ?? []).length, secrets: (repo.secrets ?? []).map((name) => ({ name })) });
     if (rest === '') return json(200, { full_name: key, name: m[2], owner: { login: m[1] }, private: repo.private, default_branch: repo.default_branch, html_url: `https://github.com/${key}` });
     // ---- git data: every commit keeps its own file snapshot; branches point at commits ----
     const snap = (sha: string): Record<string, string> | undefined => snapshots.get(sha) ?? repo.commits.find((c) => c.sha === sha)?.files;

@@ -18,6 +18,10 @@ export async function loadTabCases(gh: GitHubClient, p: Project, cases: TestCase
   const notHere: { id: string; title: string; reason: string }[] = [];
   const specs = new Map<string, SpecCase[]>();
   for (const tc of cases) {
+    if (tc.login) {
+      notHere.push({ id: tc.id, title: tc.title, reason: 'needs the test account (runs with the runner or in GitHub)' });
+      continue;
+    }
     if (!tc.spec) {
       notHere.push({ id: tc.id, title: tc.title, reason: 'no Playwright test yet' });
       continue;

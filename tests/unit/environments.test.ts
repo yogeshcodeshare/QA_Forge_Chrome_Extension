@@ -63,3 +63,32 @@ describe('G9: environments', () => {
     expect(repo.commits.at(-1)!.message).toBe('Environment "staging"');
   });
 });
+
+describe('G7: tests that start signed in', () => {
+  it('tells the tester what the test account needs, per place', async () => {
+    const { loginNote } = await import('../../src/core/environments');
+    expect(loginNote(0, 'cloud', [])).toBe('');
+    expect(loginNote(2, 'cloud', ['OTHER'])).toBe('2 tests start signed in with the test account, but the repo has no TEST_USER_EMAIL / TEST_USER_PASSWORD secret: they will be skipped. Add them in GitHub (only you see the value; QA Forge never does).');
+    expect(loginNote(1, 'cloud', ['TEST_USER_EMAIL'])).toMatch(/no TEST_USER_PASSWORD secret: .* Add it in GitHub/);
+    expect(loginNote(1, 'cloud', ['TEST_USER_EMAIL', 'TEST_USER_PASSWORD'])).toBe('');
+    expect(loginNote(1, 'cloud', undefined)).toBe(''); // still looking
+    expect(loginNote(1, 'cloud', null)).toMatch(/make sure the repo has the secrets/);
+    expect(loginNote(1, 'local', null)).toMatch(/\.env on this PC/);
+    expect(loginNote(3, 'tab', [])).toBe('3 tests start signed in with the test account: they run with the runner or on GitHub, not in this Chrome.');
+  });
+
+  it('a login case carries @auth, so suites and grep see it', async () => {
+    const { tagsOf } = await import('../../src/core/library');
+    const tc: import('../../src/core/types').TestCase = { id: 'TC-CART-001', title: 'x', page: 'cart', feature: 'cart', priority: 'p1', suites: ['regression'], automation: 'automated', steps: ['a'], expected: 'b' };
+    expect(tagsOf(tc)).not.toContain('@auth');
+    expect(tagsOf({ ...tc, login: true })).toContain('@auth');
+  });
+
+  it('GitHub: secret names, or null when not allowed', async () => {
+    const { GitHubClient } = await import('../../src/core/github');
+    const ok = new GitHubClient('t', async () => new Response(JSON.stringify({ total_count: 1, secrets: [{ name: 'TEST_USER_EMAIL' }] }), { status: 200 }));
+    expect(await ok.listSecretNames('o', 'r')).toEqual(['TEST_USER_EMAIL']);
+    const no = new GitHubClient('t', async () => new Response(JSON.stringify({ message: 'Resource not accessible' }), { status: 403 }));
+    expect(await no.listSecretNames('o', 'r')).toBeNull();
+  });
+});

@@ -96,3 +96,18 @@ export async function updateManifest(gh: GitHubClient, p: Project, change: (m: P
   await gh.commitFiles(p.owner, p.repo, p.defaultBranch, [{ path: 'qa-forge.project.json', content: JSON.stringify(next, null, 2) + '\n' }], message);
   return next;
 }
+
+/** G7: the secrets a run needs for its tests that start signed in. */
+export const LOGIN_SECRETS = ['TEST_USER_EMAIL', 'TEST_USER_PASSWORD'];
+
+/** What to tell the tester before a run with @auth tests ("" when nothing is missing). */
+export function loginNote(loginCases: number, where: 'cloud' | 'local' | 'tab', secrets: string[] | null | undefined): string {
+  if (!loginCases) return '';
+  const n = `${loginCases} test${loginCases > 1 ? 's' : ''} start${loginCases > 1 ? '' : 's'} signed in with the test account`;
+  if (where === 'tab') return `${n}: they run with the runner or on GitHub, not in this Chrome.`;
+  if (where === 'local') return `${n}: put TEST_USER_EMAIL and TEST_USER_PASSWORD in the project's .env on this PC, or they are skipped.`;
+  if (secrets === undefined) return '';
+  if (secrets === null) return `${n}: make sure the repo has the secrets ${LOGIN_SECRETS.join(' and ')}, or they are skipped.`;
+  const missing = LOGIN_SECRETS.filter((s) => !secrets.includes(s));
+  return missing.length ? `${n}, but the repo has no ${missing.join(' / ')} secret: they will be skipped. Add ${missing.length > 1 ? 'them' : 'it'} in GitHub (only you see the value; QA Forge never does).` : '';
+}
