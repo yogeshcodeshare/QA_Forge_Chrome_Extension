@@ -1,6 +1,7 @@
 import { aiReady as hasAi } from '../../ai/providers';
 import { Fragment, useEffect, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
+import { environmentsOf } from '../../core/environments';
 import { overviewOf, stepTexts } from '../../core/narration';
 import { storage } from '../../shared/storage';
 import { prepareSave, saveToGitHub, type Prepared } from '../../core/save';
@@ -365,7 +366,7 @@ function CodeTab({ draft, save, back }: { draft: Draft; save: Save; back: () => 
       try {
         if (p.local || !app.gh) {
           const id = nextCaseId(meta.page, []);
-          const g = generate(draft, draftToTestCase(draft, meta, id), p.baseUrl);
+          const g = generate(draft, draftToTestCase(draft, meta, id), [p.baseUrl, ...environmentsOf(app.data?.manifest ?? null, p.baseUrl).map((e) => e.baseUrl)]);
           if (alive) setPrep({ ...g, id });
         } else {
           const g = await prepareSave(app.gh, p, draft, meta);

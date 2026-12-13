@@ -71,7 +71,8 @@ const test = base.extend<Fx>({
       args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
       viewport: { width: 1100, height: 760 },
     });
-    await ctx.route(`${DEMO}/**`, (route) => {
+    // The same demo shop also answers on a "QA" address (Environments: record on QA, run anywhere).
+    await ctx.route(/^https:\/\/(demo|qa\.demo)\.qa-forge\.test\//, (route) => {
       const p = new URL(route.request().url()).pathname;
       const page = PAGES[p];
       return page ? route.fulfill({ contentType: 'text/html', body: typeof page === 'function' ? page() : page }) : route.fulfill({ status: 404, body: 'nf' });
@@ -706,4 +707,58 @@ test('Recording that signs in (G7): the test leaves the sign-in out, starts sign
   const all = Object.values(repo.files).join('\n');
   expect(all).not.toContain('qa.person');
   expect(all).not.toContain('secret-123');
+});
+
+test('Record on the QA site (Environments): addresses are saved as paths, so the test runs on any site', async ({ panel, context }) => {
+  const QA = 'https://qa.demo.qa-forge.test';
+  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const state = newState({
+    'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' }, environments: [{ name: 'qa', baseUrl: QA, production: false }] }),
+    'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
+    'test-data/data.json': '{"$comment":"x"}',
+  });
+  state.repos['tester/demo-tests'] = { ...state.repos['tester/Lego_QA_Forge'], full_name: 'tester/demo-tests' };
+  const f = fakeFetch(state);
+  await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
+    const req = route.request();
+    const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
+    await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) });
+  });
+  await panel.getByRole('button', { name: /Access token/ }).click();
+  await panel.getByLabel('Paste your token').fill(state.token);
+  await panel.getByRole('button', { name: 'Connect', exact: true }).click();
+  await panel.getByRole('radio', { name: /demo-tests/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+
+  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByLabel('Record on').selectOption('qa');
+  const opened = context.waitForEvent('page');
+  await panel.getByRole('button', { name: 'Open qa.demo.qa-forge.test' }).click();
+  const qa = await opened;
+  await qa.waitForURL(`${QA}/`);
+  await pickOrType(panel, 'Page', 'home');
+  await pickOrType(panel, 'Feature', 'banner');
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+  await qa.bringToFront();
+  await qa.getByRole('link', { name: 'Shop now' }).click();
+  await expect(qa).toHaveURL(`${QA}/offers`);
+  await panel.getByRole('button', { name: /Add check/ }).click();
+  await qa.bringToFront();
+  await qa.getByRole('heading', { name: 'Brick Friday offers' }).click();
+  await qa.keyboard.press('Enter');
+  await expect(panel.getByTestId('step').filter({ hasText: 'Check:' })).toHaveCount(1);
+  await panel.getByRole('button', { name: '■ Stop & review' }).click();
+  await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
+  await panel.getByLabel('Test case title').fill('Banner opens offers (recorded on QA)');
+  await panel.getByRole('button', { name: 'Code & save →' }).click();
+  const spec = panel.getByLabel(/Contents of tests\/home\/tc-home-001\.spec\.ts/);
+  await expect(spec).toContainText("await page.goto('/');");
+  await expect(spec).not.toContainText('qa.demo');
+  await expect(panel.getByText(/not one of this project's sites/)).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Save to main' }).click();
+  await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-001');
+  const files = state.repos['tester/demo-tests'].files;
+  for (const f of ['tests/home/tc-home-001.spec.ts', 'testcases/home/TC-HOME-001.json', 'src/pages/locators/home.locators.ts']) expect(files[f]).not.toContain('qa.demo');
 });

@@ -2,7 +2,8 @@ import { generate, type Generated } from './codegen';
 import { GitHubError, type GitHubClient } from './github';
 import type { Draft } from './steps';
 import { draftToTestCase, nextCaseId, type CaseInput } from './testcase';
-import type { Project } from './types';
+import type { Project, ProjectManifest } from './types';
+import { environmentsOf } from './environments';
 
 export interface Prepared extends Generated {
   id: string;
@@ -27,8 +28,15 @@ export async function prepareSave(gh: GitHubClient, project: Project, draft: Dra
     const sha = blobs.get(p);
     return sha ? gh.getBlobText(project.owner, project.repo, sha) : undefined;
   };
-  const [locators, data] = await Promise.all([read(`src/pages/locators/${tc.page}.locators.ts`), read('test-data/data.json')]);
-  const out = generate(draft, tc, project.baseUrl, { locators, data, paths: new Set(blobs.keys()) });
+  const [locators, data, manifestText] = await Promise.all([read(`src/pages/locators/${tc.page}.locators.ts`), read('test-data/data.json'), read('qa-forge.project.json')]);
+  let manifest: ProjectManifest | null = null;
+  try {
+    manifest = manifestText ? (JSON.parse(manifestText) as ProjectManifest) : null;
+  } catch {
+    /* invalid file: production only */
+  }
+  const sites = [project.baseUrl, ...environmentsOf(manifest, project.baseUrl).map((e) => e.baseUrl)];
+  const out = generate(draft, tc, sites, { locators, data, paths: new Set(blobs.keys()) });
   return { ...out, id, headSha };
 }
 

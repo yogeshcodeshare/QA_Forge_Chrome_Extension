@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasSiteAccess, originPattern, requestSiteAccess } from '../../shared/storage';
+import { environmentsOf } from '../../core/environments';
 import { StepRow } from '../components/StepList';
 import { db } from '../../shared/db';
 import { useDraft, useDrafts, useSpeech } from '../hooks';
@@ -77,17 +78,22 @@ function StartRecording() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const origin = originPattern(p.baseUrl);
+  // Record on any of the project's sites (production, QA, dev…): the saved test runs on whichever one a run picks.
+  const envs = environmentsOf(app.data?.manifest ?? null, p.baseUrl);
+  const [envName, setEnvName] = useState<string>('');
+  const env = envs.find((e) => e.name === envName) ?? envs.find((e) => e.baseUrl === p.baseUrl.replace(/\/+$/, '')) ?? envs[0];
+  const base = env?.baseUrl ?? p.baseUrl;
+  const origin = originPattern(base);
   const host = (() => {
     try {
-      return new URL(p.baseUrl).host;
+      return new URL(base).host;
     } catch {
-      return p.baseUrl;
+      return base;
     }
   })();
 
   async function refreshTabs(): Promise<void> {
-    setSite(await hasSiteAccess(p.baseUrl));
+    setSite(await hasSiteAccess(base));
     // Tabs on the project's site (their URLs are visible once site access is granted).
     const all = await chrome.tabs.query({});
     const mine = all.filter((t) => t.url && t.url.includes(`//${host}`));
@@ -106,10 +112,10 @@ function StartRecording() {
       chrome.tabs.onRemoved.removeListener(onUpd);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.id]);
+  }, [p.id, base]);
 
   async function openSite(): Promise<void> {
-    const url = new URL(app.data?.manifest?.project.homePath ?? '/', p.baseUrl).href;
+    const url = new URL(app.data?.manifest?.project.homePath ?? '/', base + '/').href;
     const t = await chrome.tabs.create({ url, active: true });
     setTabId(t.id ?? null);
   }
@@ -135,7 +141,7 @@ function StartRecording() {
       {site === false && origin && (
         <div className="alert warn row">
           <span className="grow">Allow QA Forge on {host} to record there.</span>
-          <button className="btn sm" onClick={async () => { await requestSiteAccess(p.baseUrl); await refreshTabs(); }}>Allow</button>
+          <button className="btn sm" onClick={async () => { await requestSiteAccess(base); await refreshTabs(); }}>Allow</button>
         </div>
       )}
 
@@ -161,6 +167,16 @@ function StartRecording() {
         <PickOrType label="Page" value={page} onChange={setPage} options={pages} names={PAGE_NAMES} otherLabel="Other page…" placeholder="e.g. store-locator" />
         <PickOrType label="Feature" value={feature} onChange={setFeature} options={features} otherLabel="New feature…" placeholder="e.g. banner, coupon" />
       </div>
+
+      {envs.length > 1 && (
+        <label className="f">
+          Record on
+          <select aria-label="Record on" value={env?.name ?? ''} onChange={(e) => setEnvName(e.target.value)}>
+            {envs.map((e) => <option key={e.name} value={e.name}>{e.name}{e.production ? ' (production)' : ''} · {e.baseUrl.replace(/^https?:\/\//, '')}</option>)}
+          </select>
+          <small className="muted">The saved test runs on any site you pick when running.</small>
+        </label>
+      )}
 
       <label className="f">
         Tab to record

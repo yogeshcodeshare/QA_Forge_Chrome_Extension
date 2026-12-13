@@ -137,7 +137,7 @@ const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$
  * Generate all files for one recorded case.
  * `tc` must already carry its final id; `baseUrl` decides which navigations become relative paths.
  */
-export function generate(recorded: Draft, tc: TestCase, baseUrl: string, repo: RepoFiles = {}): Generated {
+export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string[], repo: RepoFiles = {}): Generated {
   // G7: a recording that signs in → the test starts signed in (@auth) instead of replaying the sign-in.
   const { draft, login } = signedInDraft(recorded);
   const warnings: string[] = [];
@@ -185,13 +185,18 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string, repo: R
   // ---- steps → code ----
   let usesData = false;
   let usesEnv = false;
-  const origin = (() => {
-    try {
-      return new URL(baseUrl).origin;
-    } catch {
-      return '';
-    }
-  })();
+  // Every site of the project (production, QA, dev…) counts as "this site": its addresses become paths, so a
+  // test recorded on QA runs on whichever site a run picks (BASE_URL).
+  const origins = new Set(
+    (Array.isArray(baseUrl) ? baseUrl : [baseUrl]).flatMap((b) => {
+      try {
+        return [new URL(b).origin];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  const foreign = new Set<string>();
 
   const body: string[] = [];
   const action = (s: Step): string | null => {
@@ -206,7 +211,9 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string, repo: R
             return null;
           }
         })();
-        return `await page.goto(${str(u && u.origin === origin ? pathOf(s.url) : s.url)});`;
+        if (u && origins.has(u.origin)) return `await page.goto(${str(pathOf(s.url))});`;
+        if (u && /^https?:$/.test(u.protocol)) foreign.add(u.host);
+        return `await page.goto(${str(s.url)});`;
       }
       case 'click':
         return `await ${loc}.click();`;
@@ -279,6 +286,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string, repo: R
     body.push(`${note}    await visualStep(page, ${str(describeStep(s))}, async () => {\n      ${code}\n    });`);
   }
 
+  for (const h of foreign) warnings.push(`Opens ${h}, which is not one of this project's sites: the test always goes there, whatever site a run picks. If it is your dev or QA site, add it in Settings → Environments first.`);
   if (!draft.steps.some((s) => s.type === 'assert')) {
     warnings.push('No check recorded: the test only clicks through. Add a check (Alt+C) so it can actually fail.');
   }

@@ -97,3 +97,28 @@ describe('Saved documents hide what was typed to sign in', () => {
     expect(redact('/catalog?p=2')).toBe('/catalog?p=2'); // page numbers stay
   });
 });
+
+describe('Environments: a recording on dev / QA runs on any site', () => {
+  it('addresses of every project site become paths; another site stays as it is, with a warning', async () => {
+    const { generate } = await import('../../src/core/codegen');
+    n = 0;
+    const QA = 'https://elegoqa.me-retail.com';
+    const steps: Step[] = [
+      st({ type: 'navigate', url: `${QA}/saudi-en/` }),
+      st({ type: 'click', url: `${QA}/saudi-en/`, locator: role('link', 'Technic') }),
+      st({ type: 'navigate', url: 'https://other.example.com/page' }),
+      st({ type: 'assert', url: `${QA}/saudi-en/technic`, check: 'visible', locator: role('heading', 'Technic') }),
+    ];
+    const d: Draft = { ...recording(), steps };
+    const tc = draftToTestCase(d, defaultMeta(d), 'TC-HOME-050');
+    const out = generate(d, tc, ['https://lego.saudiblocks.com', QA, 'https://elegodv.me-retail.com']);
+    const spec = out.files.find((f) => f.kind === 'spec')!.content;
+    expect(spec).toContain("await page.goto('/saudi-en/');");
+    expect(spec).not.toContain('elegoqa');
+    expect(spec).toContain("await page.goto('https://other.example.com/page');");
+    expect(out.warnings.join('\n')).toContain('Opens other.example.com, which is not one of this project\'s sites');
+    // Only production known (the old behaviour): the QA address stays and is flagged.
+    const old = generate(d, tc, 'https://lego.saudiblocks.com');
+    expect(old.warnings.join('\n')).toContain('Opens elegoqa.me-retail.com');
+  });
+});

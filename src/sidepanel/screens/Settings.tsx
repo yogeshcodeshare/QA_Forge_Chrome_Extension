@@ -1,6 +1,7 @@
 import { AiSettings } from '../components/AiSettings';
 import { ScheduleBox } from '../components/ScheduleBox';
 import { useEffect, useState } from 'react';
+import { requestSiteAccess } from '../../shared/storage';
 import { ALERT_ON_LABEL, alertOnOf, channelStates, type AlertOn, type ChannelState } from '../../core/alerts';
 import { environmentsOf, updateManifest, withEnvironment, withoutEnvironment } from '../../core/environments';
 import { useApp } from '../state';
@@ -161,6 +162,9 @@ function EnvironmentsBox() {
     save(async () => {
       const env = { name: name.trim(), baseUrl: url.trim(), production: prod, suites: only };
       withEnvironment({ project: { name: '', baseUrl: '' } }, env); // validate before touching GitHub
+      // Record and run "In this Chrome" there too: ask Chrome now, while the click still counts. Saving doesn't
+      // wait for the answer (Record asks again if it was declined).
+      void requestSiteAccess(env.baseUrl).catch(() => false);
       await updateManifest(app.gh!, p, (m) => withEnvironment(m, env), `Environment "${env.name}": ${env.baseUrl}${prod ? ' (production)' : ''}`);
       setName('');
       setUrl('');
