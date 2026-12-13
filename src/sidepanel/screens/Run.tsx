@@ -585,7 +585,7 @@ function CaseRow({ c, many, open, onToggle, issue, canFile, onTriage, onDraftBug
         <div className="t">
           <b>{c.title}</b>
           {many && <small className="muted">{browserLabel(c.project)}</small>}
-          <small>{known ? `known bug: ${c.knownBug} (still failing, as expected)` : c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
+          <small>{known ? `known bug: ${c.knownBug} (still failing, as expected)` : c.status}{c.status === 'flaky' ? ' (passed on retry)' : ''}{c.skipReason ? `: ${c.skipReason}` : ''} · {(c.durationMs / 1000).toFixed(1)} s</small>
           {why && <small className="warntext">{c.triage?.by === 'tester' || c.triage?.by === 'healer' ? verdictLabel(c.triage.verdict) : why.label}{issue ? ` · bug #${issue.number}` : ''}</small>}
           {known && issue && <small className="muted">bug #{issue.number}</small>}
         </div>

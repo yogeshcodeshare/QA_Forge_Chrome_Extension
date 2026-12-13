@@ -33,6 +33,8 @@ export interface CaseResult {
    * site has the bug. status "passed" = still failing as expected; "failed" = it passed, so the bug may be fixed.
    */
   knownBug?: string;
+  /** Why it was skipped (e.g. "Needs a test account…", "Needs the test value TEST_OTP…"). */
+  skipReason?: string;
   /** Plan 1G: what the failure is (site bug, test needs an update, …) and its bug issue. */
   triage?: Triage;
 }
@@ -263,6 +265,7 @@ export function parseResults(
           durationMs: t.results.reduce((a, r) => a + r.duration, 0),
           error: knownBug && status === 'failed' ? `Known bug "${knownBug}" seems fixed: the test passed. Remove test.fail() from the spec.` : status === 'failed' ? stripAnsi(last?.error?.message).split('\n').slice(0, 8).join('\n') : undefined,
           ...(knownBug ? { knownBug } : {}),
+          ...(status === 'skipped' && (t.annotations ?? []).find((a) => a.type === 'skip')?.description ? { skipReason: (t.annotations ?? []).find((a) => a.type === 'skip')!.description } : {}),
           aiNote: summary?.rows.find((r) => r.title === spec.title && r.project === t.projectName)?.aiNote,
           steps,
           failureShot: failAtt ? (failAtt.body ? `data:${failAtt.contentType};base64,${failAtt.body}` : failAtt.path ? fileData(failAtt.path) : undefined) : undefined,

@@ -126,6 +126,13 @@ describe('plan 1D: known bugs and manual cases in the results data', () => {
     expect(c.error).toContain('seems fixed');
   });
 
+  it('G7/G8: a skipped test says why (no test account, no test OTP…)', () => {
+    const why = 'Needs the test value TEST_OTP from the site team (GitHub secret, or .env on your PC). Never use a real one.';
+    const r = { suites: [{ specs: [{ title: 'TC-LOGIN-002 OTP sign-in', tags: ['@regression'], tests: [{ projectName: 'chromium', status: 'skipped', expectedStatus: 'skipped', annotations: [{ type: 'skip', description: why }], results: [{ status: 'skipped', duration: 0, retry: 0, steps: [], attachments: [] }] }] }] }] };
+    expect(parseResults(r).cases[0]).toMatchObject({ status: 'skipped', skipReason: why });
+    expect(parseResults(rep('expected', 'passed')).cases[0].skipReason).toBeUndefined();
+  });
+
   it('a normal test has no known bug', () => {
     const [c] = parseResults(rep('expected', 'passed')).cases;
     expect(c.knownBug).toBeUndefined();
