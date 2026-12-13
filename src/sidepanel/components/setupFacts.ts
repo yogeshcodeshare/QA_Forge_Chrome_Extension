@@ -1,3 +1,4 @@
+import { aiReady } from '../../ai/providers';
 import { useCallback, useEffect, useState } from 'react';
 import { missingRequired, setupSteps, type SetupFacts } from '../../core/setup';
 import { hasSiteAccess, storage } from '../../shared/storage';
@@ -27,7 +28,7 @@ export function useSetupFacts() {
     if (!p) return;
     const allSites = typeof chrome !== 'undefined' && chrome.permissions ? await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false) : false;
     setSite({ project: allSites || (await hasSiteAccess(p.baseUrl)), allSites });
-    setAi(!!(await storage.getAi())?.key);
+    setAi(aiReady(await storage.getAi()));
   }, [p]);
 
   useEffect(() => {

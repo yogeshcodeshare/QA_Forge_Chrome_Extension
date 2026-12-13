@@ -31,8 +31,11 @@ describe('plan 1F: runner reads the healer changes', () => {
     fs.writeFileSync(path.join(d, '.env'), 'SECRET=1');
     fs.mkdirSync(path.join(d, 'test-results'));
     fs.writeFileSync(path.join(d, 'test-results/x.txt'), 'r');
+    // G14: the planner's browser leaves page snapshots here (seen in a real planner run).
+    fs.mkdirSync(path.join(d, '.playwright-mcp'));
+    fs.writeFileSync(path.join(d, '.playwright-mcp/page-2026-12-12T22-31-25-044Z.yml'), '- generic');
 
-    expect(changedFiles(d).map((c: { file: string }) => c.file).sort()).toEqual(['.env', 'gone.ts', 'moved.ts', 'test-results/x.txt', 'tests/new/b.spec.ts', 'tests/search/a.spec.ts']);
+    expect(changedFiles(d).map((c: { file: string }) => c.file).sort()).toEqual(['.env', '.playwright-mcp/page-2026-12-12T22-31-25-044Z.yml', 'gone.ts', 'moved.ts', 'test-results/x.txt', 'tests/new/b.spec.ts', 'tests/search/a.spec.ts']);
     const r = readChanges(d);
     const byPath = Object.fromEntries(r.files.map((f: { path: string; content: string | null }) => [f.path, f.content]));
     expect(Buffer.from(byPath['tests/search/a.spec.ts'], 'base64').toString()).toBe('healed');
@@ -40,7 +43,7 @@ describe('plan 1F: runner reads the healer changes', () => {
     expect(byPath['gone.ts']).toBeNull();
     expect(byPath['move.ts']).toBeNull(); // renamed: old path deleted, new path added
     expect(Buffer.from(byPath['moved.ts'], 'base64').toString()).toBe('m');
-    expect(r.skipped).toEqual([{ path: '.env', reason: 'looks like a secret' }, { path: 'test-results/x.txt', reason: 'generated folder' }]);
+    expect(r.skipped).toEqual([{ path: '.env', reason: 'looks like a secret' }, { path: '.playwright-mcp/page-2026-12-12T22-31-25-044Z.yml', reason: 'generated folder' }, { path: 'test-results/x.txt', reason: 'generated folder' }]);
     expect(r.base).toMatch(/^[0-9a-f]{40}$/);
     fs.rmSync(d, { recursive: true, force: true });
   }, 30_000); // several real git commands: slow when the whole suite runs in parallel

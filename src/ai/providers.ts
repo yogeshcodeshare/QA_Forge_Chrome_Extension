@@ -3,7 +3,7 @@
  * The key is sent only to the chosen provider's API.
  */
 
-export type ProviderId = 'gemini' | 'groq' | 'openrouter' | 'anthropic' | 'openai';
+export type ProviderId = 'gemini' | 'groq' | 'openrouter' | 'anthropic' | 'openai' | 'claude-code' | 'codex';
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -17,6 +17,8 @@ export interface ProviderInfo {
   webSearch: boolean;
   keyUrl: string;
   keyHint: string;
+  /** G15: no key; asked through the QA Forge Runner with the tester's own Claude Code / Codex subscription. */
+  local?: 'claude' | 'codex';
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
@@ -67,6 +69,32 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     webSearch: true,
     keyUrl: 'https://console.anthropic.com/settings/keys',
     keyHint: 'Anthropic Console → API keys → Create key',
+  },
+  'claude-code': {
+    id: 'claude-code',
+    name: 'Claude Code on this PC',
+    origin: '',
+    defaultModel: '',
+    models: ['sonnet', 'opus', 'haiku'],
+    free: 'your Claude subscription, no API key',
+    images: false,
+    webSearch: true,
+    keyUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
+    keyHint: 'Install Claude Code, run "claude" once in a terminal and sign in',
+    local: 'claude',
+  },
+  codex: {
+    id: 'codex',
+    name: 'Codex on this PC',
+    origin: '',
+    defaultModel: '',
+    models: [],
+    free: 'your ChatGPT subscription, no API key',
+    images: false,
+    webSearch: false,
+    keyUrl: 'https://developers.openai.com/codex/cli',
+    keyHint: 'Install the Codex CLI, run "codex" once in a terminal and sign in',
+    local: 'codex',
   },
   openai: {
     id: 'openai',
@@ -135,8 +163,32 @@ async function readError(res: Response, provider: string): Promise<never> {
   throw new AiError(`${provider}: ${msg} (HTTP ${res.status}).${hint}`, kind);
 }
 
+/** G15: how the panel asks Claude Code / Codex on this PC (set by the side panel: the QA Forge Runner). */
+export type LocalAsk = (cli: 'claude' | 'codex', req: AiRequest, model: string) => Promise<string>;
+let localAsk: LocalAsk | null = null;
+export function setLocalAi(fn: LocalAsk | null): void {
+  localAsk = fn;
+}
+
+/** An AI is set up: a key, or Claude Code / Codex on this PC (no key). */
+export function aiReady(c: { provider: ProviderId; key: string } | null | undefined): boolean {
+  return !!c && (!!c.key || !!PROVIDERS[c.provider]?.local);
+}
+
 export async function callAi(cfg: AiConfig, req: AiRequest, fetchImpl: FetchLike = (...a) => fetch(...a)): Promise<AiResponse> {
   const info = PROVIDERS[cfg.provider];
+  if (info.local) {
+    if (!localAsk) throw new AiError(`${info.name} needs the QA Forge Runner (Settings → Setup checklist).`, 'other');
+    try {
+      const text = await localAsk(info.local, { ...req, images: [] }, cfg.model);
+      if (!text.trim()) throw new AiError(`${info.name} returned an empty answer.`, 'bad-response');
+      return { text };
+    } catch (e) {
+      if (e instanceof AiError) throw e;
+      const m = (e as Error).message;
+      throw new AiError(m.includes(info.local === 'claude' ? 'Claude Code' : 'Codex') ? m : `${info.name}: ${m}`, /sign in|log ?in|auth/i.test(m) ? 'auth' : /limit/i.test(m) ? 'rate' : 'other');
+    }
+  }
   const images = info.images ? req.images ?? [] : [];
   let res: Response;
   try {

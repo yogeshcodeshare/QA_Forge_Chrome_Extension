@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { emptyAiState, featureImages, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
-import { PROVIDERS, type AiConfig } from '../../ai/providers';
+import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { saveFeature } from '../../ai/saveFeature';
 import type { Draft } from '../../core/steps';
 import { db } from '../../shared/db';
@@ -30,7 +30,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
 
   useEffect(() => {
     void storage.getAi().then((c) => {
-      setCfg(c && c.key ? c : null);
+      setCfg(aiReady(c) ? c : null);
       setWithImages(!!c?.allowImages);
     });
   }, []);

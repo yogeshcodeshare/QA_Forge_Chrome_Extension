@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { browsersParam, cleanBrowsers } from '../../core/browsers';
 import { SETUP } from '../../core/failure';
+import { setLocalAi } from '../../ai/providers';
 import { applyEvent, healTarget, LocalRunner, type ChangedFile, type LiveTest, type LocalChanges, type RunnerEvent } from '../../core/local';
 import { healBranch, openHealPr, type AgentKind, type HealPrResult } from '../../core/healPr';
 import { verdictFromHealer, verdictLabel, type Verdict } from '../../core/triage';
@@ -15,6 +16,8 @@ import { useApp } from '../state';
  * browser window. One runner connection and one active session per panel (closing the panel stops it).
  */
 export const runner = new LocalRunner();
+// G15: the AI features can use Claude Code / Codex on this PC through the runner (no API key).
+setLocalAi((cli, req, model) => runner.askAi({ cli, system: req.system, user: req.user, json: req.json, webSearch: req.webSearch, model: model || undefined }));
 
 interface Session {
   runId: string;

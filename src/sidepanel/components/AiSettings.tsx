@@ -5,7 +5,7 @@ import { storage } from '../../shared/storage';
 /**
  * Settings → AI. Two ways to give QA Forge a "brain":
  *  - API key (here): Gemini, Groq, OpenRouter, Claude or OpenAI with the user's own key.
- *  - MCP / CLI (your own AI tool such as Claude Code or Codex): planned, shown for orientation.
+ *  - On this PC (G15): Claude Code or Codex with the tester's own subscription, through the QA Forge Runner. No key.
  */
 export function AiSettings() {
   const [provider, setProvider] = useState<ProviderId>('gemini');
@@ -15,6 +15,7 @@ export function AiSettings() {
   const [saved, setSaved] = useState<string | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'key' | 'local'>('key');
 
   useEffect(() => {
     void storage.getAi().then((c) => {
@@ -23,11 +24,40 @@ export function AiSettings() {
       setModel(c.model);
       setKey(c.key);
       setRemember(c.remember);
-      setSaved(c.key ? c.provider : null);
+      setMode(PROVIDERS[c.provider]?.local ? 'local' : 'key');
+      setSaved(c.key || PROVIDERS[c.provider]?.local ? c.provider : null);
     });
   }, []);
 
   const info = PROVIDERS[provider];
+  const keyProviders = Object.values(PROVIDERS).filter((p) => !p.local);
+  const localProviders = Object.values(PROVIDERS).filter((p) => p.local);
+
+  function pickMode(m: 'key' | 'local'): void {
+    setMode(m);
+    setStatus(null);
+    const first = m === 'local' ? 'claude-code' : 'gemini';
+    if (!!PROVIDERS[provider].local !== (m === 'local')) {
+      setProvider(first);
+      setModel(PROVIDERS[first].defaultModel);
+    }
+  }
+
+  async function saveLocal(): Promise<void> {
+    setBusy(true);
+    setStatus(null);
+    try {
+      const t0 = Date.now();
+      const r = await callAi({ provider, model: model.trim(), key: '' }, { system: 'You are a connection test.', user: 'Reply with the single word OK.', maxTokens: 20 });
+      await storage.setAi({ provider, model: model.trim(), key: '', remember: true });
+      setSaved(provider);
+      setStatus({ ok: true, text: `Connected to ${info.name}${model.trim() ? ` (${model.trim()})` : ''} in ${Math.round((Date.now() - t0) / 1000)} s. Answer: "${r.text.trim().slice(0, 40)}"` });
+    } catch (e) {
+      setStatus({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function saveAndTest(): Promise<void> {
     setBusy(true);
@@ -56,14 +86,43 @@ export function AiSettings() {
       </div>
 
       <div className="seg" role="group" aria-label="How to connect an AI">
-        <button aria-pressed="true">API key</button>
-        <button disabled title="Planned: Claude Code / Codex / Cursor through QA Forge's MCP server">MCP / CLI (planned)</button>
+        <button aria-pressed={mode === 'key'} onClick={() => pickMode('key')}>API key</button>
+        <button aria-pressed={mode === 'local'} onClick={() => pickMode('local')}>On this PC (subscription)</button>
       </div>
+
+      {mode === 'local' ? (
+        <div className="stack">
+          <div className="muted">
+            Uses <b>Claude Code</b> or <b>Codex</b> installed on this PC, signed in with your own subscription: no API key, nothing extra to pay. QA Forge asks it through the QA Forge Runner, with no tools (it can only answer; Claude Code may search the web for "suggested extra checks"). Answers take longer than an API (often 10–60 s). Screenshots are not sent.
+          </div>
+          <div className="seg" role="group" aria-label="AI program on this PC">
+            {localProviders.map((p) => (
+              <button key={p.id} aria-pressed={provider === p.id} onClick={() => { setProvider(p.id); setModel(p.defaultModel); setStatus(null); }}>{p.name.replace(' on this PC', '')}</button>
+            ))}
+          </div>
+          <label className="f">
+            Model (optional; empty = the program's default)
+            <input list="qf-local-models" value={model} onChange={(e) => setModel(e.target.value)} spellCheck={false} placeholder={info.local === 'claude' ? 'sonnet' : 'default'} />
+            <datalist id="qf-local-models">{info.models.map((m) => <option key={m} value={m} />)}</datalist>
+          </label>
+          <details className="guide">
+            <summary>Set up {info.name.replace(' on this PC', '')}</summary>
+            <ol>
+              <li>{info.keyHint} (<a href={info.keyUrl} target="_blank" rel="noreferrer">guide</a>).</li>
+              <li>Install the QA Forge Runner (Settings → Setup checklist), then press <b>Save &amp; test</b>.</li>
+            </ol>
+          </details>
+          <button className="btn primary" onClick={() => void saveLocal()} disabled={busy}>{busy ? <><span className="spin" /> Asking {info.name.replace(' on this PC', '')}…</> : 'Save & test'}</button>
+          {status && <div className={`alert ${status.ok ? 'ok' : 'bad'}`} role="status">{status.text}</div>}
+          {saved && !status && <div className="muted">Connected: {PROVIDERS[saved as ProviderId].name}.</div>}
+        </div>
+      ) : (
+      <>
 
       <label className="f">
         Provider
         <select value={provider} onChange={(e) => { const p = e.target.value as ProviderId; setProvider(p); setModel(PROVIDERS[p].defaultModel); setStatus(null); }}>
-          {Object.values(PROVIDERS).map((p) => (
+          {keyProviders.map((p) => (
             <option key={p.id} value={p.id}>{p.name}: {p.free}</option>
           ))}
         </select>
@@ -97,6 +156,8 @@ export function AiSettings() {
       </div>
       {status && <div className={`alert ${status.ok ? 'ok' : 'bad'}`} role="status">{status.text}</div>}
       {saved && !status && <div className="muted">Connected: {PROVIDERS[saved as ProviderId].name}.</div>}
+      </>
+      )}
     </div>
   );
 }

@@ -487,7 +487,17 @@ test('Trends (G10): pass rate per run, failing now, flaky and slowest tests, fil
       mk(5, 'smoke', { 'TC-HOME-001': 'p' }, 'staging'),
       mk(6, 'smoke', { 'TC-HOME-001': 'f' }, 'staging'),
     ];
-    const db = await new Promise<IDBDatabase>((res, rej) => { const r = indexedDB.open('qa-forge'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    // Same database + version as src/shared/db.ts (the panel may not have opened it yet).
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open('qa-forge', 2);
+      r.onupgradeneeded = () => {
+        for (const [name, index] of [['drafts', 'projectId'], ['shots', 'draftId'], ['runs', 'projectId']]) {
+          if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' }).createIndex(index, index);
+        }
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
     await new Promise<void>((res, rej) => { const t = db.transaction('runs', 'readwrite'); runs.forEach((r) => t.objectStore('runs').put(r)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
   });
   await panel.getByRole('button', { name: 'Run', exact: true }).click();
@@ -605,4 +615,51 @@ test('Plan & write tests (G14): the planner writes a plan, the generator writes 
   const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string; agent?: string; target?: string }[] }).__sent.filter((m) => m.type === 'agent').map((m) => [m.agent, m.target]));
   expect(sent).toEqual([['planner', 'the cart on the home page'], ['generator', 'specs/cart.plan.md 1.1']]);
   await panel.screenshot({ path: 'test-results/shots/studio-generate.png', fullPage: true });
+});
+
+test('AI with your subscription (G15): Settings → AI → On this PC uses Claude Code / Codex through the runner, no key', async ({ panel, gh }) => {
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.evaluate(() => {
+    const w = window as unknown as { __sent: Record<string, unknown>[] };
+    w.__sent = [];
+    (chrome.runtime as unknown as { connectNative: unknown }).connectNative = () => {
+      const msgL: ((m: unknown) => void)[] = [];
+      const emit = (m: unknown, ms: number): void => void setTimeout(() => msgL.forEach((l) => l(m)), ms);
+      return {
+        onMessage: { addListener: (l: (m: unknown) => void) => msgL.push(l) },
+        onDisconnect: { addListener: () => undefined },
+        disconnect: () => undefined,
+        postMessage: (m: Record<string, unknown>) => {
+          w.__sent.push(m);
+          if (m.type === 'ask') emit(m.cli === 'codex' ? { type: 'error', message: 'Codex gave no answer (exit 1). Open a terminal, run "codex" once and sign in.' } : { type: 'answer', text: 'OK' }, 200);
+        },
+      };
+    };
+  });
+  await panel.getByRole('button', { name: /Settings/ }).last().click();
+  const ai = panel.getByLabel('AI settings');
+  await ai.getByRole('button', { name: 'On this PC (subscription)' }).click();
+  await expect(ai).toContainText('no API key, nothing extra to pay');
+  await expect(ai.getByRole('textbox', { name: /API key/ })).toHaveCount(0);
+  // Codex not signed in: a clear message.
+  await ai.getByRole('button', { name: 'Codex', exact: true }).click();
+  await ai.getByRole('button', { name: 'Save & test' }).click();
+  await expect(ai.getByRole('status')).toContainText('run "codex" once and sign in');
+  // Claude Code: connected.
+  await ai.getByRole('button', { name: 'Claude Code', exact: true }).click();
+  await ai.getByRole('button', { name: 'Save & test' }).click();
+  await expect(ai.getByRole('status')).toContainText(/Connected to Claude Code on this PC in \d+ s\. Answer: "OK"/);
+  await panel.screenshot({ path: 'test-results/shots/ai-subscription.png', fullPage: true });
+  const asks = await panel.evaluate(() => (window as unknown as { __sent: Record<string, unknown>[] }).__sent.filter((m) => m.type === 'ask'));
+  expect(asks.map((m) => m.cli)).toEqual(['codex', 'claude']);
+  expect(asks[1]).toMatchObject({ system: 'You are a connection test.', user: 'Reply with the single word OK.' });
+  // Saved: no key stored, and the setup checklist counts the AI as ready.
+  const saved = await panel.evaluate(() => chrome.storage.local.get(['aiCfg', 'aiKey']));
+  expect(saved).toMatchObject({ aiCfg: { provider: 'claude-code' }, aiKey: '' });
+  await panel.reload();
+  await panel.getByRole('button', { name: /Settings/ }).last().click();
+  await expect(panel.getByLabel('AI settings')).toContainText('Connected: Claude Code on this PC.');
 });

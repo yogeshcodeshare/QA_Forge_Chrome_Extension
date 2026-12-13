@@ -1,3 +1,4 @@
+import { aiReady as hasAi } from '../../ai/providers';
 import { Fragment, useEffect, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
 import { overviewOf, stepTexts } from '../../core/narration';
@@ -98,7 +99,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
   const [aiReady, setAiReady] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState('');
-  useEffect(() => void storage.getAi().then((c) => setAiReady(!!c?.key)), []);
+  useEffect(() => void storage.getAi().then((c) => setAiReady(hasAi(c))), []);
   const ov = overviewOf(draft);
   const said = stepTexts(draft);
 
@@ -107,7 +108,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
     setAiErr('');
     try {
       const cfg = await storage.getAi();
-      if (!cfg?.key) throw new Error('Add an AI key in Settings → AI first.');
+      if (!cfg || !hasAi(cfg)) throw new Error('Set up an AI in Settings → AI first.');
       const { aiWriteUp } = await import('../../ai/writeup');
       await save({ ...draft, writeUp: await aiWriteUp(cfg, draft) });
     } catch (e) {

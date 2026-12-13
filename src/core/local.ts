@@ -183,6 +183,12 @@ export class LocalRunner {
   }
 
   /** The folder's uncommitted changes (for a pull request). */
+  /** G15: one question to Claude Code / Codex on this PC (the tester's subscription). Can take minutes. */
+  async askAi(q: { cli: 'claude' | 'codex'; system: string; user: string; json?: boolean; webSearch?: boolean; model?: string }): Promise<string> {
+    const r = await this.ask<{ text: string }>({ type: 'ask', ...q, ...(q.model ? {} : { model: undefined }) }, 'answer', 11 * 60_000);
+    return r.text;
+  }
+
   readChanges(projectPath: string): Promise<LocalChanges> {
     return this.ask<LocalChanges>({ type: 'read-changes', projectPath }, 'changes', 30_000);
   }

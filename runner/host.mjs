@@ -20,6 +20,7 @@
  *   → {type:'agent', projectPath, agent:'healer'|'planner'|'generator', target?}
  *        runs the project's Playwright agent through Claude Code (see agents.mjs)
  *        ← {type:'agent-log', text} … ← {type:'agent-done', code, summary, changed:[{status, file}]}
+ *   → {type:'ask', cli:'claude'|'codex', system, user, json?, webSearch?, model?}  G15: answer with the tester's subscription
  *   → {type:'install-tools', projectPath, chromium?}  installs Playwright's ffmpeg (+ chromium) for that project
  *        ← {type:'setup-log', text} … ← {type:'setup-done', code}
  *   → {type:'pick-folder', title?}                     ← {type:'folder', path|null}   (the OS folder dialog)
@@ -36,8 +37,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
+import { askArgs, askCommand, askInput, askProblem, claudeAnswer } from './ask.mjs';
 
-export const VERSION = '0.12.0';
+export const VERSION = '0.13.0';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -119,7 +121,7 @@ export function machineTools() {
   } catch {
     /* not installed */
   }
-  return { git, chrome: !!findChrome(), claude: !!findClaude(), folder: HERE };
+  return { git, chrome: !!findChrome(), claude: !!findClaude(), codex: !!askCommand('codex'), folder: HERE };
 }
 
 /**
@@ -172,12 +174,14 @@ export function changedFiles(cwd) {
  * The changed files' contents for a pull request: inside the project only, no .env / secrets, each under 400 KB and
  * all together under Chrome's 1 MB message limit. Deleted files have content null.
  */
+/** Folders tools write on their own (reports, Playwright MCP snapshots): never sent, not shown as changes. */
+export const SKIP_DIR = /^(node_modules|test-results|playwright-report|blob-report|results|\.git|\.playwright-mcp)\//;
+
 export function readChanges(root, maxTotal = 700_000) {
   const files = [];
   const skipped = [];
   let total = 0;
   const SECRET = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|credentials.*\.json|\.npmrc)$/i;
-  const SKIP_DIR = /^(node_modules|test-results|playwright-report|blob-report|results|\.git)\//;
   for (const c of changedFiles(root)) {
     if (c.from) files.push({ path: c.from, content: null });
     const rel = c.file.replace(/\\/g, '/');
@@ -375,7 +379,9 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       let changed = [];
       try {
         // before: the file already had uncommitted edits when the healer started (they would go in a PR too).
-        changed = changedFiles(chk.path).map((c) => ({ status: c.status, file: c.file, ...(before.has(c.file) ? { before: true } : {}) }));
+        changed = changedFiles(chk.path)
+          .filter((c) => !SKIP_DIR.test(c.file.replace(/\\/g, '/')))
+          .map((c) => ({ status: c.status, file: c.file, ...(before.has(c.file) ? { before: true } : {}) }));
       } catch {
         /* not a git checkout */
       }
@@ -408,6 +414,43 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       });
     };
     next();
+  }
+
+  /** G15: one question to Claude Code / Codex on this PC (the tester's subscription); answer → {type:'answer', text}. */
+  let asking = null;
+  function ask(msg) {
+    const problem = askProblem(msg);
+    if (problem) return send({ type: 'error', message: problem });
+    if (asking) return send({ type: 'error', message: 'The AI is still answering the previous question.' });
+    const how = askCommand(msg.cli);
+    const name = msg.cli === 'claude' ? 'Claude Code' : 'Codex';
+    if (!how) return send({ type: 'error', message: `${name} is not installed on this PC (the "${msg.cli}" command). Install it and sign in once, then try again.` });
+    const dir = mkdtempSync(path.join(tmpdir(), 'qa-forge-ask-'));
+    const outFile = path.join(dir, 'answer.txt');
+    let out = '';
+    let err = '';
+    asking = spawn(how.cmd, [...how.pre, ...askArgs(msg, outFile)], { cwd: dir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const timer = setTimeout(() => asking?.kill(), 10 * 60_000);
+    asking.stdout.on('data', (d) => (out += d.toString('utf8')));
+    asking.stderr.on('data', (d) => (err += d.toString('utf8')));
+    asking.on('error', (e) => send({ type: 'error', message: `${name} could not start: ${e.message}` }));
+    asking.on('close', (code) => {
+      clearTimeout(timer);
+      asking = null;
+      let r;
+      if (msg.cli === 'claude') r = claudeAnswer(out);
+      else {
+        try {
+          r = { text: readFileSync(outFile, 'utf8') };
+        } catch {
+          r = { error: `Codex gave no answer (exit ${code}). ${(err || out).trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 300)}${/login|auth|sign in/i.test(err) ? ' Open a terminal, run "codex" once and sign in.' : ''}` };
+        }
+      }
+      rmSync(dir, { recursive: true, force: true });
+      if (r.error || !r.text?.trim()) return send({ type: 'error', message: r.error ?? `${name} returned an empty answer.` });
+      send({ type: 'answer', text: r.text });
+    });
+    asking.stdin.end(askInput(msg));
   }
 
   function installTools(msg) {
@@ -466,7 +509,10 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         return clone(msg);
       case 'pick-folder':
         return void pickFolder(typeof msg.title === 'string' ? msg.title.slice(0, 80) : 'Choose a folder').then((p) => send({ type: 'folder', path: p }));
+      case 'ask':
+        return ask(msg);
       case 'stop':
+        if (asking) asking.kill();
         if (child) child.kill();
         return send({ type: 'stopped' });
       case 'open-report': {
