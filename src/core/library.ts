@@ -79,6 +79,8 @@ export interface Stats {
   total: number;
   automated: number;
   manual: number;
+  /** G4: imported / proposed, not automated yet. */
+  planned: number;
   suites: number;
   byPage: { page: string; count: number }[];
 }
@@ -89,7 +91,8 @@ export function stats(cases: TestCase[], suites: SuitesFile): Stats {
   return {
     total: cases.length,
     automated: cases.filter((c) => c.automation === 'automated').length,
-    manual: cases.filter((c) => c.automation !== 'automated').length,
+    manual: cases.filter((c) => c.automation === 'manual').length,
+    planned: cases.filter((c) => c.automation === 'planned').length,
     suites: Object.keys(suites.suites).length,
     byPage: [...pages.entries()].map(([page, count]) => ({ page, count })).sort((a, b) => b.count - a.count),
   };

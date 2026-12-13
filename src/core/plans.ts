@@ -42,6 +42,12 @@ export function topicProblem(t: string): string | null {
   return null;
 }
 
+/** G4: a test case as a planner topic (only the characters the runner accepts, at most 160). */
+export function caseTopic(tc: { id: string; title: string; steps: string[] }): string {
+  const clean = (s: string): string => s.replace(/[^A-Za-z0-9 ._/@:-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean(`${tc.id} ${tc.title}: ${tc.steps.join('. ')}`).slice(0, 160).trim();
+}
+
 /** The plans on the default branch on GitHub. */
 export async function loadRepoPlans(gh: GitHubClient, p: Project): Promise<PlanFile[]> {
   const head = await gh.getHeadSha(p.owner, p.repo, p.defaultBranch);

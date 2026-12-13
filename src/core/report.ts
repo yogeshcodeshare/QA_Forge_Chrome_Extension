@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { coverage } from './checklist';
 import { browserLabel, browsersLabel } from './browsers';
 import { explainFailure, shortError } from './failure';
 import { verdictLabel } from './triage';
@@ -145,6 +146,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     ['When', `${new Date(run.startedAt).toLocaleString()}${run.finishedAt ? ` · took ${took(run.finishedAt - run.startedAt)}` : ''}`],
     ...(run.by ? ([['Started by', run.by]] as [string, string][]) : []),
     ...(res?.commit ? ([['Tests at commit', res.commit.slice(0, 7)]] as [string, string][]) : []),
+    ...(input.testCases?.length ? ([['Project coverage', coverageText(input.testCases)]] as [string, string][]) : []),
   ];
   doc.setFillColor(246, 247, 250);
   doc.roundedRect(M, y, W - 2 * M, facts.length * 15 + 10, 4, 4, 'F');
@@ -328,4 +330,10 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     }
     return doc;
   }
+}
+
+/** G4: "38 of 95 test cases automated (40%) · 45 planned · 12 manual". */
+export function coverageText(cases: Pick<TestCase, 'automation' | 'page'>[]): string {
+  const c = coverage(cases);
+  return `${c.automated} of ${c.total} test cases automated (${Math.round((c.automated / Math.max(1, c.total)) * 100)}%)${c.planned ? ` · ${c.planned} planned` : ''}${c.manual ? ` · ${c.manual} manual` : ''}`;
 }

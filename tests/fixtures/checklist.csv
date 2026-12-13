@@ -1,0 +1,13 @@
+LEGO KSA website checklist,,,,,,
+Sr No,Module,Test Scenario,Test Steps,Expected Result,Priority,Remarks
+LEGO-001,Home page,Home page loads,"1. Open lego.saudiblocks.com
+2. Wait for the page",Page shows the hero banner and the header,High,
+LEGO-002,Home page,Header menu opens,1. Hover Shop in the header,Mega menu with categories,Medium,
+,,,2. Click Sets by theme,Theme page opens,,
+LEGO-003,Search,"Search by product name, with quotes ""Game Boy""",1. Type Game Boy and press Enter,Results show Game Boy,High,
+LEGO-004,Search,Search with no results,1. Type xyzxyz,"""No results"" message",Low,
+,,,,,,
+LEGO-005,Checkout,Login with mobile OTP,"1. Enter mobile number
+2. Enter the OTP",User is logged in,Critical,Needs a real phone
+LEGO-006,Checkout,Apply coupon,1. Add a product 2. Apply coupon TEST10,Discount applied,Must,
+LEGO-003,Search,Duplicate row,1. x,y,Low,

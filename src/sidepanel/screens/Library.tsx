@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { ImportChecklist } from './ImportChecklist';
+import { caseTopic } from '../../core/plans';
 import { Studio } from './Studio';
 import { filterCases, groupCases, plural, summarize, type Group, type GroupBy } from '../../core/library';
 import { grepForIds, saveSuite, validSuiteName } from '../../core/suites';
@@ -19,7 +21,8 @@ export function LibraryScreen() {
   const [group, setGroup] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [studio, setStudio] = useState(false);
+  const [studio, setStudio] = useState<false | { topic?: string }>(false);
+  const [importing, setImporting] = useState(false);
   const toggle = (ids: string[], on: boolean): void =>
     setPicked((cur) => {
       const n = new Set(cur);
@@ -33,8 +36,13 @@ export function LibraryScreen() {
   }, [d, by, text, prio, auto]);
 
   if (!d) return <p className="muted"><span className="spin" /> Loading…</p>;
-  if (studio) return <Studio onBack={() => setStudio(false)} />;
-  if (open) return <CaseDetail tc={open} onBack={() => setOpen(null)} repo={app.active!.id} />;
+  if (studio) return <Studio onBack={() => setStudio(false)} topic={studio.topic} />;
+  if (importing) return <ImportChecklist onBack={() => setImporting(false)} />;
+  if (open)
+    return (
+      <CaseDetail tc={open} onBack={() => setOpen(null)} repo={app.active!.id}
+        onAutomate={!app.active!.local && open.automation === 'planned' ? () => { setOpen(null); setStudio({ topic: caseTopic(open) }); } : undefined} />
+    );
 
   const openGroup = group ? groups.find((g) => g.key === group) : undefined;
   const cardsView = !openGroup && !text.trim() && !picking;
@@ -67,7 +75,8 @@ export function LibraryScreen() {
       </div>
       <div className="row">
         <span className="muted grow">{shown} of {d.testCases.length} cases</span>
-        {!app.active!.local && <button className="btn sm" onClick={() => setStudio(true)} title="Playwright planner + generator with Claude Code on this PC">🤖 Plan &amp; write tests</button>}
+        {!app.active!.local && <button className="btn sm" onClick={() => setImporting(true)} title="Excel or CSV checklist → test cases">⬆ Import checklist</button>}
+        {!app.active!.local && <button className="btn sm" onClick={() => setStudio({})} title="Playwright planner + generator with Claude Code on this PC">🤖 Plan &amp; write tests</button>}
         <button className={`btn sm ${picking ? 'primary' : ''}`} onClick={() => { setPicking(!picking); setPicked(new Set()); }} aria-pressed={picking}>
           {picking ? 'Cancel selection' : '☑ Build a suite'}
         </button>
@@ -187,7 +196,7 @@ function SuiteBar({ ids, onDone }: { ids: string[]; onDone: () => void }) {
   );
 }
 
-function CaseDetail({ tc, onBack, repo }: { tc: TestCase; onBack: () => void; repo: string }) {
+function CaseDetail({ tc, onBack, repo, onAutomate }: { tc: TestCase; onBack: () => void; repo: string; onAutomate?: () => void }) {
   return (
     <div className="stack">
       <button className="linkbtn" onClick={onBack}>← Back to library</button>
@@ -207,8 +216,12 @@ function CaseDetail({ tc, onBack, repo }: { tc: TestCase; onBack: () => void; re
         <dd>{tc.expected}</dd>
         {tc.notes && (<><dt>Notes</dt><dd>{tc.notes}</dd></>)}
         {tc.spec && (<><dt>Playwright test</dt><dd><a href={`https://github.com/${repo}/blob/HEAD/${tc.spec}`} target="_blank" rel="noreferrer">{tc.spec}</a></dd></>)}
+        {tc.sourceId && (<><dt>Id in your checklist</dt><dd>{tc.sourceId}</dd></>)}
         {tc.path && (<><dt>Test case file</dt><dd><a href={`https://github.com/${repo}/blob/HEAD/${tc.path}`} target="_blank" rel="noreferrer">{tc.path}</a></dd></>)}
       </dl>
+      {onAutomate && (
+        <button className="btn" onClick={onAutomate} title="The Playwright planner explores the page for this case and writes a plan; then the generator writes the test">🤖 Automate with Claude Code</button>
+      )}
     </div>
   );
 }

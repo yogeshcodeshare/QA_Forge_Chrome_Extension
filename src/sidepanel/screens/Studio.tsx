@@ -13,11 +13,11 @@ type Done = { job: Job; summary: string; changed: ChangedFile[]; code: number | 
  * 1. Explore a page and write a test plan (specs/*.plan.md).  2. Write the code for one plan item.
  * Changes stay in the local folder until the tester sends them to GitHub as a pull request.
  */
-export function Studio({ onBack }: { onBack: () => void }) {
+export function Studio({ onBack, topic: initialTopic = '' }: { onBack: () => void; topic?: string }) {
   const app = useApp();
   const p = app.active!;
   const [path, setPath] = useState<string | null>(null);
-  const [topic, setTopic] = useState('');
+  const [topic, setTopic] = useState(initialTopic);
   const [plans, setPlans] = useState<PlanFile[]>([]);
   const [plansErr, setPlansErr] = useState('');
   const [running, setRunning] = useState<Job | null>(null);

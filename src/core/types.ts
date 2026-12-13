@@ -25,6 +25,8 @@ export interface TestCase {
   testData?: Record<string, unknown>;
   notes?: string;
   source?: string;
+  /** G4: the id in the imported checklist (e.g. "LEGO-042"), so re-imports match. */
+  sourceId?: string;
   /** Repo path the case was read from (added by the loader). */
   path?: string;
 }

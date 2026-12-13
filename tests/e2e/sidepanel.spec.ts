@@ -96,7 +96,7 @@ test('connect → add LEGO project → home stats → library → case detail', 
   const stat = panel.locator('.stat');
   await expect(stat).toContainText('10Test cases');
   await expect(stat).toContainText('9Automated');
-  await expect(panel.getByText('1 manual case')).toBeVisible();
+  await expect(panel.getByLabel('Automation coverage')).toContainText(/% automated · 1 manual \(OTP, CAPTCHA, payment/);
   await expect(panel.getByText('sanity', { exact: true })).toBeVisible();
   await panel.screenshot({ path: 'test-results/shots/home.png' });
 
@@ -662,4 +662,54 @@ test('AI with your subscription (G15): Settings → AI → On this PC uses Claud
   await panel.reload();
   await panel.getByRole('button', { name: /Settings/ }).last().click();
   await expect(panel.getByLabel('AI settings')).toContainText('Connected: Claude Code on this PC.');
+});
+
+test('Checklist import (G4): Excel → columns → preview → test cases on GitHub; a re-import adds nothing; planned cases can be automated', async ({ panel, gh }) => {
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: /Library/ }).last().click();
+  await panel.getByRole('button', { name: '⬆ Import checklist' }).click();
+  const xlsx = path.resolve(here, '../fixtures/checklist.xlsx');
+  await panel.getByLabel('Checklist file').setInputFiles(xlsx);
+  // The sheet with the checklist is picked (not "Info"), its title row found, columns guessed.
+  await expect(panel.getByLabel('Sheet')).toHaveValue('1');
+  await expect(panel.getByLabel('Column for Title')).toHaveValue('Test Scenario');
+  await expect(panel.getByLabel('Column for Your id')).toHaveValue('Sr No');
+  await expect(panel.getByLabel('Column for Page / module')).toHaveValue('Module');
+  const preview = panel.getByRole('region', { name: 'Import preview' });
+  await expect(preview).toContainText('6New');
+  await expect(preview).toContainText('1Manual');
+  await expect(preview).toContainText('1 row to look at');
+  await expect(preview.getByLabel('New test cases')).toContainText('LEGO-005 · Login with mobile OTP');
+  await expect(preview.getByLabel('New test cases')).toContainText('manual: mentions "otp"');
+  await panel.screenshot({ path: 'test-results/shots/checklist-import.png', fullPage: true });
+  const before = repo.commits.length;
+  await preview.getByRole('button', { name: 'Save 6 test cases to GitHub' }).click();
+  await expect(preview.getByRole('status')).toContainText('Saved 6 test cases');
+  expect(repo.commits.length).toBe(before + 1);
+  const otpPath = Object.keys(repo.files).find((f) => /^testcases\/checkout\/TC-CHECKOUT-\d{3}\.json$/.test(f) && repo.files[f].includes('LEGO-005'))!;
+  expect(JSON.parse(repo.files[otpPath])).toMatchObject({ title: 'Login with mobile OTP', automation: 'manual', source: 'checklist-import', sourceId: 'LEGO-005', priority: 'p0' });
+  expect(JSON.parse(repo.files['testcases/import-mapping.json'])).toMatchObject({ headerRow: 2, sheet: 'Checklist', columns: { title: 'Test Scenario' }, file: 'checklist.xlsx' });
+
+  // Re-import: everything is already there.
+  await panel.getByRole('button', { name: '← Back to library' }).click();
+  await panel.getByRole('button', { name: '⬆ Import checklist' }).click();
+  await expect(panel.getByText('will be used again')).toBeVisible();
+  await panel.getByLabel('Checklist file').setInputFiles(xlsx);
+  await expect(preview).toContainText('0New');
+  await expect(preview).toContainText('6Already there');
+  await expect(preview.getByRole('button', { name: /Save 0 test cases/ })).toBeDisabled();
+
+  // Home shows the coverage; a planned case opens the planner with the case as its topic.
+  await panel.getByRole('button', { name: /Home/ }).last().click();
+  await expect(panel.getByLabel('Automation coverage')).toContainText(/\d+% automated · 5 planned \(not automated yet\) · \d+ manual/);
+  await panel.getByRole('button', { name: /Library/ }).last().click();
+  await panel.getByLabel('Search test cases').fill('Apply coupon');
+  await panel.getByRole('button', { name: /Apply coupon/ }).click();
+  await expect(panel.getByText('Id in your checklist')).toBeVisible();
+  await panel.getByRole('button', { name: '🤖 Automate with Claude Code' }).click();
+  await expect(panel.getByLabel('What to plan')).toHaveValue(/^TC-CHECKOUT-\d{3} Apply coupon: Add a product. Apply coupon TEST10$/);
 });

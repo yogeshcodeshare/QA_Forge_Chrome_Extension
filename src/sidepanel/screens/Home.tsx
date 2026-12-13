@@ -89,7 +89,13 @@ export function HomeScreen() {
             <div><b>{s.automated}</b><span className="muted">Automated</span></div>
             <div><b>{s.suites}</b><span className="muted">Suites</span></div>
           </div>
-          {s.manual > 0 && <div className="muted">{s.manual} manual case{s.manual > 1 ? 's' : ''} (OTP, CAPTCHA or payment steps)</div>}
+          {(s.manual > 0 || s.planned > 0) && (
+            <div className="muted" aria-label="Automation coverage">
+              {Math.round((s.automated / Math.max(1, s.total)) * 100)}% automated
+              {s.planned > 0 && <> · {s.planned} planned (not automated yet)</>}
+              {s.manual > 0 && <> · {s.manual} manual (OTP, CAPTCHA, payment or a person's judgement)</>}
+            </div>
+          )}
 
           <h3>Coverage by page</h3>
           {s.byPage.length === 0 && <p className="muted">No test cases yet.</p>}
