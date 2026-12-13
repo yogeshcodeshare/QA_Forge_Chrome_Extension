@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ImportChecklist } from './ImportChecklist';
+import { SortPlanned } from './SortPlanned';
+import { DECISION_LABEL } from '../../core/automate';
 import { caseTopic } from '../../core/plans';
 import { Studio } from './Studio';
 import { filterCases, groupCases, plural, summarize, type Group, type GroupBy } from '../../core/library';
@@ -23,6 +25,8 @@ export function LibraryScreen() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [studio, setStudio] = useState<false | { topic?: string }>(false);
   const [importing, setImporting] = useState(false);
+  const [sorting, setSorting] = useState(false);
+  const plannedCount = app.data?.testCases.filter((c) => c.automation === 'planned').length ?? 0;
   const toggle = (ids: string[], on: boolean): void =>
     setPicked((cur) => {
       const n = new Set(cur);
@@ -38,6 +42,7 @@ export function LibraryScreen() {
   if (!d) return <p className="muted"><span className="spin" /> Loading…</p>;
   if (studio) return <Studio onBack={() => setStudio(false)} topic={studio.topic} />;
   if (importing) return <ImportChecklist onBack={() => setImporting(false)} />;
+  if (sorting) return <SortPlanned onBack={() => setSorting(false)} />;
   if (open)
     return (
       <CaseDetail tc={open} onBack={() => setOpen(null)} repo={app.active!.id}
@@ -76,6 +81,7 @@ export function LibraryScreen() {
       <div className="row">
         <span className="muted grow">{shown} of {d.testCases.length} cases</span>
         {!app.active!.local && <button className="btn sm" onClick={() => setImporting(true)} title="Excel or CSV checklist → test cases">⬆ Import checklist</button>}
+        {!app.active!.local && plannedCount > 0 && <button className="btn sm" onClick={() => setSorting(true)} title="Automate now / later / keep manual, with a reason">🧭 Sort planned ({plannedCount})</button>}
         {!app.active!.local && <button className="btn sm" onClick={() => setStudio({})} title="Playwright planner + generator with Claude Code on this PC">🤖 Plan &amp; write tests</button>}
         <button className={`btn sm ${picking ? 'primary' : ''}`} onClick={() => { setPicking(!picking); setPicked(new Set()); }} aria-pressed={picking}>
           {picking ? 'Cancel selection' : '☑ Build a suite'}
@@ -217,6 +223,7 @@ function CaseDetail({ tc, onBack, repo, onAutomate }: { tc: TestCase; onBack: ()
         {tc.notes && (<><dt>Notes</dt><dd>{tc.notes}</dd></>)}
         {tc.spec && (<><dt>Playwright test</dt><dd><a href={`https://github.com/${repo}/blob/HEAD/${tc.spec}`} target="_blank" rel="noreferrer">{tc.spec}</a></dd></>)}
         {tc.sourceId && (<><dt>Id in your checklist</dt><dd>{tc.sourceId}</dd></>)}
+        {tc.triage && (<><dt>Sorted</dt><dd aria-label="Sorted">{DECISION_LABEL[tc.triage.decision]}: {tc.triage.reason}{tc.triage.by === 'ai' ? ' (AI)' : ''}</dd></>)}
         {tc.path && (<><dt>Test case file</dt><dd><a href={`https://github.com/${repo}/blob/HEAD/${tc.path}`} target="_blank" rel="noreferrer">{tc.path}</a></dd></>)}
       </dl>
       {onAutomate && (

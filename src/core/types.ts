@@ -27,6 +27,8 @@ export interface TestCase {
   source?: string;
   /** G7: starts signed in with the test account (the spec is tagged @auth). */
   login?: boolean;
+  /** G4: automate now / later / keep manual, with the reason (core/automate.ts). */
+  triage?: { decision: 'now' | 'later' | 'manual'; reason: string; by: 'rules' | 'ai' };
   /** G4: the id in the imported checklist (e.g. "LEGO-042"), so re-imports match. */
   sourceId?: string;
   /** Repo path the case was read from (added by the loader). */

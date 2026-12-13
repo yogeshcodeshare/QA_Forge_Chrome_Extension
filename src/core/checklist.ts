@@ -156,7 +156,7 @@ export function mapSuites(v: string, priority: Priority): SuiteTag[] {
 }
 
 /** Checks a person has to do (or that need values only a person can give). */
-const MANUAL = /\b(otp|one[- ]time (password|code)|captcha|recaptcha|payment|pay with|card details|credit card|debit card|upi|bank|email inbox|sms|look and feel|visually|aesthetic|manual(ly)?)\b/i;
+export const MANUAL = /\b(otp|one[- ]time (password|code)|captcha|recaptcha|payment|pay with|card details|credit card|debit card|upi|bank|email inbox|sms|look and feel|visually|aesthetic|manual(ly)?)\b/i;
 
 export function splitSteps(v: string): string[] {
   const lines = v

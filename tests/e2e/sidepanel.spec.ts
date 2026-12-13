@@ -850,3 +850,44 @@ test('Schedule (G3): nightly days / time / suite, after-deployment suite and tes
   await panel.getByRole('button', { name: /^▶?\s*Run$/ }).last().click();
   await expect(panel.getByText('after a deployment').first()).toBeVisible();
 });
+
+test('Sort planned cases (G4 step 5): automate now / later / keep manual by rules, edit one, save only those fields', async ({ panel, gh }) => {
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const planned = (id: string, title: string, priority: string, steps: string[], extra: object = {}) =>
+    JSON.stringify({ id, title, page: 'cart', feature: 'cart', priority, suites: ['regression'], automation: 'planned', steps, expected: 'It works', source: 'checklist-import', sourceId: `LEGO-${id.slice(-3)}`, ...extra }, null, 2) + '\n';
+  const files = {
+    'testcases/cart/TC-CART-001.json': planned('TC-CART-001', 'Add a set to the cart', 'p0', ['Open a product', 'Add to Bag']),
+    'testcases/cart/TC-CART-002.json': planned('TC-CART-002', 'Coupon from the admin applies', 'p1', ['Create a coupon in the admin panel', 'Apply it in the cart']),
+    'testcases/cart/TC-CART-003.json': planned('TC-CART-003', 'Pay with a saved card', 'p1', ['Choose the saved credit card', 'Enter the OTP']),
+  };
+  for (const f of [repo.files, repo.commits.at(-1)!.files]) Object.assign(f, files);
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: /Library/ }).last().click();
+  await panel.getByRole('button', { name: '🧭 Sort planned (3)' }).click();
+  await expect(panel.getByText('No AI set up: sorted by rules')).toBeVisible();
+  await panel.getByRole('button', { name: '🧭 Sort' }).click();
+  await expect(panel.getByLabel('Sorted')).toHaveText('1 automate now · 1 later · 1 keep manual');
+  await expect(panel.getByLabel('Decision for TC-CART-001')).toHaveValue('now');
+  await expect(panel.getByLabel('Decision for TC-CART-002')).toHaveValue('later');
+  await expect(panel.getByLabel('Decision for TC-CART-003')).toHaveValue('manual');
+  await expect(panel.getByLabel('Planned cases')).toContainText('Mentions "Pay with": a person has to do or judge it.');
+  // The tester disagrees on one.
+  await panel.getByLabel('Decision for TC-CART-002').selectOption('now');
+  await panel.screenshot({ path: 'test-results/shots/sort-planned.png', fullPage: true });
+  await panel.getByRole('button', { name: 'Save to GitHub' }).click();
+  await expect(panel.getByRole('status')).toHaveText('Saved 3 cases.');
+  expect(repo.commits.at(-1)!.message).toBe('Sort 3 planned test cases: 2 automate now, 0 later, 1 keep manual (QA Forge)');
+  const after = (id: string) => JSON.parse(repo.files[`testcases/cart/${id}.json`]);
+  expect(after('TC-CART-002')).toMatchObject({ automation: 'planned', sourceId: 'LEGO-002', triage: { decision: 'now', reason: 'Changed by the tester.', by: 'rules' } });
+  expect(after('TC-CART-003')).toMatchObject({ automation: 'manual', triage: { decision: 'manual', by: 'rules' } });
+  expect(Object.keys(after('TC-CART-001'))).toEqual(['id', 'title', 'page', 'feature', 'priority', 'suites', 'automation', 'steps', 'expected', 'source', 'sourceId', 'triage']); // nothing else touched
+  // Library: 2 planned left; the case shows its decision.
+  await panel.getByRole('button', { name: '← Library' }).click();
+  await expect(panel.getByRole('button', { name: '🧭 Sort planned (2)' })).toBeVisible();
+  await panel.getByPlaceholder(/Search id/).fill('TC-CART-001');
+  await panel.getByText('Add a set to the cart').click();
+  await expect(panel.getByLabel('Sorted')).toHaveText('Automate now: Critical (p0): run it every day.');
+});
