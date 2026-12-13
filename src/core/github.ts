@@ -140,6 +140,11 @@ export class GitHubClient {
 
   // ---- GitHub Actions (M5) ----
 
+  /** G3: a repository event (e.g. "deployed"), the same call a site team's deploy pipeline makes. */
+  async sendRepositoryEvent(owner: string, repo: string, eventType: string, payload: Record<string, string> = {}): Promise<void> {
+    await this.request('POST', `/repos/${owner}/${repo}/dispatches`, { event_type: eventType, client_payload: payload });
+  }
+
   async dispatchWorkflow(owner: string, repo: string, workflow: string, ref: string, inputs: Record<string, string>): Promise<void> {
     await this.request('POST', `/repos/${owner}/${repo}/actions/workflows/${workflow}/dispatches`, { ref, inputs });
   }

@@ -11,7 +11,7 @@ describe('G1: all runs visible', () => {
     expect(ghRunRecord('o/r', run(1, {}), p.baseUrl)).toMatchObject({ id: 'gh-1', suite: 'sanity', trigger: 'schedule', status: 'completed', conclusion: 'success', ghRunId: 1, by: 'github-actions', startedAt: Date.parse('2026-12-12T03:31:00Z'), finishedAt: Date.parse('2026-12-12T03:40:00Z'), mode: 'cloud' });
     expect(ghRunRecord('o/r', run(2, { event: 'pull_request', status: 'in_progress', conclusion: null }), p.baseUrl)).toMatchObject({ trigger: 'pull_request', status: 'in_progress' });
     expect(ghRunRecord('o/r', run(3, { event: 'workflow_dispatch', display_title: 'QA Forge · regression · 2026-12-12 10:00 · ab12cd', actor: { login: 'priya' } }), p.baseUrl)).toMatchObject({ suite: 'regression', trigger: 'qa-forge', by: 'priya' });
-    expect([triggerLabel('schedule'), triggerLabel('pull_request'), triggerLabel('push'), triggerLabel('workflow_dispatch'), triggerLabel('repository_dispatch')]).toEqual(['nightly', 'pull request', 'push', 'started on GitHub', 'repository dispatch']);
+    expect([triggerLabel('schedule'), triggerLabel('pull_request'), triggerLabel('push'), triggerLabel('workflow_dispatch'), triggerLabel('repository_dispatch'), triggerLabel('merge_group')]).toEqual(['nightly', 'pull request', 'push', 'started on GitHub', 'after a deployment', 'merge group']);
   });
 
   it('only runs the panel does not have yet (by GitHub run id, or by label while it is starting)', async () => {

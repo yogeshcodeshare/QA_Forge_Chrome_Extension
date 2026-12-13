@@ -5,7 +5,7 @@ import { useDrafts } from '../hooks';
 import { SetupCard } from './Setup';
 import { useApp } from '../state';
 import { db } from '../../shared/db';
-import type { RunRecord } from '../../core/runs';
+import { suiteDefaultsOf, type RunRecord } from '../../core/runs';
 import { lastNightly, syncGitHubRuns } from '../syncRuns';
 
 export function HomeScreen() {
@@ -20,7 +20,7 @@ export function HomeScreen() {
     let alive = true;
     const show = (): void => void db.listRuns(p.id).then((r) => alive && setNightly(lastNightly(r)));
     show();
-    if (app.gh && !p.local) void syncGitHubRuns(app.gh, p).then((n) => n && show(), () => undefined);
+    if (app.gh && !p.local) void syncGitHubRuns(app.gh, p, 5, suiteDefaultsOf(app.data?.manifest)).then((n) => n && show(), () => undefined);
     return () => {
       alive = false;
     };

@@ -24,6 +24,8 @@ export interface FakeState {
   issues?: { number: number; title: string; body: string; labels: string[]; state: 'open' | 'closed'; comments: string[] }[];
   labels?: string[];
   dispatches?: { ref: string; inputs: Record<string, string> }[];
+  /** G3: repository events ("deployed"). */
+  events?: { event_type: string; client_payload: Record<string, string> }[];
   runs?: { id: number; display_title: string; status: string; conclusion: string | null; html_url: string; created_at: string; updated_at: string; head_sha: string; reads: number; event?: string; actor?: { login: string } }[];
   /** Zip returned as the run's "qa-forge-results" artifact. */
   artifactZip?: Uint8Array;
@@ -169,6 +171,13 @@ export function fakeFetch(state: FakeState): typeof fetch {
       } else if (repo.branches?.[b]) repo.branches[b] = body.sha;
       else return json(422, { message: 'Reference does not exist' });
       return json(200, { object: { sha: body.sha } });
+    }
+    if (rest === '/dispatches' && method === 'POST') {
+      state.events = [...(state.events ?? []), body];
+      const id = 9000 + (state.runs?.length ?? 0);
+      const now = new Date().toISOString();
+      state.runs = [...(state.runs ?? []), { id, display_title: 'Playwright tests (after a deployment)', status: 'queued', conclusion: null, html_url: `https://github.com/${key}/actions/runs/${id}`, created_at: now, updated_at: now, head_sha: 'abc1234', reads: 0, event: 'repository_dispatch', actor: { login: 'tester' } }];
+      return new Response(null, { status: 204 });
     }
     // ---- GitHub Actions: dispatch creates a run; each status read advances it one stage ----
     const wfDispatch = rest.match(/^\/actions\/workflows\/([^/]+)\/dispatches$/);

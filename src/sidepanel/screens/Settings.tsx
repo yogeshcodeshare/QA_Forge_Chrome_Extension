@@ -1,4 +1,5 @@
 import { AiSettings } from '../components/AiSettings';
+import { ScheduleBox } from '../components/ScheduleBox';
 import { useEffect, useState } from 'react';
 import { ALERT_ON_LABEL, alertOnOf, channelStates, type AlertOn, type ChannelState } from '../../core/alerts';
 import { environmentsOf, updateManifest, withEnvironment, withoutEnvironment } from '../../core/environments';
@@ -42,6 +43,7 @@ export function SettingsScreen() {
       </div>
       {app.active && !app.active.local && app.data && <EnvironmentsBox />}
       {app.active && !app.active.local && app.data && <AlertsBox />}
+      {app.active && !app.active.local && app.data && <ScheduleBox />}
       <AiSettings />
       <div className="box stack">
         <b>About</b>

@@ -795,3 +795,58 @@ test('Alerts (G2): Settings shows which channels are set up in GitHub and saves 
   await box.getByRole('button', { name: '⟳ Check again' }).click();
   await expect(list).toContainText(/Telegram.*Set up.*on/);
 });
+
+test('Schedule (G3): nightly days / time / suite, after-deployment suite and test event, site watcher', async ({ panel, gh }) => {
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const nightlyYml = "name: Playwright tests\non:\n  pull_request:\n  schedule:\n    - cron: '30 3 * * 1-5' # 09:00 IST, Mon–Fri\n  repository_dispatch:\n    types: [deployed]\njobs: {}\n";
+  const watchYml = 'name: Watch for deployments\non:\n  workflow_dispatch:\n  # schedule: off (turn on in QA Forge → Settings → Schedule)\njobs: {}\n';
+  for (const f of [repo.files, repo.commits.at(-1)!.files]) Object.assign(f, { '.github/workflows/playwright.yml': nightlyYml, '.github/workflows/deploy-watch.yml': watchYml });
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: /Settings/ }).last().click();
+  const offset = await panel.evaluate(() => -new Date().getTimezoneOffset());
+  const { toCron, readCrons, watchToCron } = await import('../../src/core/schedule.ts');
+  const box = panel.getByRole('region', { name: 'Schedule' });
+  const night = box.getByRole('group', { name: 'Nightly run' });
+
+  // Shown in local time; change to Mon/Wed/Fri 01:30, regression.
+  const now = await import('../../src/core/schedule.ts').then((s) => s.fromCron('30 3 * * 1-5', offset)!);
+  await expect(night.getByLabel('Nightly time')).toHaveValue(`${String(now.hour).padStart(2, '0')}:${String(now.minute).padStart(2, '0')}`);
+  for (const d of ['Tue', 'Thu']) await night.getByRole('button', { name: d, exact: true }).click();
+  await night.getByLabel('Nightly time').fill('01:30');
+  await night.getByLabel('Nightly suite').selectOption('regression');
+  await night.getByRole('button', { name: 'Save nightly run' }).click();
+  await expect(box.getByRole('status')).toContainText('Saved: regression runs at 01:30');
+  const want = toCron({ days: [1, 3, 5], hour: 1, minute: 30 }, offset);
+  expect(readCrons(repo.files['.github/workflows/playwright.yml'])).toEqual([want]);
+  expect(repo.files['.github/workflows/playwright.yml']).toContain('  repository_dispatch:\n    types: [deployed]');
+  expect(JSON.parse(repo.files['qa-forge.project.json']).schedule).toEqual({ suite: 'regression' });
+  expect(repo.commits.at(-1)!.message).toMatch(/^Nightly run: 01:30, Mon, Wed, Fri/);
+
+  // After each deployment: suite, the command for the site team, a test event.
+  const dep = box.getByRole('group', { name: 'After each deployment' });
+  await dep.getByLabel('Deployment suite').selectOption('smoke');
+  await dep.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(box.getByRole('status')).toHaveText('Saved: smoke runs after each deployment.');
+  expect(JSON.parse(repo.files['qa-forge.project.json']).deploy).toEqual({ suite: 'smoke' });
+  await expect(dep.getByLabel('Deploy command')).toContainText('repos/tester/Lego_QA_Forge/dispatches');
+  await expect(dep.getByLabel('Deploy command')).toContainText('"suite":"smoke"');
+  await dep.getByRole('button', { name: '▶ Try it now' }).click();
+  await expect(box.getByRole('status')).toContainText('Test sent: a "smoke" run');
+  expect(gh.events).toEqual([{ event_type: 'deployed', client_payload: { suite: 'smoke' } }]);
+
+  // Watcher: on, every 2 h 10:00–22:00 local.
+  await dep.getByRole('checkbox', { name: 'Or watch the site for a new version' }).check();
+  await dep.getByLabel('Check every').selectOption('2');
+  await expect(dep.getByLabel('Watcher cost')).toContainText('About 150 GitHub minutes a month');
+  await panel.screenshot({ path: 'test-results/shots/settings-schedule.png', fullPage: true });
+  await dep.getByRole('button', { name: 'Save watcher' }).click();
+  await expect(box.getByRole('status')).toHaveText('Saved: the site is checked for new deployments.');
+  expect(readCrons(repo.files['.github/workflows/deploy-watch.yml'])).toEqual([watchToCron({ days: [1, 2, 3, 4, 5], from: 10, to: 22, every: 2 }, offset)]);
+
+  // The deploy run shows in Recent runs as "after a deployment", suite smoke.
+  await panel.getByRole('button', { name: /^▶?\s*Run$/ }).last().click();
+  await expect(panel.getByText('after a deployment').first()).toBeVisible();
+});

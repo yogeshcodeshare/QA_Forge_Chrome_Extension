@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitHubError } from '../../core/github';
-import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, triggerLabel, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
+import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, suiteDefaultsOf, triggerLabel, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
 import { syncGitHubRuns } from '../syncRuns';
 import { db } from '../../shared/db';
 import { useApp } from '../state';
@@ -49,7 +49,7 @@ function useRuns(projectId: string, tick: unknown): RunRecord[] {
     // G1: also the runs started outside this panel (nightly, pull requests, other testers).
     const p = app.active;
     if (app.gh && p && !p.local && p.id === projectId) {
-      void syncGitHubRuns(app.gh, p).then(
+      void syncGitHubRuns(app.gh, p, 5, suiteDefaultsOf(app.data?.manifest)).then(
         (n) => n && alive && void db.listRuns(projectId).then((r) => alive && setRuns(r)),
         () => undefined,
       );
