@@ -58,6 +58,13 @@ Results: pass rate, each test's steps and screenshots, **⬇ PDF report**, **↻
 
 ![Results](for-qas/results.png)
 
+## 6. Make it run by itself
+- **Your existing checklist:** **Library → ⬆ Import checklist** (Excel or CSV; for Google Sheets, *File → Download*). Match the columns, check the preview, save: every row becomes a test case marked *planned* (or *manual* for OTP / CAPTCHA / payment checks). Home shows how much is automated. On a planned case, **🤖 Automate with Claude Code** writes the test.
+- **Tests that need a login:** tag them `@auth`. Add a test account as the GitHub secrets `TEST_USER_EMAIL` and `TEST_USER_PASSWORD` (the Run screen says when they're missing). Test OTPs and test cards come from the site team the same way (`TEST_OTP`, `TEST_CARD_*`).
+- **Settings → Schedule:** the nightly run (days, time, suite) and a run **after each deployment**: give the site team the command shown there, or let GitHub **watch the site** for a new version.
+- **Settings → Alerts:** a short summary in Slack, Teams, Discord, Telegram or e-mail after each run (by default only when something fails). You paste the channel's webhook into GitHub once; QA Forge never sees it.
+- **Home and Run** show every run, including the nightly ones, pull requests and runs started by others.
+
 ## When something doesn't work
 - In the QA Forge folder, in PowerShell: `node runner\doctor.mjs` checks Node, Git, Chrome, the runner and your project folder, and prints the fix for anything missing.
 - "Runner installed for another copy": you moved or re-downloaded the folder. Double-click **Install QA Forge Runner** again.
