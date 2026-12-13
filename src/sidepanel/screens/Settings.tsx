@@ -1,5 +1,6 @@
 import { AiSettings } from '../components/AiSettings';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ALERT_ON_LABEL, alertOnOf, channelStates, type AlertOn, type ChannelState } from '../../core/alerts';
 import { environmentsOf, updateManifest, withEnvironment, withoutEnvironment } from '../../core/environments';
 import { useApp } from '../state';
 
@@ -40,6 +41,7 @@ export function SettingsScreen() {
         <button className="btn" onClick={() => app.go('setup')} disabled={!app.active}>Open setup</button>
       </div>
       {app.active && !app.active.local && app.data && <EnvironmentsBox />}
+      {app.active && !app.active.local && app.data && <AlertsBox />}
       <AiSettings />
       <div className="box stack">
         <b>About</b>
@@ -59,6 +61,73 @@ function chromeVersion(): string {
 }
 
 /** G9: the project's environments (production, staging, …), saved in qa-forge.project.json. */
+/** G2: where the workflow sends run summaries (channels = repo secrets) and when. */
+function AlertsBox() {
+  const app = useApp();
+  const p = app.active!;
+  const [states, setStates] = useState<ChannelState[] | null | undefined>(undefined);
+  const [on, setOn] = useState<AlertOn>(alertOnOf(app.data!.manifest));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!app.gh) return;
+    void app.gh.listSecretNames(p.owner, p.repo).then((n) => setStates(n ? channelStates(n) : null));
+  }, [app.gh, p, tick]);
+
+  async function choose(v: AlertOn): Promise<void> {
+    if (!app.gh) return;
+    setBusy(true);
+    setErr('');
+    setMsg('');
+    try {
+      await updateManifest(app.gh, p, (m) => ({ ...m, alerts: { ...(m as { alerts?: object }).alerts, on: v } }), `Alerts: ${ALERT_ON_LABEL[v].toLowerCase()} (QA Forge)`);
+      setOn(v);
+      setMsg('Saved to GitHub.');
+      await app.refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="box stack" role="region" aria-label="Alerts">
+      <b>Alerts</b>
+      <div className="muted">After each run on GitHub (nightly, pull request, or started here), a short summary goes to your team's channels: totals, each failure in plain words and a link. Free; you set a channel up once in GitHub.</div>
+      <div className="seg" role="group" aria-label="When to send alerts">
+        {(['failures', 'always', 'never'] as AlertOn[]).map((v) => (
+          <button key={v} aria-pressed={on === v} disabled={busy} onClick={() => void choose(v)}>{ALERT_ON_LABEL[v]}</button>
+        ))}
+      </div>
+      {states === undefined && <div className="muted"><span className="spin" /> Checking the repo's secrets…</div>}
+      {states === null && <div className="alert warn">Can't read the repo's secret names (you may not be an admin of it). Channels set up in GitHub still work.</div>}
+      {states && (
+        <div className="list" aria-label="Alert channels">
+          {states.map((s) => (
+            <div key={s.channel.name} className="li">
+              <div className="t">
+                <b>{s.channel.name}</b>
+                <small>{s.state === 'on' ? 'Set up' : `${s.channel.how}. Then add the secret${s.missing.length > 1 ? 's' : ''} ${s.missing.join(', ')} in GitHub.`} {s.state !== 'on' && <a href={s.channel.guide} target="_blank" rel="noreferrer">Guide</a>}</small>
+              </div>
+              <span className={`pill ${s.state === 'on' ? 'ok' : s.state === 'partly' ? 'warn' : ''}`}>{s.state === 'on' ? 'on' : s.state === 'partly' ? 'incomplete' : 'off'}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="row">
+        <a className="btn sm" href={`https://github.com/${p.id}/settings/secrets/actions`} target="_blank" rel="noreferrer">Open the repo's secrets</a>
+        <button className="btn sm" onClick={() => setTick((t) => t + 1)}>⟳ Check again</button>
+      </div>
+      <div className="muted">You paste webhook URLs and passwords into GitHub only; QA Forge never sees them. A project made before 13 Dec 2026 needs the newer workflow file from the template (it has the Alerts step).</div>
+      {msg && <div className="alert ok" role="status">{msg}</div>}
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </div>
+  );
+}
+
 function EnvironmentsBox() {
   const app = useApp();
   const p = app.active!;

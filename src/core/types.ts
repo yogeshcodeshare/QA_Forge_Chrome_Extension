@@ -59,6 +59,8 @@ export interface ProjectManifest {
   createdBy?: string;
   /** G9: named environments (see core/environments.ts). */
   environments?: { name: string; baseUrl: string; production?: boolean; suites?: string[]; note?: string }[];
+  /** G2: when the workflow posts alerts (scripts/qa-forge/notify.ts). */
+  alerts?: { on?: 'failures' | 'always' | 'never' };
 }
 
 /** A project as the extension stores it locally (pointer to a repo + cached data). */

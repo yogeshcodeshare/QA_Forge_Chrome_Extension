@@ -770,3 +770,28 @@ test('All runs visible (G1): the nightly and pull-request runs from GitHub show 
   // Nothing was started from the panel.
   expect(gh.dispatches ?? []).toHaveLength(0);
 });
+
+test('Alerts (G2): Settings shows which channels are set up in GitHub and saves when to send', async ({ panel, gh }) => {
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  repo.secrets = ['SLACK_WEBHOOK_URL', 'TELEGRAM_BOT_TOKEN'];
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: /Settings/ }).last().click();
+  const box = panel.getByRole('region', { name: 'Alerts' });
+  const list = box.getByLabel('Alert channels');
+  await expect(list).toContainText(/Slack\s*Set up\s*on/);
+  await expect(list).toContainText(/Telegram.*TELEGRAM_CHAT_ID in GitHub.*incomplete/);
+  await expect(list).toContainText(/Microsoft Teams.*off/);
+  await expect(box.getByRole('button', { name: 'Only when something fails' })).toHaveAttribute('aria-pressed', 'true');
+  await box.getByRole('button', { name: 'After every run' }).click();
+  await expect(box.getByRole('status')).toHaveText('Saved to GitHub.');
+  expect(JSON.parse(repo.files['qa-forge.project.json']).alerts).toEqual({ on: 'always' });
+  await box.scrollIntoViewIfNeeded();
+  await panel.screenshot({ path: 'test-results/shots/settings-alerts.png', fullPage: true });
+  // The tester adds the chat id in GitHub, then checks again.
+  repo.secrets = ['SLACK_WEBHOOK_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID'];
+  await box.getByRole('button', { name: '⟳ Check again' }).click();
+  await expect(list).toContainText(/Telegram.*Set up.*on/);
+});
