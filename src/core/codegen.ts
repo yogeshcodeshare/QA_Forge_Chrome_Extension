@@ -1,3 +1,4 @@
+import { signedInDraft } from './login';
 import { describeStep, describeTarget, pathOf, type Draft, type Locator, type Step } from './steps';
 import type { TestCase } from './types';
 
@@ -136,7 +137,9 @@ const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$
  * Generate all files for one recorded case.
  * `tc` must already carry its final id; `baseUrl` decides which navigations become relative paths.
  */
-export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: RepoFiles = {}): Generated {
+export function generate(recorded: Draft, tc: TestCase, baseUrl: string, repo: RepoFiles = {}): Generated {
+  // G7: a recording that signs in → the test starts signed in (@auth) instead of replaying the sign-in.
+  const { draft, login } = signedInDraft(recorded);
   const warnings: string[] = [];
   const page = tc.page;
   const files: GeneratedFile[] = [];
@@ -283,7 +286,7 @@ export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: Repo
   const specPath = `tests/${page}/${tc.id.toLowerCase()}.spec.ts`;
   if (repo.paths?.has(specPath)) throw new Error(`${specPath} already exists. Pick another id.`);
 
-  const tags = [...tc.suites.map((s) => `@${s}`), `@${page}`, `@${tc.feature}`, `@${tc.priority}`];
+  const tags = [...tc.suites.map((s) => `@${s}`), `@${page}`, `@${tc.feature}`, `@${tc.priority}`, ...(login || tc.login ? ['@auth'] : [])];
   const uniqTags = [...new Set(tags)];
   const imports = [
     `import { test, expect } from '../../src/fixtures/test-base';`,
@@ -305,7 +308,7 @@ export function generate(draft: Draft, tc: TestCase, baseUrl: string, repo: Repo
     ``,
   ].join('\n');
 
-  files.push({ path: tcPath, content: JSON.stringify({ ...tc, spec: specPath }, null, 2) + '\n', kind: 'testcase', isNew: !repo.paths?.has(tcPath) });
+  files.push({ path: tcPath, content: JSON.stringify({ ...tc, ...(login ? { login: true } : {}), spec: specPath }, null, 2) + '\n', kind: 'testcase', isNew: !repo.paths?.has(tcPath) });
   files.push({ path: specPath, content: spec, kind: 'spec', isNew: true });
   files.push({ path: locPath, content: renderLocators(page, entries), kind: 'locators', isNew: !repo.locators });
 

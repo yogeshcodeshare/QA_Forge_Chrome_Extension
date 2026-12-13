@@ -160,7 +160,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       shotFiles[s.screenshotId!] = name;
       changes.push({ path: `${folder}/${name}`, content: url.replace(/^data:[^;]+;base64,/, ''), encoding: 'base64' });
     }
-    changes.push({ path: readmePath, content: featureReadme(d, ai, cases, shotFiles) });
+    changes.push({ path: readmePath, content: redact(featureReadme(d, ai, cases, shotFiles)) });
     const json = {
       feature: d.feature,
       page: d.page,

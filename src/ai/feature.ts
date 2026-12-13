@@ -64,11 +64,13 @@ export const emptyAiState = (): AiState => ({ stage: 'idle', answers: {}, chosen
 
 // ---------- what is sent ----------
 
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const EMAIL = /[A-Z0-9._%+-]+(?:@|%40)[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+/** Passwords and tokens in addresses ("?password=…", "&token=…"): some sign-in forms and redirects put them there. */
+const SECRET_PARAM = /([?&](?:pass|password|passwd|pwd|token|access_token|id_token|code)=)[^&#\s"')]*/gi;
 const PHONE = /(?<![\w/])\+?\d[\d\s-]{7,}\d(?![\w/])/g;
 /** Mask emails and phone numbers (passwords are never recorded at all). */
 export function redact(s: string): string {
-  return s.replace(EMAIL, '<email>').replace(PHONE, '<phone>');
+  return s.replace(SECRET_PARAM, '$1<hidden>').replace(EMAIL, '<email>').replace(PHONE, '<phone>');
 }
 
 /** The recording as compact text for the AI (steps, transcript, page facts), redacted. */

@@ -254,6 +254,11 @@ function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: ()
   return (
     <div className="stack">
       <div className="muted">ID <b>{id}</b> {draft.saved ? '(saved)' : app.active?.local ? '(local project)' : '(next free id; confirmed when saving)'}</div>
+      {tc.login && (
+        <div className="alert info" role="note" aria-label="Signs in">
+          🔑 This recording signs in. The test leaves the sign-in steps out and starts signed in with the project's test account (tag <code>@auth</code>; GitHub secrets <code>TEST_USER_EMAIL</code> / <code>TEST_USER_PASSWORD</code>). The e-mail you typed is not saved; passwords never are.
+        </div>
+      )}
       <label className="f">Test case title<input value={meta.title} onChange={(e) => set('title', e.target.value)} /></label>
       <label className="f">Test scenario<input value={meta.scenario} onChange={(e) => set('scenario', e.target.value)} placeholder="What this test proves, in one line" /></label>
       <label className="f">Description<textarea rows={2} value={meta.description} onChange={(e) => set('description', e.target.value)} placeholder="Purpose and context" /></label>

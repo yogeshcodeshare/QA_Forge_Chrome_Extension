@@ -26,7 +26,16 @@ const PAGES: Record<string, string | (() => string)> = {
       <ul><li>Game Boy <button>Add to Cart</button></li><li>Retro Camera <button>Add to Cart</button></li></ul>
     </main></body></html>`,
   '/offers': () => `<!doctype html><html lang="en"><head><title>Offers</title></head><body style="font-family:sans-serif">
-    <main><h1>${OFFERS_TITLE}</h1><p>Up to 30% off</p><a href="/">Back to home</a></main></body></html>`,
+    <main><h1>${OFFERS_TITLE}</h1><p>Up to 30% off</p><a href="/">Back to home</a><a href="/login">Sign in</a></main></body></html>`,
+  // G7: a sign-in form and the account page behind it.
+  '/login': `<!doctype html><html lang="en"><head><title>Customer Login</title></head><body style="font-family:sans-serif">
+    <main><h1>Customer Login</h1><form action="/account" method="get">
+      <label>Email <input type="email" name="u"></label><label>Password <input type="password" name="p"></label>
+      <button type="submit">Sign in</button></form></main></body></html>`,
+  '/account': `<!doctype html><html lang="en"><head><title>My Account</title></head><body style="font-family:sans-serif">
+    <main><h1>My Account</h1><a href="/orders">My orders</a></main></body></html>`,
+  '/orders': `<!doctype html><html lang="en"><head><title>Orders</title></head><body style="font-family:sans-serif">
+    <main><h1>My orders</h1><p>No orders yet.</p></main></body></html>`,
 };
 
 /** Page / Feature: choose from the dropdown, or "Other…" and type (a text box when there is no list). */
@@ -631,4 +640,70 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
   await expect(panel.locator('body')).toContainText('page heading should contain "Cyber Monday" (it is "Brick Friday offers")');
   // The group's window is closed when the run ends.
   expect(await panel.evaluate(async () => (await chrome.tabGroups.query({ title: 'QA Forge' })).length)).toBe(0);
+});
+
+test('Recording that signs in (G7): the test leaves the sign-in out, starts signed in (@auth) and the e-mail is not saved', async ({ panel, site, context }) => {
+  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const state = newState({
+    'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
+    'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
+    'test-data/data.json': '{"$comment":"x"}',
+  });
+  state.repos['tester/demo-tests'] = { ...state.repos['tester/Lego_QA_Forge'], full_name: 'tester/demo-tests' };
+  const f = fakeFetch(state);
+  await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
+    const req = route.request();
+    const res = await f(req.url(), { method: req.method(), headers: await req.allHeaders(), body: req.postData() ?? undefined });
+    await route.fulfill({ status: res.status, contentType: res.headers.get('content-type') ?? 'application/json', body: Buffer.from(await res.arrayBuffer()) });
+  });
+  await panel.getByRole('button', { name: /Access token/ }).click();
+  await panel.getByLabel('Paste your token').fill(state.token);
+  await panel.getByRole('button', { name: 'Connect', exact: true }).click();
+  await panel.getByRole('radio', { name: /demo-tests/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+
+  await site.goto(`${DEMO}/offers`);
+  await panel.getByRole('button', { name: '● Record' }).click();
+  await pickOrType(panel, 'Page', 'account');
+  await pickOrType(panel, 'Feature', 'orders');
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+  await site.bringToFront();
+  await site.getByRole('link', { name: 'Sign in' }).click();
+  await expect(site).toHaveURL(`${DEMO}/login`);
+  await site.getByLabel('Email').click();
+  await site.getByLabel('Email').pressSequentially('qa.person@company.example', { delay: 5 });
+  await site.getByLabel('Password').click();
+  await site.getByLabel('Password').pressSequentially('secret-123', { delay: 5 });
+  await site.getByRole('button', { name: 'Sign in' }).click();
+  await expect(site).toHaveURL(/\/account/);
+  await site.getByRole('link', { name: 'My orders' }).click();
+  await expect(site).toHaveURL(`${DEMO}/orders`);
+  await panel.getByRole('button', { name: /Add check/ }).click();
+  await site.bringToFront();
+  await site.getByRole('heading', { name: 'My orders' }).click();
+  await site.keyboard.press('Enter');
+  await expect(panel.getByTestId('step').filter({ hasText: 'Check:' })).toHaveCount(1);
+  await panel.getByRole('button', { name: '■ Stop & review' }).click();
+
+  await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
+  await expect(panel.getByRole('note', { name: 'Signs in' })).toContainText('starts signed in');
+  const steps = await panel.getByLabel('Test steps (one per line)').inputValue();
+  expect(steps).not.toMatch(/Email|password|Sign in/i);
+  expect(steps).toMatch(/^Open \/account\n/); // the address without "?u=…&p=…" (this demo form sends them in the URL)
+  await panel.screenshot({ path: 'test-results/shots/signed-in-case.png', fullPage: true });
+  await panel.getByLabel('Test case title').fill('Orders page opens from the account');
+  await panel.getByRole('button', { name: 'Code & save →' }).click();
+  const spec = panel.getByLabel(/Contents of tests\/account\/tc-account-001\.spec\.ts/);
+  await expect(spec).toContainText("'@auth'");
+  await expect(spec).toContainText("await page.goto('/account");
+  await expect(spec).not.toContainText('password');
+  await panel.getByRole('button', { name: 'Save to main' }).click();
+  await expect(panel.getByRole('status')).toContainText('Saved as TC-ACCOUNT-001');
+  const repo = state.repos['tester/demo-tests'];
+  expect(JSON.parse(repo.files['testcases/account/TC-ACCOUNT-001.json'])).toMatchObject({ login: true, preconditions: [expect.stringContaining('Signed in as the test user')] });
+  const all = Object.values(repo.files).join('\n');
+  expect(all).not.toContain('qa.person');
+  expect(all).not.toContain('secret-123');
 });

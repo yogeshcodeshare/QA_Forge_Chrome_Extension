@@ -1,3 +1,4 @@
+import { signedInDraft } from './login';
 import { dataEntries } from './codegen';
 import { describeStep, pathOf, type Draft } from './steps';
 import type { Priority, SuiteTag, TestCase } from './types';
@@ -33,13 +34,17 @@ export function nextCaseId(page: string, existing: string[]): string {
   return `${prefix}${String((used.length ? Math.max(...used) : 0) + 1).padStart(3, '0')}`;
 }
 
+/** Precondition of a case recorded with a sign-in (G7): the test starts signed in. */
+export const SIGNED_IN = 'Signed in as the test user (GitHub secrets TEST_USER_EMAIL / TEST_USER_PASSWORD)';
+
 /** The recorded steps in plain English (notes in brackets), as test-case steps. */
 export function recordedSteps(d: Draft): string[] {
-  return d.steps.filter((s) => s.type !== 'note').map((s) => (s.note ? `${describeStep(s)} (${s.note})` : describeStep(s)));
+  return signedInDraft(d).draft.steps.filter((s) => s.type !== 'note').map((s) => (s.note ? `${describeStep(s)} (${s.note})` : describeStep(s)));
 }
 
 /** A first guess at title and expected result from what was recorded (the tester edits both). */
-export function suggestMeta(d: Draft): Pick<CaseMeta, 'title' | 'expected'> {
+export function suggestMeta(recorded: Draft): Pick<CaseMeta, 'title' | 'expected'> {
+  const d = signedInDraft(recorded).draft;
   const actions = d.steps.filter((s) => ['click', 'fill', 'select', 'press', 'check'].includes(s.type));
   const asserts = d.steps.filter((s) => s.type === 'assert');
   const notes = d.steps.map((s) => s.note).filter(Boolean) as string[];
@@ -67,9 +72,9 @@ export function defaultMeta(d: Draft): CaseMeta {
     priority: 'p1',
     suites: ['regression'],
     steps: recordedSteps(d),
-    testData: Object.fromEntries(dataEntries(d).map((e) => [e.key, e.value])),
+    testData: Object.fromEntries(dataEntries(signedInDraft(d).draft).map((e) => [e.key, e.value])),
     expected: s.expected,
-    preconditions: [],
+    preconditions: signedInDraft(d).login ? [SIGNED_IN] : [],
   };
 }
 
@@ -80,6 +85,7 @@ export type CaseInput = Partial<CaseMeta> & Pick<CaseMeta, 'title' | 'page' | 'f
 export function draftToTestCase(d: Draft, meta: CaseInput, id = nextCaseId(meta.page, [])): TestCase {
   const steps = meta.steps?.length ? meta.steps.map((x) => x.trim()).filter(Boolean) : recordedSteps(d);
   const hasManual = d.steps.some((s) => s.type === 'manual');
+  const login = signedInDraft(d).login;
   const testData = meta.testData && Object.keys(meta.testData).length ? meta.testData : undefined;
   return {
     id,
@@ -91,6 +97,7 @@ export function draftToTestCase(d: Draft, meta: CaseInput, id = nextCaseId(meta.
     priority: meta.priority,
     suites: meta.suites,
     automation: hasManual ? 'manual' : 'automated',
+    ...(login ? { login: true } : {}),
     ...(meta.preconditions.length ? { preconditions: meta.preconditions } : {}),
     steps,
     ...(testData ? { testData } : {}),
