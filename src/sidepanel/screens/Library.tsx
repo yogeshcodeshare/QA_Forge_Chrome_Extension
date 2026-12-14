@@ -78,8 +78,8 @@ export function LibraryScreen() {
           <option value="manual">Manual</option>
         </select>
       </div>
-      <div className="row">
-        <span className="muted grow">{shown} of {d.testCases.length} cases</span>
+      <div className="toolbar">
+        <span className="muted count">{shown} of {d.testCases.length} cases</span>
         {!app.active!.local && <button className="btn sm" onClick={() => setImporting(true)} title="Excel or CSV checklist → test cases">⬆ Import checklist</button>}
         {!app.active!.local && plannedCount > 0 && <button className="btn sm" onClick={() => setSorting(true)} title="Automate now / later / keep manual, with a reason">🧭 Sort planned ({plannedCount})</button>}
         {!app.active!.local && <button className="btn sm" onClick={() => setStudio({})} title="Playwright planner + generator with Claude Code on this PC">🤖 Plan &amp; write tests</button>}

@@ -1,3 +1,4 @@
+import { CircleDot, LibraryBig, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { stats } from '../../core/library';
 import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
@@ -42,7 +43,7 @@ export function HomeScreen() {
 
   return (
     <div className="stack">
-      <div className="row">
+      <div className="row hero">
         <div className="grow">
           <h2 style={{ margin: 0 }}>{p.name}</h2>
           <div className="muted">
@@ -51,7 +52,7 @@ export function HomeScreen() {
         </div>
         {!p.local && (
           <button className="btn sm" onClick={() => void app.refresh()} disabled={app.loading} title="Reload from GitHub">
-            {app.loading ? <span className="spin" /> : '⟳'}
+            {app.loading ? <span className="spin" /> : <RefreshCw size={14} aria-label="Reload" />}
           </button>
         )}
       </div>
@@ -65,10 +66,10 @@ export function HomeScreen() {
         </div>
       )}
 
-      <div className="row">
-        <button className="btn rec grow" onClick={() => app.go('record')}>● Record</button>
-        {!p.local && <button className="btn primary grow" onClick={() => app.go('run')}>▶ Run</button>}
-        {!p.local && <button className="btn grow" onClick={() => app.go('library')}>☰ Library</button>}
+      <div className="quick" style={p.local ? { gridTemplateColumns: '1fr' } : undefined}>
+        <button className="btn rec" onClick={() => app.go('record')}><CircleDot size={20} aria-hidden />Record a test</button>
+        {!p.local && <button className="btn primary" onClick={() => app.go('run')}><Play size={20} aria-hidden />Run tests</button>}
+        {!p.local && <button className="btn" onClick={() => app.go('library')}><LibraryBig size={20} aria-hidden />Test library</button>}
       </div>
 
       <SetupCard />

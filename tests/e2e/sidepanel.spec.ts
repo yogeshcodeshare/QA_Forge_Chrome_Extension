@@ -26,6 +26,8 @@ const test = base.extend<Fixtures>({
     const ctx = await chromium.launchPersistentContext('', {
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
       args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
+      // QA_FORGE_DARK=1: the same screenshots in dark mode (design check).
+      colorScheme: process.env.QA_FORGE_DARK ? 'dark' : 'light',
     });
     await use(ctx);
     await ctx.close();
@@ -115,7 +117,7 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await panel.screenshot({ path: 'test-results/shots/home.png' });
 
   // Library, by page
-  await panel.getByRole('button', { name: '☰ Library' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Library' }).click();
   // Plan 1E: names first, with counts; click a name to see its cases.
   await expect(panel.getByRole('button', { name: 'Open home (6 cases)' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Open checkout (1 case)' })).toBeVisible();
@@ -192,7 +194,7 @@ test('suite builder → permission screen → run in GitHub Actions → results 
   await expect(panel.getByRole('heading', { name: 'LEGO KSA' })).toBeVisible();
 
   // Build a suite from two cases.
-  await panel.getByRole('button', { name: '☰ Library' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Library' }).click();
   await panel.getByRole('button', { name: '☑ Build a suite' }).click();
   await panel.getByRole('button', { name: /TC-HOME-001 Home page loads/ }).click();
   await panel.getByRole('button', { name: /TC-SEARCH-001 Search with full product name/ }).click();

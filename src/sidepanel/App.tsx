@@ -1,3 +1,4 @@
+import { ChevronDown, CircleDot, House, LibraryBig, Play, Settings as Cog, type LucideIcon } from 'lucide-react';
 import { AppProvider, useApp, type Screen } from './state';
 import { ConnectScreen } from './screens/Connect';
 import { ProjectsScreen } from './screens/Projects';
@@ -17,12 +18,12 @@ export function App() {
   );
 }
 
-const NAV: { key: Screen; icon: string; label: string; soon?: string; needsRepo?: boolean }[] = [
-  { key: 'home', icon: '⌂', label: 'Home' },
-  { key: 'record', icon: '●', label: 'Record' },
-  { key: 'library', icon: '☰', label: 'Library', needsRepo: true },
-  { key: 'run', icon: '▶', label: 'Run', needsRepo: true },
-  { key: 'settings', icon: '⚙', label: 'Settings' },
+const NAV: { key: Screen; icon: LucideIcon; label: string; soon?: string; needsRepo?: boolean }[] = [
+  { key: 'home', icon: House, label: 'Home' },
+  { key: 'record', icon: CircleDot, label: 'Record' },
+  { key: 'library', icon: LibraryBig, label: 'Library', needsRepo: true },
+  { key: 'run', icon: Play, label: 'Run', needsRepo: true },
+  { key: 'settings', icon: Cog, label: 'Settings' },
 ];
 
 function Shell() {
@@ -64,7 +65,7 @@ function Shell() {
         {app.rec && <span className="pill bad" title="Recording in progress">● REC</span>}
         {app.inApp && (
           <button className="btn sm proj" onClick={() => app.go('projects')} title="Switch project" disabled={!!app.rec}>
-            {app.active ? app.active.name : 'Choose project'} ▾
+            {app.active ? app.active.name : 'Choose project'} <ChevronDown size={14} aria-hidden />
           </button>
         )}
       </header>
@@ -81,7 +82,7 @@ function Shell() {
                 aria-current={s === n.key || (n.key === 'record' && s === 'review') ? 'page' : undefined}
                 onClick={() => app.go(n.key as Screen)}
               >
-                <i aria-hidden>{n.icon}</i>
+                <n.icon size={19} strokeWidth={s === n.key ? 2.4 : 2} aria-hidden />
                 {n.label}
               </button>
             );

@@ -69,6 +69,8 @@ const test = base.extend<Fx>({
     const ctx = await chromium.launchPersistentContext('', {
       ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : { channel: 'chromium' }),
       args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`],
+      // QA_FORGE_DARK=1: the same screenshots in dark mode (design check).
+      colorScheme: process.env.QA_FORGE_DARK ? 'dark' : 'light',
       viewport: { width: 1100, height: 760 },
     });
     // The same demo shop also answers on a "QA" address (Environments: record on QA, run anywhere).
@@ -111,7 +113,7 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await expect(panel.getByRole('button', { name: 'Library' })).toBeDisabled();
 
   // Start recording on the demo tab.
-  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
   await pickOrType(panel, 'Page', 'home');
   await pickOrType(panel, 'Feature', 'banner');
   await expect(panel.getByLabel('Tab to record')).toContainText('Demo Shop');
@@ -255,7 +257,7 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
   await skipSetup(panel);
-  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
   await panel.getByLabel(/A whole feature/).check(); // this recording explains a feature
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
@@ -308,7 +310,7 @@ test('GitHub project: record → generated code preview → save to main', async
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
 
   // Record: banner click + a check.
-  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
   await pickOrType(panel, 'Page', 'home');
   await pickOrType(panel, 'Feature', 'banner');
   await panel.getByRole('button', { name: '● Start recording' }).click();
@@ -360,7 +362,7 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
   await panel.getByLabel('Website URL').fill(DEMO);
   await panel.getByRole('button', { name: 'Create local project' }).click();
   await skipSetup(panel);
-  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
   await panel.getByRole('button', { name: '● Start recording' }).click();
   await expect(panel.getByTestId('step')).toHaveCount(1);
 
@@ -665,7 +667,7 @@ test('Recording that signs in (G7): the test leaves the sign-in out, starts sign
   await skipSetup(panel);
 
   await site.goto(`${DEMO}/offers`);
-  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
   await pickOrType(panel, 'Page', 'account');
   await pickOrType(panel, 'Feature', 'orders');
   await panel.getByRole('button', { name: '● Start recording' }).click();
@@ -731,7 +733,7 @@ test('Record on the QA site (Environments): addresses are saved as paths, so the
   await panel.getByRole('button', { name: 'Add project' }).click();
   await skipSetup(panel);
 
-  await panel.getByRole('button', { name: '● Record' }).click();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
   await panel.getByLabel('Record on').selectOption('qa');
   const opened = context.waitForEvent('page');
   await panel.getByRole('button', { name: 'Open qa.demo.qa-forge.test' }).click();
