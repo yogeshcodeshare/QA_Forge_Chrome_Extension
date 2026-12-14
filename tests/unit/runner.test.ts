@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module (the runner ships without a build step)
 import { checkProject, createDecoder, encode, slimResults } from '../../runner/host.mjs';
 // @ts-expect-error plain JS module
-import { agentArgs, agentLine, agentPrompt, TARGET } from '../../runner/agents.mjs';
+import { agentArgs, agentLine, agentPrompt, codexAgentArgs, codexAgentInput, codexLine, TARGET } from '../../runner/agents.mjs';
 
 const HOST = path.resolve(__dirname, '../../runner/host.mjs');
 
@@ -63,7 +63,7 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.13.0', git: true });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.14.0', git: true });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });
@@ -213,7 +213,6 @@ describe('runner: installing without typing the extension id (ready-made zip)', 
 
 describe('Playwright agents through Codex (Setup → AI coding agent)', () => {
   it('the prompt is the agent instructions (no front matter) + the fixed request; fixed flags only', async () => {
-    const { codexAgentInput, codexAgentArgs, codexLine } = await import('../../runner/agents.mjs');
     const input = codexAgentInput('---\nname: playwright-test-healer\ntools: x\n---\n\nYou are the healer.', 'healer', 'TC-HOME-001');
     expect(input.startsWith('You are the healer.')).toBe(true);
     expect(input).not.toContain('name: playwright-test-healer');
