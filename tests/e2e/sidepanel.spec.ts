@@ -891,3 +891,10 @@ test('Sort planned cases (G4 step 5): automate now / later / keep manual by rule
   await panel.getByText('Add a set to the cart').click();
   await expect(panel.getByLabel('Sorted')).toHaveText('Automate now: Critical (p0): run it every day.');
 });
+
+test('Welcome: the "Do I need GitHub?" pills keep their shape when a row wraps (narrow panel)', async ({ panel }) => {
+  await panel.setViewportSize({ width: 360, height: 800 });
+  const pills = panel.locator('.perm > .pill');
+  await expect(pills).toHaveCount(3);
+  for (const box of await pills.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))) expect(box.height).toBeLessThan(22);
+});

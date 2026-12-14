@@ -132,6 +132,7 @@ details.guide ol { margin: 8px 0 4px; padding-left: 20px; }
 details.guide li { margin-bottom: 6px; font-size: 12.5px; }
 details.guide code { background: var(--soft); border-radius: 4px; padding: 0 4px; font-size: 12px; }
 .perm { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; font-size: 12px; margin: 4px 0; }
+.perm > .pill { align-self: center; justify-self: end; } /* grid cells stretch: a two-line row made the pill an oval */
 
 /* AI brain step 1: record mode + case form */
 .modepick { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }

@@ -12,7 +12,10 @@
 import { readdirSync, readFileSync, statSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { zipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { rmSync } from 'node:fs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -40,9 +43,20 @@ const walk = (dir, base = '') => {
 };
 walk(DIST);
 
-// The runner (only the files it needs; nothing generated on this PC)
-for (const f of ['host.mjs', 'agents.mjs', 'setup.mjs', 'extid.mjs', 'reporter.cjs', 'install.mjs', 'doctor.mjs', 'README.md']) {
-  add(`runner/${f}`, readFileSync(path.join(ROOT, 'runner', f)));
+// The runner: every source file (a hand-written list once left out ask.mjs, so the runner couldn't start),
+// nothing generated on this PC (the launcher and its registration are written by install.mjs).
+const GENERATED = new Set(['qa-forge-runner.cmd', 'qa-forge-runner.sh', 'com.qaforge.runner.json']);
+const runnerFiles = readdirSync(path.join(ROOT, 'runner')).filter((f) => /\.(mjs|cjs|md)$/.test(f) && !GENERATED.has(f));
+for (const f of runnerFiles) add(`runner/${f}`, readFileSync(path.join(ROOT, 'runner', f)));
+// Every file a runner file imports must be in the zip.
+for (const f of runnerFiles.filter((x) => /\.(mjs|cjs)$/.test(x))) {
+  const src = readFileSync(path.join(ROOT, 'runner', f), 'utf8');
+  for (const m of src.matchAll(/(?:from\s+|import\(|require\()\s*['"]\.\/([^'"]+)['"]/g)) {
+    if (!runnerFiles.includes(m[1])) {
+      console.error(`runner/${f} needs runner/${m[1]}, which is not in the zip.`);
+      process.exit(1);
+    }
+  }
 }
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -93,3 +107,38 @@ mkdirSync(path.join(ROOT, 'release'), { recursive: true });
 const out = path.join(ROOT, 'release', `QA-Forge-${version}.zip`);
 writeFileSync(out, zip);
 console.log(`${out}  (${Object.keys(files).length} files, ${(zip.length / 1024).toFixed(0)} KB)`);
+
+// Smoke test: unzip what testers get and start its runner the way Chrome does; it must answer "hello".
+const check = path.join(tmpdir(), `qa-forge-zipcheck-${Date.now()}`);
+for (const [name, data] of Object.entries(unzipSync(zip))) {
+  if (name.endsWith('/')) continue;
+  mkdirSync(path.dirname(path.join(check, name)), { recursive: true });
+  writeFileSync(path.join(check, name), data);
+}
+const answer = await new Promise((resolve) => {
+  const c = spawn(process.execPath, [path.join(check, top, 'runner', 'host.mjs'), 'chrome-extension://zipcheck/'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = Buffer.alloc(0);
+  let err = '';
+  const finish = (r) => {
+    c.kill();
+    resolve(r);
+  };
+  c.stdout.on('data', (d) => {
+    out = Buffer.concat([out, d]);
+    if (out.length >= 4 && out.length >= 4 + out.readUInt32LE(0)) finish({ ok: true, text: out.subarray(4, 4 + out.readUInt32LE(0)).toString() });
+  });
+  c.stderr.on('data', (d) => (err += d));
+  c.on('exit', () => finish({ ok: false, text: err.trim().split('\n').slice(0, 4).join('\n') || 'exited without answering' }));
+  setTimeout(() => finish({ ok: false, text: 'no answer in 10 s' }), 10_000);
+  const body = Buffer.from(JSON.stringify({ type: 'hello' }));
+  const len = Buffer.alloc(4);
+  len.writeUInt32LE(body.length);
+  c.stdin.write(Buffer.concat([len, body]));
+});
+rmSync(check, { recursive: true, force: true });
+if (!answer.ok) {
+  console.error(`The runner in the zip does not start:\n${answer.text}`);
+  rmSync(out, { force: true });
+  process.exit(1);
+}
+console.log(`Runner in the zip starts and answers: ${answer.text.slice(0, 80)}`);
