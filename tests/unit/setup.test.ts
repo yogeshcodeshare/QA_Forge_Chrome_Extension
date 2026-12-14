@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capabilities, missingRequired, setupSteps, type SetupFacts } from '../../src/core/setup';
+import { capabilities, chosenAgent, missingRequired, setupSteps, type SetupFacts } from '../../src/core/setup';
 import { explainRunnerError } from '../../src/sidepanel/components/localEnv';
 
 const fresh: SetupFacts = {
@@ -14,35 +14,56 @@ describe('Setup first (plan 1A)', () => {
   it('a new QA: GitHub done, everything else listed in order with what it needs', () => {
     const steps = setupSteps(fresh);
     expect(steps.map((s) => `${s.n} ${s.id} ${s.required ? 'req' : 'opt'} ${s.done ? 'done' : 'todo'}`)).toEqual([
-      '1 github req done', '2 runner req todo', '3 folder req todo', '4 tools req todo', '5 site req todo', '6 ai opt todo', '7 claude opt todo',
+      '1 github req done', '2 sites opt todo', '3 runner req todo', '4 folder req todo', '5 tools req todo', '6 site req todo', '7 ai opt todo', '8 agent opt todo',
     ]);
-    expect(steps[2].status).toBe('Needs the runner (step 2)');
-    expect(missingRequired(steps).map((s) => s.n)).toEqual([2, 3, 4, 5]);
+    expect(steps[3].status).toBe('Needs the runner');
+    expect(missingRequired(steps).map((s) => s.n)).toEqual([3, 4, 5, 6]);
     const caps = capabilities(fresh);
     expect(caps.find((c) => c.label === 'Run in GitHub Actions')?.ok).toBe(true);
-    expect(caps.find((c) => c.label === 'Run on this PC and watch')).toMatchObject({ ok: false, needs: 'runner and project folder (steps 2–3)' });
+    expect(caps.find((c) => c.label === 'Run on this PC and watch')).toMatchObject({ ok: false, needs: 'runner and project folder (steps 3–4)' });
   });
 
   it('everything set up: all required done, every capability works', () => {
-    const all: SetupFacts = { ...fresh, runner: { connected: true, version: '0.13.0', git: true, chrome: true, claude: true }, folder: { ok: true, path: 'C:\\work\\p' }, ffmpeg: true, site: { project: true, allSites: true }, ai: true };
+    const all: SetupFacts = { ...fresh, sites: [{ name: 'production', baseUrl: 'https://a.example', production: true }, { name: 'qa', baseUrl: 'https://qa.a.example', production: false }], runner: { connected: true, version: '0.13.0', git: true, chrome: true, claude: true }, folder: { ok: true, path: 'C:\\work\\p' }, ffmpeg: true, site: { project: true, allSites: true }, ai: true };
     expect(missingRequired(setupSteps(all))).toEqual([]);
     expect(capabilities(all).every((c) => c.ok)).toBe(true);
   });
 
   it('a runner from an older copy (folder moved) is not counted as done', () => {
     const steps = setupSteps({ ...fresh, runner: { connected: true, version: '0.8.0', outdated: true } });
-    expect(steps[1]).toMatchObject({ done: false, status: 'Runner 0.8.0 is from an older copy: register it again' });
+    expect(steps[2]).toMatchObject({ done: false, status: 'Runner 0.8.0 is from an older copy: register it again' });
   });
 
   it('missing ffmpeg is a step to do, but runs still work (without videos)', () => {
     const f = { ...fresh, runner: { connected: true, version: '0.13.0' }, folder: { ok: true }, ffmpeg: false };
-    expect(setupSteps(f)[3]).toMatchObject({ done: false, status: 'Video recorder (ffmpeg) missing: tests run without videos' });
+    expect(setupSteps(f)[4]).toMatchObject({ done: false, status: 'Video recorder (ffmpeg) missing: tests run without videos' });
     expect(capabilities(f).find((c) => c.label === 'Run on this PC and watch')?.ok).toBe(true);
   });
 
   it('local-only projects need no GitHub', () => {
     const s = setupSteps({ ...fresh, github: { signedIn: false, project: false, localProject: true } })[0];
     expect(s).toMatchObject({ required: false, done: true, status: 'Local-only project (no GitHub)' });
+  });
+
+  it('your sites: production alone is listed with a hint; adding QA / dev completes the step', () => {
+    const prod = { name: 'production', baseUrl: 'https://lego.example', production: true };
+    const only = setupSteps({ ...fresh, sites: [prod] }).find((s) => s.id === 'sites')!;
+    expect(only).toMatchObject({ done: false, status: 'production: add QA / dev if you have them' });
+    const more = setupSteps({ ...fresh, sites: [prod, { name: 'qa', baseUrl: 'https://qa.example', production: false }, { name: 'dev', baseUrl: 'https://dev.example', production: false }] }).find((s) => s.id === 'sites')!;
+    expect(more).toMatchObject({ done: true, status: 'production · qa · dev' });
+    // Local-only projects have no sites step.
+    expect(setupSteps({ ...fresh, github: { signedIn: false, project: false, localProject: true } }).map((s) => s.id)).not.toContain('sites');
+  });
+
+  it('AI coding agent: the pick is used when installed, otherwise whichever is installed', () => {
+    const r = { connected: true, version: '0.13.0' };
+    expect(chosenAgent({ ...fresh, runner: { ...r, codex: true } })).toBe('codex');
+    expect(chosenAgent({ ...fresh, runner: { ...r, claude: true, codex: true } })).toBe('claude');
+    expect(chosenAgent({ ...fresh, runner: { ...r, claude: true, codex: true }, agentCli: 'codex' })).toBe('codex');
+    expect(chosenAgent({ ...fresh, runner: { ...r, claude: true }, agentCli: 'codex' })).toBe('claude'); // Codex not installed
+    expect(chosenAgent({ ...fresh, runner: r })).toBeNull();
+    const s = setupSteps({ ...fresh, runner: { ...r, claude: true, codex: true }, agentCli: 'codex' }).find((x) => x.id === 'agent')!;
+    expect(s).toMatchObject({ done: true, status: 'Using Codex · Claude Code also installed' });
   });
 
   it("explains Chrome's runner errors in plain words", () => {

@@ -131,7 +131,8 @@ function AlertsBox() {
   );
 }
 
-function EnvironmentsBox() {
+/** The project's sites (Settings, and Setup → Your sites). `inSetup`: no box / title, Setup explains it already. */
+export function EnvironmentsBox({ inSetup = false }: { inSetup?: boolean } = {}) {
   const app = useApp();
   const p = app.active!;
   const envs = environmentsOf(app.data!.manifest, p.baseUrl);
@@ -173,8 +174,8 @@ function EnvironmentsBox() {
     }, `Saved "${name.trim()}" in qa-forge.project.json.`);
 
   return (
-    <div className="box stack" aria-label="Environments">
-      <b>Environments</b>
+    <div className={inSetup ? 'stack' : 'box stack'} aria-label="Environments">
+      {!inSetup && <b>Environments</b>}
       <div className="muted">Where tests can run. On 🛡 production, payment tests never run and tests that change data need your OK.</div>
       <div className="list">
         {envs.map((e) => (
@@ -187,6 +188,12 @@ function EnvironmentsBox() {
               <button className="btn sm" disabled={busy} aria-label={`Remove ${e.name}`} onClick={() => void save(() => updateManifest(app.gh!, p, (m) => withoutEnvironment(m, e.name), `Remove environment "${e.name}"`), `Removed "${e.name}".`)}>✕</button>
             )}
           </div>
+        ))}
+      </div>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }} aria-label="Quick names">
+        <span className="muted">Add:</span>
+        {['qa', 'dev', 'staging', 'uat'].filter((n) => !envs.some((e) => e.name === n)).map((n) => (
+          <button key={n} type="button" className={`chip ${name === n ? 'on' : ''}`} onClick={() => { setName(n); setProd(false); }}>+ {n.toUpperCase()}</button>
         ))}
       </div>
       <label className="f">Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="staging" aria-label="Environment name" /></label>

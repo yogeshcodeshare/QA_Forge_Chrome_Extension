@@ -196,20 +196,43 @@ select option { color: var(--ink); background: var(--bg); }
 .casetoggle { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; color: var(--ink); min-width: 0; }
 .casetitle { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .caseno { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--brand-2); color: var(--brand); }
-.chev { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; color: var(--muted); flex: none; }
+.chev { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; width: 26px; height: 24px; cursor: pointer; color: var(--muted); flex: none; display: inline-grid; place-items: center; padding: 0; line-height: 1; font-size: 12px; }
+.chev svg { display: block; transition: transform .2s; }
 .proposal.saved { opacity: .75; }
 
 /* Setup screen (plan 1A) */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.setuphero { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--line);
+  background: linear-gradient(135deg, var(--brand-2), var(--bg) 70%); }
+.ring { --p: 0deg; flex: none; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--ok) var(--p), var(--line) 0); transition: background .4s; }
+.ring span { width: 42px; height: 42px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; font-weight: 800; font-size: 13px; }
 .setupbar { height: 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); overflow: hidden; }
 .setupbar i { display: block; height: 100%; background: var(--ok); transition: width .3s; }
 .setupsteps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.setupsteps li { padding: 10px 12px; }
-.setupsteps li.done { opacity: .85; }
+.setupcard { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg); transition: border-color .2s, box-shadow .2s; }
+.setupcard:hover { border-color: color-mix(in srgb, var(--brand) 45%, var(--line)); }
+.setupcard.open { border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-2); }
+.setupcard.done:not(.open) { background: var(--soft); }
+.setupcard.open .chev svg { transform: rotate(180deg); }
 .setuphead { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 0; text-align: left; color: var(--ink); cursor: pointer; }
 .setupnum { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1px solid var(--line); background: var(--soft); }
 .setupnum.ok { background: var(--ok); color: #fff; border-color: var(--ok); }
-.caps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
-.caps li.ok { color: var(--ok); }
+.stepicon { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--brand-2); color: var(--brand); }
+.setupcard.done .stepicon { background: var(--ok-bg); color: var(--ok); }
+.donebar { background: var(--ok-bg); color: var(--ok); border-radius: 8px; padding: 6px 8px; gap: 6px; }
+.donebar b { color: var(--ink); word-break: break-all; }
+.agentpick { display: grid; gap: 8px; }
+.agentcard { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
+.agentcard.on { border-color: var(--ok); background: var(--ok-bg); }
+.agentlogo { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--soft); color: var(--ink); flex: none; }
+code.cmd { display: block; background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; font: 11.5px ui-monospace, Consolas, monospace; user-select: all; word-break: break-all; }
+.chip { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.chip:hover, .chip.on { border-color: var(--brand); color: var(--brand); background: var(--brand-2); }
+.caps { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: 13px; }
+.caps li { display: flex; align-items: center; gap: 6px; }
+.caps li svg { flex: none; color: var(--muted); }
+.caps li.ok, .caps li.ok svg { color: var(--ok); }
 
 /* Library name cards (plan 1E) */
 .namecards { display: grid; gap: 8px; }

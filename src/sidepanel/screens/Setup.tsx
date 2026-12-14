@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { capabilities, type SetupStep, type StepId } from '../../core/setup';
-import { originPattern, storage } from '../../shared/storage';
+import { Bot, Check, ChevronDown, CircleCheck, Circle, Cpu, FolderGit2, GitBranch, Globe, Server, ShieldCheck, Sparkles, Video, type LucideIcon } from 'lucide-react';
+import { AGENT_NAMES, capabilities, chosenAgent, type SetupStep, type StepId } from '../../core/setup';
+import { originPattern, storage, type AgentCli } from '../../shared/storage';
+import { EnvironmentsBox } from './Settings';
 import { AiSettings } from '../components/AiSettings';
 import { isReleaseBuild } from '../components/localEnv';
 import { useSetupFacts } from '../components/setupFacts';
@@ -21,6 +23,8 @@ export function SetupScreen() {
   const required = steps.filter((s) => s.required);
   const doneCount = required.filter((s) => s.done).length;
   const repo = !p.local ? `${p.owner}/${p.repo}` : '';
+  const [changing, setChanging] = useState(false);
+  const agent = chosenAgent(facts);
 
   // Open the first step that still needs something (once the checks have answered).
   useEffect(() => {
@@ -81,19 +85,20 @@ export function SetupScreen() {
               <div className="box stack">
                 <b>New on this PC?</b>
                 <div className="muted">Choose where to put it; QA Forge runs <code>git clone {repo}</code> and <code>npm ci</code> and installs the video recorder (1–3 minutes). Git may ask you to sign in to GitHub once.</div>
-                <button className="btn primary" disabled={!!env.job} onClick={() => void env.setUp(repo)}>⬇ Set it up for me</button>
+                <button className="btn primary" disabled={!!env.job} onClick={() => void env.setUp(repo)}>⬇ Choose a place and set it up</button>
               </div>
             )}
             <label className="f">
               Or an existing copy
               <div className="row" style={{ marginTop: 3 }}>
                 <input className="grow" style={{ marginTop: 0 }} value={env.path} onChange={(e) => { env.setPath(e.target.value); env.setCheck(null); }} placeholder="e.g. C:\work\your-project-tests" spellCheck={false} />
-                <button type="button" className="btn sm" disabled={!!env.job} onClick={() => void env.browse()}>📁 Browse…</button>
+                <button type="button" className="btn sm" disabled={!!env.job} onClick={() => void env.browse().then(() => setChanging(false))}>📁 Browse…</button>
               </div>
             </label>
             <button className="btn sm" disabled={!env.path.trim() || !!env.job} onClick={() => void env.doCheck(env.path)}>Check folder</button>
             {env.check && !env.check.ok && <div className="alert bad">{env.check.reason}</div>}
-            <JobLog job={env.job} log={env.jobLog} err={env.jobErr} />
+            <JobLog job={env.job} log={env.jobLog} err={env.jobErr} onStop={env.stopJob} />
+            {changing && facts.folder.ok && <button className="btn sm" onClick={() => setChanging(false)}>Keep {facts.folder.path}</button>}
           </div>
         ) : (
           <div className="muted">Install and connect the runner first (step 2).</div>
@@ -103,10 +108,10 @@ export function SetupScreen() {
           <div className="stack">
             <div className="muted">One small download from Playwright (about 2 MB). Your installed Chrome is used for runs, so Playwright's own browser isn't needed.</div>
             <button className="btn primary" disabled={!!env.job} onClick={() => void env.installTools()}>⬇ Install browser tools</button>
-            <JobLog job={env.job} log={env.jobLog} err={env.jobErr} />
+            <JobLog job={env.job} log={env.jobLog} err={env.jobErr} onStop={env.stopJob} />
           </div>
         ) : (
-          <div className="muted">Set the project folder first (step 3).</div>
+          <div className="muted">Set the project folder first.</div>
         );
       case 'site':
         return (
@@ -116,45 +121,83 @@ export function SetupScreen() {
             {siteErr && <div className="alert warn">{siteErr}</div>}
           </div>
         );
+      case 'sites':
+        return app.data ? <EnvironmentsBox inSetup /> : <div className="muted">Choose the project first.</div>;
       case 'ai':
         return <AiSettings />;
-      case 'claude':
+      case 'agent':
         return (
           <div className="stack">
-            <div className="muted">Install Claude Code and sign in once (your existing Claude plan; QA Forge adds no cost). Then press Re-check.</div>
-            <a href="https://claude.com/claude-code" target="_blank" rel="noreferrer">How to install Claude Code</a>
+            <div className="agentpick" role="radiogroup" aria-label="AI coding agent">
+              {AGENTS.map((a) => {
+                const installed = !!facts.runner[a.id];
+                const on = agent === a.id;
+                return (
+                  <div key={a.id} className={`agentcard ${on ? 'on' : ''}`}>
+                    <div className="row">
+                      <span className="agentlogo" aria-hidden>{a.logo}</span>
+                      <span className="grow"><b>{AGENT_NAMES[a.id]}</b><small className="muted" style={{ display: 'block' }}>{a.plan}</small></span>
+                      {installed ? <span className="pill ok">installed</span> : <span className="pill">not installed</span>}
+                    </div>
+                    {installed ? (
+                      <button role="radio" aria-checked={on} className={`btn sm ${on ? 'primary' : ''}`} disabled={on} onClick={() => void pickAgent(a.id)}>{on ? '✓ In use' : `Use ${AGENT_NAMES[a.id]}`}</button>
+                    ) : (
+                      <div className="stack" style={{ gap: 4 }}>
+                        <code className="cmd">{a.install}</code>
+                        <small className="muted">Run it in PowerShell, then <b>{a.signIn}</b> once to sign in, then press ↻ Re-check. <a href={a.docs} target="_blank" rel="noreferrer">Guide</a></small>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {!facts.runner.connected && <div className="muted">The runner (step {steps.find((x) => x.id === 'runner')?.n}) checks which ones are installed.</div>}
           </div>
         );
     }
   };
 
+  async function pickAgent(cli: AgentCli): Promise<void> {
+    await storage.setAgentCli(cli);
+    await refresh();
+  }
+
   return (
     <div className="stack" aria-label="Setup">
-      <div className="row">
-        <h2 className="grow" style={{ margin: 0 }}>Set up QA Forge</h2>
-        <button className="btn sm" onClick={() => void refresh()} disabled={checking}>{checking ? <span className="spin" /> : '↻ Re-check'}</button>
+      <div className="setuphero">
+        <div className="ring" style={{ ['--p' as string]: `${(doneCount / Math.max(1, required.length)) * 360}deg` }} aria-label={`${doneCount} of ${required.length} required steps done`}>
+          <span>{doneCount}/{required.length}</span>
+        </div>
+        <div className="grow">
+          <h2 style={{ margin: 0 }}>Set up QA Forge</h2>
+          <div className="muted">{missing.length ? 'Once per PC and project. Then record, save and run without surprises.' : 'All set: you can record, save and run.'}</div>
+          <div className="muted"><b>{doneCount} of {required.length}</b> required steps done{missing.length ? '' : ' · ready'}</div>
+        </div>
+        <button className="btn sm" onClick={() => void refresh()} disabled={checking} title="Check everything again">{checking ? <span className="spin" /> : '↻ Re-check'}</button>
       </div>
-      <div className="muted">Do this once per PC and project. Then record, save and run without surprises.</div>
-      <div className="setupbar" aria-label={`${doneCount} of ${required.length} required steps done`}>
-        <i style={{ width: `${(doneCount / Math.max(1, required.length)) * 100}%` }} />
-      </div>
-      <div className="muted"><b>{doneCount} of {required.length}</b> required steps done{missing.length ? '' : ' · ready'}</div>
 
       <ol className="setupsteps">
         {steps.map((s) => (
-          <li key={s.id} className={`box ${s.done ? 'done' : ''}`} data-testid={`setup-${s.id}`}>
+          <li key={s.id} className={`setupcard ${s.done ? 'done' : ''} ${open === s.id ? 'open' : ''}`} data-testid={`setup-${s.id}`}>
             <button className="setuphead" onClick={() => setOpen(open === s.id ? null : s.id)} aria-expanded={open === s.id}>
               <span className={`setupnum ${s.done ? 'ok' : ''}`}>{s.done ? '✓' : s.n}</span>
-              <span className="grow">
+              <span className="stepicon" aria-hidden>{(() => { const I = ICONS[s.id]; return <I size={16} />; })()}</span>
+              <span className="grow" style={{ minWidth: 0 }}>
                 <b>{s.title}</b>{!s.required && <span className="pill" style={{ marginLeft: 6 }}>optional</span>}
-                <small className="muted" style={{ display: 'block' }}>{checking && (s.id === 'runner' || s.id === 'folder' || s.id === 'tools' || s.id === 'claude') ? 'Checking…' : s.status}</small>
+                <small className="muted" style={{ display: 'block' }}>{checking && (s.id === 'runner' || s.id === 'folder' || s.id === 'tools' || s.id === 'agent') ? 'Checking…' : s.status}</small>
               </span>
-              <span className="chev" aria-hidden>{open === s.id ? '▴' : '▾'}</span>
+              <span className="chev" aria-hidden><ChevronDown size={16} /></span>
             </button>
             {open === s.id && (
               <div className="stack" style={{ marginTop: 8 }}>
                 <div className="muted">{s.why}</div>
-                {!s.done || s.id === 'ai' ? body(s) : <div className="alert ok">Done.</div>}
+                {!s.done || s.id === 'ai' || s.id === 'agent' || s.id === 'sites' || (s.id === 'folder' && (changing || !!env.job)) ? (
+                  body(s)
+                ) : s.id === 'folder' ? (
+                  <div className="row donebar"><Check size={16} aria-hidden /> <span className="grow">Using <b>{facts.folder.path}</b></span><button className="btn sm" onClick={() => setChanging(true)}>Change folder</button></div>
+                ) : (
+                  <div className="row donebar"><Check size={16} aria-hidden /> <span className="grow">Done.</span></div>
+                )}
               </div>
             )}
           </li>
@@ -165,7 +208,7 @@ export function SetupScreen() {
         <b>What works now</b>
         <ul className="caps">
           {capabilities(facts).map((c) => (
-            <li key={c.label} className={c.ok ? 'ok' : ''}>{c.ok ? '✓' : '○'} {c.label}{!c.ok && <span className="muted"> · needs {c.needs}</span>}</li>
+            <li key={c.label} className={c.ok ? 'ok' : ''}>{c.ok ? <CircleCheck size={15} aria-hidden /> : <Circle size={15} aria-hidden />}<span className="sr">{c.ok ? '✓' : '○'}</span> {c.label}{!c.ok && <span className="muted"> · needs {c.needs}</span>}</li>
           ))}
         </ul>
       </section>
@@ -188,3 +231,10 @@ export function SetupCard() {
     </div>
   );
 }
+
+const ICONS: Record<StepId, LucideIcon> = { github: GitBranch, sites: Globe, runner: Server, folder: FolderGit2, tools: Video, site: ShieldCheck, ai: Sparkles, agent: Bot };
+
+const AGENTS: { id: AgentCli; logo: JSX.Element; plan: string; install: string; signIn: string; docs: string }[] = [
+  { id: 'claude', logo: <Cpu size={18} />, plan: 'Your Claude plan (Pro / Max)', install: 'irm https://claude.ai/install.ps1 | iex', signIn: 'claude', docs: 'https://docs.claude.com/en/docs/claude-code/setup' },
+  { id: 'codex', logo: <Bot size={18} />, plan: 'Your ChatGPT plan (Plus / Pro)', install: 'npm i -g @openai/codex', signIn: 'codex login', docs: 'https://developers.openai.com/codex/cli' },
+];

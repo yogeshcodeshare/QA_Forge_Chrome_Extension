@@ -1,6 +1,9 @@
 import type { ProviderId } from '../ai/providers';
 import type { Project, ProjectData } from '../core/types';
 
+/** AI coding agents the runner can drive (runner/agents.mjs AGENT_CLIS). */
+export type AgentCli = 'claude' | 'codex';
+
 /**
  * Where things live:
  *  - token: chrome.storage.session (cleared when Chrome closes), or local when "remember me" is on
@@ -116,6 +119,15 @@ export const storage = {
   async setLocalPath(projectId: string, p: string): Promise<void> {
     const all = (await get<Record<string, string>>('local', 'localPaths')) ?? {};
     await set('local', 'localPaths', { ...all, [projectId]: p });
+  },
+
+  /** The AI coding agent that runs the Playwright healer / planner / generator on this PC (tester's choice). */
+  async getAgentCli(): Promise<AgentCli | ''> {
+    const v = await get<string>('local', 'agentCli');
+    return v === 'claude' || v === 'codex' ? v : '';
+  },
+  async setAgentCli(cli: AgentCli): Promise<void> {
+    await set('local', 'agentCli', cli);
   },
 
   /** The Setup screen was finished (or skipped) for this project: open Home, not Setup, next time. */

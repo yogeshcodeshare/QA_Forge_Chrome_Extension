@@ -1,7 +1,8 @@
 import { aiReady } from '../../ai/providers';
 import { useCallback, useEffect, useState } from 'react';
 import { missingRequired, setupSteps, type SetupFacts } from '../../core/setup';
-import { hasSiteAccess, storage } from '../../shared/storage';
+import { hasSiteAccess, storage, type AgentCli } from '../../shared/storage';
+import { environmentsOf } from '../../core/environments';
 import { useApp } from '../state';
 import { RUNNER_VERSION, useLocalEnv } from './localEnv';
 
@@ -23,12 +24,14 @@ export function useSetupFacts() {
   const env = useLocalEnv(p?.id ?? '-', { autoConnect: !!p });
   const [site, setSite] = useState({ project: false, allSites: false });
   const [ai, setAi] = useState(false);
+  const [agentCli, setAgentCli] = useState<AgentCli | ''>('');
 
   const refreshLocal = useCallback(async () => {
     if (!p) return;
     const allSites = typeof chrome !== 'undefined' && chrome.permissions ? await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false) : false;
     setSite({ project: allSites || (await hasSiteAccess(p.baseUrl)), allSites });
     setAi(aiReady(await storage.getAi()));
+    setAgentCli(await storage.getAgentCli());
   }, [p]);
 
   useEffect(() => {
@@ -48,11 +51,13 @@ export function useSetupFacts() {
 
   const facts: SetupFacts = {
     github: { signedIn: !!app.user, project: !!p && !p.local, localProject: !!p?.local },
-    runner: { connected: env.state === 'ok', version: env.hello?.version, outdated: older(env.hello?.version, RUNNER_VERSION), git: env.hello?.git, chrome: env.hello?.chrome, claude: env.hello?.claude },
+    sites: p && !p.local && app.data ? environmentsOf(app.data.manifest, p.baseUrl) : [],
+    runner: { connected: env.state === 'ok', version: env.hello?.version, outdated: older(env.hello?.version, RUNNER_VERSION), git: env.hello?.git, chrome: env.hello?.chrome, claude: env.hello?.claude, codex: env.hello?.codex },
     folder: { ok: !!env.check?.ok, path: env.check?.ok ? env.path : undefined },
     ffmpeg: env.check?.ok ? env.check.tools?.ffmpeg?.installed ?? true : undefined,
     site,
     ai,
+    agentCli,
   };
   const steps = setupSteps(facts);
   const checking = env.state === 'connecting' || env.state === 'unknown';

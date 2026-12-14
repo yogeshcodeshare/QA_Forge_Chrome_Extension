@@ -35,7 +35,7 @@ import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENTS, TARGET, agentArgs, agentLine, findClaude } from './agents.mjs';
+import { AGENTS, AGENT_CLIS, TARGET, agentArgs, agentLine, codexAgentArgs, codexAgentInput, codexLine, findClaude } from './agents.mjs';
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
 import { askArgs, askCommand, askInput, askProblem, claudeAnswer } from './ask.mjs';
 
@@ -338,8 +338,12 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     if (!existsSync(path.join(chk.path, '.claude', 'agents', `playwright-test-${msg.agent}.md`)) || !existsSync(path.join(chk.path, '.mcp.json'))) {
       return send({ type: 'error', message: 'This project has no Playwright agents (.claude/agents + .mcp.json). Update it from the standard template.' });
     }
-    const claude = findClaude();
-    if (!claude) return send({ type: 'error', message: 'Claude Code is not installed on this PC (the "claude" command). Install it and sign in once, then try again.' });
+    const cli = msg.cli == null ? 'claude' : msg.cli;
+    if (!AGENT_CLIS.includes(cli)) return send({ type: 'error', message: 'Unknown AI coding agent.' });
+    const claude = cli === 'claude' ? findClaude() : null;
+    const codex = cli === 'codex' ? askCommand('codex') : null;
+    if (cli === 'claude' && !claude) return send({ type: 'error', message: 'Claude Code is not installed on this PC (the "claude" command). Install it and sign in once, then try again.' });
+    if (cli === 'codex' && !codex) return send({ type: 'error', message: 'Codex is not installed on this PC (the "codex" command). Install it (npm i -g @openai/codex) and sign in once, then try again.' });
     const env = { ...process.env, FORCE_COLOR: '0' };
     delete env.BASE_URL;
     // The healer replays tests too: same browser choice as local runs (installed Chrome when the project allows it).
@@ -351,9 +355,11 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     } catch {
       /* not a git checkout */
     }
-    const args = agentArgs(msg.agent, target);
-    if (DEBUG) process.stderr.write(`[runner] spawn ${claude} ${JSON.stringify(args)} cwd=${chk.path}\n`);
-    child = spawn(claude, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const cmd = claude ?? codex.cmd;
+    const args = claude ? agentArgs(msg.agent, target) : [...codex.pre, ...codexAgentArgs()];
+    if (DEBUG) process.stderr.write(`[runner] spawn ${cmd} ${JSON.stringify(args)} cwd=${chk.path}\n`);
+    child = spawn(cmd, args, { cwd: chk.path, env, stdio: [codex ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    if (codex) child.stdin.end(codexAgentInput(readFileSync(path.join(chk.path, '.claude', 'agents', `playwright-test-${msg.agent}.md`), 'utf8'), msg.agent, target));
     let line = '';
     let summary = '';
     child.stdout.on('data', (d) => {
@@ -366,14 +372,19 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         try {
           const o = JSON.parse(l);
           if (o.type === 'result') summary = String(o.result ?? '');
-          const t = agentLine(o);
+          if (o.item?.type === 'agent_message' && o.type === 'item.completed') summary = String(o.item.text ?? '');
+          const t = codex ? codexLine(o) : agentLine(o);
           if (t) send({ type: 'agent-log', text: t.slice(0, 4000) });
         } catch {
           send({ type: 'agent-log', text: l.slice(0, 500) });
         }
       }
     });
-    child.stderr.on('data', (d) => send({ type: 'agent-log', text: d.toString('utf8').slice(0, 500) }));
+    child.stderr.on('data', (d) => {
+      // Codex logs its own start-up noise (other MCP servers, sign-in refresh) with a timestamp: not for the tester.
+      const t = d.toString('utf8').split(/\r?\n/).filter((x) => x.trim() && !/^\d{4}-\d\d-\d\dT\S+\s+(ERROR|WARN|INFO)/.test(x)).join('\n');
+      if (t) send({ type: 'agent-log', text: t.slice(0, 500) });
+    });
     child.on('close', (code) => {
       child = null;
       let changed = [];
@@ -389,12 +400,51 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     });
   }
 
+  /** End a process and everything it started (git / npm spawn helpers; on Windows kill() only ends the first). */
+  function killTree(proc) {
+    if (!proc || proc.exitCode !== null) return;
+    if (process.platform === 'win32' && proc.pid) {
+      try {
+        execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+        return;
+      } catch {
+        /* already gone */
+      }
+    }
+    proc.kill();
+  }
+
+  /** The setup job being stopped by the tester: { remove } = a folder this job created, removed after stopping. */
+  let stopping = null;
+  /** The setup job running now: { created } = the folder it is creating (clone), else null. */
+  let setupJob = null;
+
   /** Run fixed commands one after another, streaming their output; stop at the first failure. */
-  function runSteps(steps, extra = {}) {
+  function runSteps(steps, extra = {}, created = null) {
     let i = 0;
+    stopping = null;
+    setupJob = { created };
+    const stopped = () => {
+      const remove = stopping?.remove;
+      stopping = null;
+      setupJob = null;
+      child = null;
+      let note = '';
+      if (remove) {
+        try {
+          rmSync(remove, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+          note = ` The half-made folder ${remove} was removed.`;
+        } catch {
+          note = ` Delete the half-made folder ${remove} before setting it up there again.`;
+        }
+      }
+      send({ type: 'setup-done', code: 1, stopped: true, error: `Stopped.${note}` });
+    };
     const next = () => {
+      if (stopping) return stopped();
       if (i >= steps.length) {
         child = null;
+        setupJob = null;
         return send({ type: 'setup-done', code: 0, ...extra });
       }
       const s = steps[i++];
@@ -404,12 +454,16 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       child.stdout.on('data', out);
       child.stderr.on('data', out);
       child.on('error', (e) => {
+        if (stopping) return stopped();
         child = null;
+        setupJob = null;
         send({ type: 'setup-done', code: 1, error: `${s.label} failed: ${e.message}` });
       });
       child.on('close', (code) => {
+        if (stopping) return stopped();
         if (code === 0) return next();
         child = null;
+        setupJob = null;
         send({ type: 'setup-done', code, error: `${s.label} failed (exit ${code}). See the log above.` });
       });
     };
@@ -467,7 +521,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     if (typeof msg.repo !== 'string' || !REPO.test(msg.repo)) return send({ type: 'error', message: 'Invalid repository.' });
     const { target, steps } = cloneSteps(path.resolve(msg.parentPath), msg.repo);
     if (existsSync(target)) return send({ type: 'error', message: `${target} already exists. Use it as the project folder, or choose another place.` });
-    runSteps(steps, { path: target });
+    runSteps(steps, { path: target }, target);
   }
 
   const handle = (msg) => {
@@ -513,7 +567,10 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         return ask(msg);
       case 'stop':
         if (asking) asking.kill();
-        if (child) child.kill();
+        if (child) {
+          if (setupJob) stopping = { remove: setupJob.created };
+          killTree(child);
+        }
         return send({ type: 'stopped' });
       case 'open-report': {
         const c = checkProject(msg.projectPath);

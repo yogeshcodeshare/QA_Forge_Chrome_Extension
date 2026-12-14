@@ -136,16 +136,19 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
 }
 
 /** Progress of a setup job (clone, install tools). */
-export function JobLog({ job, log, err }: { job: string | null; log: string[]; err: string }) {
+export function JobLog({ job, log, err, onStop }: { job: string | null; log: string[]; err: string; onStop?: () => void }) {
   return (
     <>
       {job && (
         <div className="stack" aria-live="polite">
-          <div className="row"><span className="spin" /> <b className="grow">{job}</b></div>
+          <div className="row">
+            <span className="spin" /> <b className="grow">{job}</b>
+            {onStop && <button type="button" className="btn sm danger" onClick={onStop}>■ Stop</button>}
+          </div>
           <pre className="agentlog">{log.slice(-10).join('\n') || 'Starting…'}</pre>
         </div>
       )}
-      {err && <div className="alert bad" role="alert">{err}</div>}
+      {err && <div className={`alert ${/^Stopped\./.test(err) ? 'warn' : 'bad'}`} role="alert">{err}</div>}
     </>
   );
 }

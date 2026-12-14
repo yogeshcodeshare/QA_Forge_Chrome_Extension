@@ -210,3 +210,23 @@ describe('runner: installing without typing the extension id (ready-made zip)', 
     expect(extensionFolder(fs.mkdtempSync(path.join(os.tmpdir(), 'qf-none-')))).toBeNull();
   });
 });
+
+describe('Playwright agents through Codex (Setup → AI coding agent)', () => {
+  it('the prompt is the agent instructions (no front matter) + the fixed request; fixed flags only', async () => {
+    const { codexAgentInput, codexAgentArgs, codexLine } = await import('../../runner/agents.mjs');
+    const input = codexAgentInput('---\nname: playwright-test-healer\ntools: x\n---\n\nYou are the healer.', 'healer', 'TC-HOME-001');
+    expect(input.startsWith('You are the healer.')).toBe(true);
+    expect(input).not.toContain('name: playwright-test-healer');
+    expect(input).toContain('Run the tests matching "TC-HOME-001" and fix the failing ones.');
+    expect(input).toContain('do not commit, push or install anything');
+    const args = codexAgentArgs();
+    expect(args.slice(0, 2)).toEqual(['exec', '--json']);
+    expect(args).toContain('workspace-write');
+    expect(args).not.toContain('--dangerously-bypass-approvals-and-sandbox');
+    expect(args.at(-1)).toBe('-'); // the prompt goes in on stdin
+    // Events → panel lines (from a real Codex run).
+    expect(codexLine({ type: 'item.started', item: { type: 'mcp_tool_call', tool: 'test_run', arguments: { locations: ['home/home.spec.ts:15'] } } })).toBe('▸ test_run {"locations":["home/home.spec.ts:15"]}');
+    expect(codexLine({ type: 'item.completed', item: { type: 'agent_message', text: 'TC-HOME-001 passed' } })).toBe('TC-HOME-001 passed');
+    expect(codexLine({ type: 'turn.completed', usage: {} })).toBeNull();
+  });
+});

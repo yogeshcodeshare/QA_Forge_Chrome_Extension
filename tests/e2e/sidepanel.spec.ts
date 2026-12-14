@@ -83,8 +83,22 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await expect(panel.getByTestId('setup-ai')).toContainText('optional');
   const works = panel.getByRole('region', { name: 'What works now' });
   await expect(works).toContainText('✓ Save test cases and code to GitHub');
-  await expect(works).toContainText('○ Record a test or a feature · needs website access (step 5)');
+  await expect(works).toContainText('○ Record a test or a feature · needs website access (step 6)');
   await panel.screenshot({ path: 'test-results/shots/setup.png', fullPage: true });
+  // Your sites: production is there; add QA with one click on "+ QA".
+  const sites = panel.getByTestId('setup-sites');
+  await expect(sites).toContainText('add QA / dev if you have them');
+  await sites.getByRole('button', { name: /Your sites/ }).click();
+  await sites.getByRole('button', { name: '+ QA' }).click();
+  await expect(sites.getByLabel('Environment name')).toHaveValue('qa');
+  await sites.getByLabel('Environment address').fill('https://qa.lego.example');
+  await sites.getByRole('button', { name: 'Save environment to GitHub' }).click();
+  await expect(sites.getByRole('status')).toContainText('Saved "qa"');
+  await expect(sites.locator('.setuphead')).toContainText(/· qa$|· qa\b/);
+  await expect(sites.locator('.setupnum')).toHaveText('✓');
+  await panel.getByTestId('setup-agent').getByRole('button', { name: /AI coding agent/ }).click();
+  await expect(panel.getByRole('radiogroup', { name: 'AI coding agent' })).toContainText('Codex');
+  await panel.screenshot({ path: 'test-results/shots/setup-2.png', fullPage: true });
   await skipSetup(panel);
 
   // Home: setup is still incomplete, so Home offers to finish it.

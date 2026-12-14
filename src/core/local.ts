@@ -1,4 +1,5 @@
 import type { PwReport } from './runs';
+import { storage, type AgentCli } from '../shared/storage';
 
 /**
  * Client for the QA Forge Runner (runner/host.mjs) over Chrome Native Messaging.
@@ -165,8 +166,8 @@ export class LocalRunner {
     });
   }
 
-  /** Run a Playwright agent (healer / planner / generator) through Claude Code in the project folder. */
-  agent(opts: { projectPath: string; agent: AgentName; target?: string }, onEvent: (e: AgentEvent) => void): void {
+  /** Run a Playwright agent (healer / planner / generator) through the chosen AI coding agent (Claude Code / Codex). */
+  agent(opts: { projectPath: string; agent: AgentName; target?: string; cli?: AgentCli }, onEvent: (e: AgentEvent) => void): void {
     const port = this.connect();
     const on = (m: Record<string, unknown>): void => {
       if (m.type === '__disconnected__') {
@@ -179,7 +180,7 @@ export class LocalRunner {
       if (m.type === 'agent-done' || m.type === 'error') this.listeners.delete(on);
     };
     this.listeners.add(on);
-    port.postMessage({ type: 'agent', ...opts });
+    void (opts.cli ? Promise.resolve(opts.cli) : storage.getAgentCli().catch(() => '')).then((cli) => port.postMessage({ type: 'agent', ...opts, cli: cli || 'claude' }));
   }
 
   /** The folder's uncommitted changes (for a pull request). */

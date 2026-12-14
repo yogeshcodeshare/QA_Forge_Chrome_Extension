@@ -13,6 +13,7 @@ export interface Hello {
   git?: boolean;
   chrome?: boolean;
   claude?: boolean;
+  codex?: boolean;
   folder?: string;
 }
 
@@ -141,5 +142,11 @@ export function useLocalEnv(projectId: string, { autoConnect = true }: { autoCon
     }
   }
 
-  return { state, hello, runnerMsg, connect, installCmd: installCommand(), path, setPath, check, setCheck, doCheck, browse, setUp, installTools, job, jobLog, jobErr, missing, chromeOk };
+  /** Stop the running setup job (the runner ends git / npm and removes a half-made project folder). */
+  function stopJob(): void {
+    setJobLog((l) => [...l, 'Stopping…']);
+    runner.stop();
+  }
+
+  return { state, hello, runnerMsg, connect, installCmd: installCommand(), path, setPath, check, setCheck, doCheck, browse, setUp, installTools, stopJob, job, jobLog, jobErr, missing, chromeOk };
 }

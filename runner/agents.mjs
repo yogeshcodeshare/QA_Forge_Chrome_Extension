@@ -62,3 +62,38 @@ export function agentLine(o) {
   }
   return null;
 }
+
+/** AI coding agents the runner can drive (the tester's own subscription). */
+export const AGENT_CLIS = ['claude', 'codex'];
+
+/**
+ * Codex has no Claude-style sub-agents: its prompt = the template's agent instructions (.claude/agents/…md,
+ * without the front matter) + the same fixed request. Goes in on stdin.
+ */
+export function codexAgentInput(agentFileText, agent, target) {
+  const body = String(agentFileText).replace(/^---[\s\S]*?\n---\s*\n/, '').trim();
+  return `${body}\n\n---\n\nUse the playwright-test MCP tools for the browser and for running tests. Edit only files in this folder; do not commit, push or install anything.\n\n${agentPrompt(agent, target)}`;
+}
+
+/** Fixed Codex flags: may edit the project folder only; the project's Playwright MCP server; JSON events. */
+export function codexAgentArgs() {
+  return [
+    'exec', '--json', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config',
+    '--sandbox', 'workspace-write',
+    '-c', 'mcp_servers.playwright-test.command="cmd"',
+    '-c', 'mcp_servers.playwright-test.args=["/c","npx","playwright","run-test-mcp-server"]',
+    '-',
+  ].map((a) => (process.platform === 'win32' ? a : a.replace('"cmd"', '"npx"').replace('["/c","npx","playwright"', '["playwright"')));
+}
+
+/** One Codex JSON event → a short line for the panel (or null); `last` = its latest message (the summary). */
+export function codexLine(o) {
+  const it = o?.item;
+  if (o?.type === 'thread.started') return 'Codex started';
+  if (!it) return o?.type === 'error' || o?.type === 'turn.failed' ? `Codex: ${o.message ?? o.error?.message ?? 'error'}` : null;
+  if (it.type === 'agent_message' && o.type === 'item.completed') return it.text ?? null;
+  if (it.type === 'mcp_tool_call' && o.type === 'item.started') return `▸ ${it.tool} ${JSON.stringify(it.arguments ?? {}).slice(0, 160)}`;
+  if (it.type === 'command_execution' && o.type === 'item.started') return `▸ $ ${String(it.command ?? '').slice(0, 200)}`;
+  if (it.type === 'file_change' && o.type === 'item.completed') return `✎ ${(it.changes ?? []).map((c) => c.path).join(', ')}`;
+  return null;
+}
