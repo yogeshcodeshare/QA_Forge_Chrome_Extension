@@ -66,7 +66,8 @@ export const SETUP_ERROR = SETUP;
 export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }) => void }) {
   const env = useLocalEnv(projectId);
   const { state, hello, runnerMsg, check, path, job } = env;
-  const [pull, setPull] = useState(false);
+  // On by default: a folder older than GitHub ran old tests, or none ("0/0 passed").
+  const [pull, setPull] = useState(true);
   const [headed, setHeaded] = useState(true);
   const [useChrome, setUseChrome] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -179,7 +180,11 @@ async function onEvent(runId: string, e: RunnerEvent): Promise<void> {
     session.done = true;
     const cur = await db.getRun(runId);
     if (cur) {
-      if (e.type === 'done' && e.results) {
+      if (e.type === 'done' && e.results && parseResults(e.results).totals.total === 0) {
+        const msg = `No tests were found for this run in your project folder (${session.projectPath}). Usually the folder is older than GitHub${(e as { stale?: boolean }).stale ? ' and could not be updated (it has local changes: see the log)' : ''}, or the tests' tags don't match the suite.`;
+        session.error = msg;
+        await db.putRun({ ...cur, status: 'error', error: msg, finishedAt: Date.now() });
+      } else if (e.type === 'done' && e.results) {
         const res = withShots(parseResults(e.results), session.shots ?? []);
         await db.putRun({ ...cur, status: 'completed', conclusion: res.totals.failed ? 'failure' : 'success', phase: '', finishedAt: Date.now(), results: { ...res, commit: undefined } });
       } else {

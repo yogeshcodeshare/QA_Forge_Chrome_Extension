@@ -61,7 +61,7 @@ async function acceptCookies(tabId: number): Promise<void> {
 }
 
 /** One plan step. Returns a failure message, or null when it passed. */
-async function runStep(tabId: number, base: string, s: PlanStep): Promise<string | null> {
+async function runStep(tabId: number, base: string, s: PlanStep, opened: { name: string; url: string }[] = []): Promise<string | null> {
   switch (s.do) {
     case 'open': {
       await chrome.tabs.update(tabId, { url: new URL(s.path, base).href });
@@ -148,6 +148,39 @@ async function runStep(tabId: number, base: string, s: PlanStep): Promise<string
     }
     case 'linksNotBroken':
       return 'link checking runs only with the runner or in GitHub';
+    case 'openAnyProduct': {
+      let r = await toPlayer<{ name: string; href: string } | { error: string }>(tabId, { type: 'PLAY_PICK_PRODUCT', within: s.within, done: opened.map((o) => o.name) });
+      // the block is not on every page or environment: any other product still tests the flow
+      if ('error' in r && s.within && /^no block with the heading/.test(r.error)) r = await toPlayer(tabId, { type: 'PLAY_PICK_PRODUCT', done: opened.map((o) => o.name) });
+      if ('error' in r) return r.error;
+      await chrome.tabs.update(tabId, { url: r.href });
+      await waitForLoad(tabId, undefined, 30_000, 3000);
+      const k = await rule(tabId, 'pageKind', ['product']);
+      if (!k.ok) return `"${r.name}" should open a product page: ${k.message}`;
+      await sleep(1500); // shops save "recently viewed" after the page loads
+      opened.push({ name: r.name, url: await urlOf(tabId) });
+      return null;
+    }
+    case 'reopenProduct': {
+      const o = opened[s.n - 1];
+      if (!o) return `only ${opened.length} products were opened in this test`;
+      await chrome.tabs.update(tabId, { url: o.url });
+      await waitForLoad(tabId, undefined, 30_000, 3000);
+      await sleep(1500);
+      opened.push(o);
+      return null;
+    }
+    case 'sectionShowsOpened': {
+      const here = pathOf(await urlOf(tabId));
+      const want = [...new Set(opened.filter((o) => pathOf(o.url) !== here).map((o) => o.name))];
+      if (!want.length) return 'open at least two products first';
+      const r = await rule(tabId, 'sectionShows', [s.section, want], 15_000);
+      return r.ok ? null : r.message;
+    }
+    case 'sectionNoDuplicates': {
+      const r = await rule(tabId, 'sectionNoDuplicates', [s.section], 15_000);
+      return r.ok ? null : r.message;
+    }
   }
 }
 
@@ -155,12 +188,13 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
   const started = Date.now();
   const steps: CaseResult['steps'] = [];
   let error: string | undefined;
+  const opened: { name: string; url: string }[] = []; // products opened by openAnyProduct, for the section checks
   for (const [i, s] of c.plan.entries()) {
     if (stopRequested) break;
     await toPlayer(tabId, { type: 'PLAY_BADGE', text: `${c.id} · ${i + 1}/${c.plan.length}: ${s.say}`, state: 'run' }).catch(() => undefined);
     let r: string | null;
     try {
-      r = await runStep(tabId, base, s);
+      r = await runStep(tabId, base, s, opened);
     } catch (e) {
       r = (e as Error).message;
     }
@@ -189,7 +223,8 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
 }
 
 async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<void> {
-  const win = await chrome.windows.create({ url: 'about:blank', focused: false, width: 1280, height: 900 });
+  // In front, so the tester sees the run (it used to open behind the current window and looked like nothing happened).
+  const win = await chrome.windows.create({ url: 'about:blank', focused: true, state: 'normal', width: 1280, height: 900 });
   const tabId = win.tabs![0].id!;
   const group = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: win.id } });
   await chrome.tabGroups.update(group, { title: 'QA Forge', color: 'purple' });

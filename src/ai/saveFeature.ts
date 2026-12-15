@@ -4,7 +4,7 @@ import { describeStep, type Draft } from '../core/steps';
 import { nextCaseId } from '../core/testcase';
 import type { Project, TestCase } from '../core/types';
 import { redact, type AiState, type ProposedCase } from './feature';
-import { generateSpec, planMarkdown, planPath, RULES_PATH, RULES_VERSION, specPath, type PlanCase } from './plan';
+import { generateSpec, hasCheck, planMarkdown, planPath, RULES_PATH, RULES_VERSION, specPath, type PlanCase } from './plan';
 import RULES_SOURCE from '../rules-runtime/qa-forge-rules.ts?raw';
 
 /**
@@ -98,7 +98,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
   for (const c of approved) {
     const id = nextCaseId(c.page, [...existing, ...cases.map((x) => x.id)]);
     const scenarioNo = `${sectionNo}.${planCases.length + 1}`;
-    const automated = c.automation === 'automated' && !!c.plan?.length;
+    const automated = c.automation === 'automated' && !!c.plan?.length && hasCheck(c.plan); // a plan without a check can never fail
     const spec = automated ? specPath(c.page, id) : undefined;
     const tc: TestCase = {
       id,

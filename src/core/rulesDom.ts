@@ -221,3 +221,59 @@ export function bannerButtons(doc: Document, viewportWidth: number): Banner[] {
   }
   return out;
 }
+
+// ---------- "any product" flows (same as the rules library v4) ----------
+export const PRODUCT_CARDS = '.product-item, li.product, [class*="product-card"], [class*="productCard"], [class*="ProductCard"], [data-product-id], [data-sku], [data-product-sku], article[class*="product"]';
+export const PRODUCT_NAMES = '.product-item-link, .product-item-name a, .product-name a, [class*="product-title"] a, [class*="productName"] a, h2 a, h3 a, h4 a, a[title]';
+const plainName = (s: string): string => s.replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+function sectionHeadingEl(doc: Document, section: string): Element | undefined {
+  return [...doc.querySelectorAll('h1,h2,h3,h4,strong,.block-title,[class*="title"]')].find((e) => plainName((e as HTMLElement).innerText ?? e.textContent ?? '') === plainName(section));
+}
+
+/** A product on the page this test has not opened yet (`within`: only in the block with this heading). */
+export function pickProduct(doc: Document, within: string | undefined, done: string[]): { name: string; href: string } | { error: string } {
+  let scope: Element = doc.body;
+  if (within) {
+    const h = sectionHeadingEl(doc, within);
+    if (!h) return { error: `no block with the heading "${within}" on the page` };
+    for (let c: Element | null = h; c; c = c.parentElement) if (c.querySelectorAll(PRODUCT_CARDS).length) { scope = c; break; }
+  }
+  const seen = done.map(plainName);
+  for (const c of scope.querySelectorAll(PRODUCT_CARDS)) {
+    if (c.closest('header, nav, footer, [class*="minicart"]')) continue;
+    const nameEl = c.querySelector(PRODUCT_NAMES) as HTMLAnchorElement | null;
+    const real = (a: HTMLAnchorElement | null): boolean => !!a && /^https?:/.test(a.href) && !/#$/.test(a.href);
+    const link = real(nameEl) ? nameEl : ([...c.querySelectorAll('a[href]')] as HTMLAnchorElement[]).find(real) ?? null;
+    const name = (nameEl?.textContent || nameEl?.title || '').replace(/\s+/g, ' ').trim();
+    if (link?.href && name && !seen.includes(plainName(name))) return { name, href: link.href };
+  }
+  return { error: `no product${within ? ` in "${within}"` : ''} that this test has not opened yet` };
+}
+
+/** Product names in the block with this heading, or null when there is no such block. */
+export function sectionItems(doc: Document, section: string): string[] | null {
+  const h = sectionHeadingEl(doc, section);
+  if (!h) return null;
+  for (let c: Element | null = h.parentElement; c; c = c.parentElement) {
+    const names = [...c.querySelectorAll(PRODUCT_NAMES)].map((a) => (a.textContent || (a as HTMLAnchorElement).title).replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if (names.length) return names;
+  }
+  return [];
+}
+
+export function ruleSectionShows(doc: Document, section: string, want: string[]): RuleResult {
+  const items = sectionItems(doc, section);
+  if (!items) return fail(`the page should have a "${section}" block`);
+  const have = items.map(plainName).join(' | ');
+  const missing = want.filter((n) => !have.includes(plainName(n)));
+  return missing.length ? fail(`"${section}" should list ${missing.join(', ')}; it lists ${items.slice(0, 8).join(', ') || 'nothing'}`) : ok();
+}
+
+export function ruleSectionNoDuplicates(doc: Document, section: string): RuleResult {
+  const items = sectionItems(doc, section);
+  if (!items) return fail(`the page should have a "${section}" block`);
+  const p = items.map(plainName);
+  const twice = [...new Set(p.filter((n, i) => p.indexOf(n) !== i))];
+  return twice.length ? fail(`"${section}" lists these products more than once: ${twice.join(', ')}`) : ok();
+}

@@ -39,7 +39,7 @@ import { AGENTS, AGENT_CLIS, TARGET, agentArgs, agentLine, codexAgentArgs, codex
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
 import { askArgs, askCommand, askInput, askProblem, claudeAnswer } from './ask.mjs';
 
-export const VERSION = '0.14.0';
+export const VERSION = '0.14.1';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -235,12 +235,15 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     const browsers = parseBrowsers(msg.browsers);
     if (browsers.error) return send({ type: 'error', message: browsers.error });
 
+    let stalePull = false;
     if (msg.pull) {
       try {
         const out = execFileSync('git', ['pull', '--ff-only'], { cwd: chk.path, encoding: 'utf8' });
         send({ type: 'log', text: `git pull: ${out.trim()}` });
       } catch (e) {
-        return send({ type: 'error', message: `git pull failed (local changes or diverged branch): ${String(e.message).split('\n')[0]}` });
+        // Local edits (e.g. the healer's) or a diverged branch: run the copy on this PC, and say so.
+        send({ type: 'log', text: `⚠ Could not get the latest tests from GitHub (${String(e.message).split('\n')[0].slice(0, 160)}). Running the tests already in this folder.` });
+        stalePull = true;
       }
     }
 
@@ -324,7 +327,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       }
       rmSync(tmp, { recursive: true, force: true });
       child = null;
-      send({ type: 'done', code, results });
+      send({ type: 'done', code, results, ...(stalePull ? { stale: true } : {}) });
     });
   }
 

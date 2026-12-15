@@ -154,7 +154,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   // In this Chrome (plan 1C): which of the chosen tests the extension can run itself.
   const [tabPlan, setTabPlan] = useState<{ runnable: SpecCase[]; notHere: { id: string; title: string; reason: string }[] } | null>(null);
   const [tabErr, setTabErr] = useState<string | null>(null);
-  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: false, headed: true, useChrome: true });
+  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: true, headed: true, useChrome: true });
   const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
   const isProd = env?.production;
@@ -686,7 +686,7 @@ function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void })
       } else if (local) {
         const path = await storage.getLocalPath(p.id);
         if (!path) throw new Error('Set the project folder first (Run → 🖥 On this PC).');
-        await startLocal(rec, plan, { path, pull: false, headed: r.localOpts?.headed ?? true, useChrome: r.localOpts?.useChrome ?? true });
+        await startLocal(rec, plan, { path, pull: true, headed: r.localOpts?.headed ?? true, useChrome: r.localOpts?.useChrome ?? true });
       } else {
         if (!app.gh) throw new Error('Connect GitHub first.');
         await startRun(app.gh, p, plan, rec.label);

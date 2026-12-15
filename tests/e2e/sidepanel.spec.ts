@@ -320,7 +320,7 @@ test('Local mode: runner setup → run on this PC with live progress → results
   await expect(panel.getByText('2/2 passed')).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText(/this PC/).first()).toBeVisible();
   const sent = await panel.evaluate(() => (window as unknown as { __sent: { type: string }[] }).__sent);
-  expect(sent.find((m) => m.type === 'run')).toMatchObject({ projectPath: 'C:\work\Lego_QA_Forge', grep: '@smoke', grepInvert: '@destructive|@payment', headed: true, pull: false });
+  expect(sent.find((m) => m.type === 'run')).toMatchObject({ projectPath: 'C:\work\Lego_QA_Forge', grep: '@smoke', grepInvert: '@destructive|@payment', headed: true, pull: true });
 });
 
 test('Healer → pull request (plan 1F): a failed local run is healed and the fix goes to a new branch + PR, never main', async ({ panel, gh }) => {

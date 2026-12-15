@@ -74,6 +74,9 @@ export class GitHubClient {
           ...(body ? { 'Content-Type': 'application/json' } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
+        // GitHub allows the browser to reuse answers for 60 s: right after a save, "latest commit" came back old and
+        // the Library missed the new test cases. Always ask again (an unchanged answer costs nothing: 304, ETag).
+        cache: 'no-cache',
       });
     } catch (e) {
       throw new GitHubError(0, `Network error: ${(e as Error).message}`, 'GH_NETWORK');

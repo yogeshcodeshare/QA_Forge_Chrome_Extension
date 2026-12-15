@@ -213,6 +213,10 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
   function approveAll(): void {
     const n = proposal.filter((_, i) => ai.decisions[i] !== 'deleted' && !isSaved(i)).length;
     void setAi({ decisions: Object.fromEntries(proposal.map((_, i) => [i, ai.decisions[i] === 'deleted' ? 'deleted' : 'approved'])) });
+    if (n === 0) {
+      setNotice('✓ Every test case is already saved: nothing left to approve. Open Library to see them.');
+      return;
+    }
     setNotice(`✓ All ${n} test case${n === 1 ? '' : 's'} approved${proposal.some((_, i) => ai.decisions[i] === 'deleted') ? ' (deleted ones stay deleted)' : ''}. Scroll down to save.`);
   }
 

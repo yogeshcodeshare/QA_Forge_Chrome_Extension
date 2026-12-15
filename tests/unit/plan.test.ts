@@ -82,7 +82,7 @@ describe('save: specs + plan + rules in one commit', () => {
   const ai = { ...emptyAiState(), stage: 'proposed' as const, understanding: { summary: 'Banner buttons open matching pages.', rules: [], questions: [] } };
   const cases = checkProposal({ testCases: [
     { title: 'Every banner button opens a matching page', page: 'home', feature: 'banner', steps: ['Open home', 'Open each banner button'], expected: 'Each page matches its banner', automation: 'automated', plan: bannerPlan },
-    { title: 'Search finds a product', page: 'home', feature: 'banner', steps: ['Search'], testData: { keyword: 'Game Boy' }, expected: 'Results', automation: 'automated', plan: [{ do: 'fill', field: 'Search', value: '{{keyword}}', say: 'Search' }] },
+    { title: 'Search finds a product', page: 'home', feature: 'banner', steps: ['Search'], testData: { keyword: 'Game Boy' }, expected: 'Results', automation: 'automated', plan: [{ do: 'fill', field: 'Search', value: '{{keyword}}', say: 'Search' }, { do: 'visible', text: 'Results', say: 'Results show' }] },
     { title: 'No plan given', page: 'home', feature: 'banner', steps: ['x'], expected: 'y', automation: 'automated' },
     { title: 'Picture matches', page: 'home', feature: 'banner', steps: ['Look'], expected: 'Same campaign', automation: 'manual' },
   ] }, { page: 'home', feature: 'banner' });
@@ -101,7 +101,7 @@ describe('save: specs + plan + rules in one commit', () => {
     expect(repo.files['tests/home/tc-home-007.spec.ts']).toContain('R.eachBannerButton(page');
     expect(repo.files['tests/home/tc-home-009.spec.ts']).toBeUndefined();
     expect(repo.files['specs/banner.plan.md']).toContain('#### 1.4 TC-HOME-010 Picture matches');
-    expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v3/);
+    expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v4/);
     expect(JSON.parse(repo.files['test-data/data.json']).ai).toEqual({ 'TC-HOME-008': { keyword: 'Game Boy' } });
     expect(JSON.parse(repo.files['test-data/data.json']).search).toEqual({ keyword: 'x' }); // existing data kept
     expect(repo.commits[1].message).toContain('(2 automated)');
@@ -132,8 +132,9 @@ describe('AI quality rules (from the first real feature save)', () => {
       { do: 'click', text: 'Enter Keyword or Item', say: 'Click the search box' },
       { do: 'fill', field: 'Enter Keyword or Item', value: 'bum', say: 'Type bum' },
       { do: 'click', text: 'LEGO Lotus Flowers', say: 'Open the product' },
+      { do: 'pageKind', kind: 'product', say: 'It is a product page' },
     ], known);
-    expect(plan.map((p) => p.do)).toEqual(['open', 'click', 'fill', 'click']);
+    expect(plan.map((p) => p.do)).toEqual(['open', 'click', 'fill', 'click', 'pageKind']);
     expect(problems).toEqual(['step 2 (click): no element named "Search icon at the right Upper side corner" was seen while recording']);
   });
 

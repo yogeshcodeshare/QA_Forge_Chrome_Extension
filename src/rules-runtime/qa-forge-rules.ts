@@ -1,4 +1,4 @@
-// qa-forge-rules v3
+// qa-forge-rules v4
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
@@ -108,15 +108,16 @@ export async function visible(page: Page, text: string): Promise<void> {
 // ---------- page facts ----------
 
 export async function pageKind(page: Page): Promise<'product' | 'category' | 'search' | 'home' | 'page'> {
+  // While a page is loading there may be no body yet, or the evaluate is cut off by the navigation: say "page".
   return page.evaluate(() => {
-    const cls = document.body.className;
+    const cls = document.body?.className ?? '';
     const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '').join(' ');
     if (/catalog-product-view|product-page|pdp/.test(cls) || /"@type"\s*:\s*"Product"/.test(ld)) return 'product';
     if (/catalogsearch|search-results/.test(cls) || /\/search\//.test(location.pathname)) return 'search';
     if (/catalog-category-view|category-page|plp/.test(cls)) return 'category';
     if (/cms-index-index|home-page/.test(cls)) return 'home';
     return 'page';
-  });
+  }).catch(() => 'page' as const);
 }
 
 export async function heading(page: Page): Promise<string> {
@@ -300,4 +301,132 @@ export async function eachBannerButton(page: Page, checks: BannerCheck[] = ['lan
     });
   }
   await page.goto(start, { waitUntil: 'domcontentloaded' });
+}
+
+// ---------- "any product" flows (v4) ----------
+// Tests that must not depend on one named item (home-page products change every week): open ANY product shown
+// at run time, remember its name, and check sections such as "Recently Viewed" against what was really opened.
+
+/** Product cards and their name links, on most shops (Magento, Shopify, WooCommerce, custom). Edit for your site. */
+export const PRODUCT_CARDS = '.product-item, li.product, [class*="product-card"], [class*="productCard"], [class*="ProductCard"], [data-product-id], [data-sku], [data-product-sku], article[class*="product"]';
+export const PRODUCT_NAMES = '.product-item-link, .product-item-name a, .product-name a, [class*="product-title"] a, [class*="productName"] a, h2 a, h3 a, h4 a, a[title]';
+
+const openedByPage = new WeakMap<Page, { name: string; url: string }[]>();
+const plain = (s: string): string => norm(s).toLowerCase().replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim();
+
+/** Products opened so far in this test (by openAnyProduct), oldest first. */
+export function openedProducts(page: Page): string[] {
+  return (openedByPage.get(page) ?? []).map((o) => o.name);
+}
+
+/**
+ * Click any product shown on the current page that this test has not opened yet, and land on its page.
+ * `within`: only products in the block with this heading (e.g. "Recommended For You"). Remembers the product name.
+ */
+export async function openAnyProduct(page: Page, within?: string): Promise<string> {
+  const done = openedProducts(page).map(plain);
+  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 900).then(() => page.waitForTimeout(250)); // lazy blocks
+  const pick = await page.evaluate(
+    ({ within, done, CARDS, NAMES }) => {
+      const p = (s: string): string => s.replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+      document.querySelectorAll('[data-qa-forge-product]').forEach((e) => e.removeAttribute('data-qa-forge-product'));
+      let scope: Element = document.body;
+      if (within) {
+        const h = [...document.querySelectorAll('h1,h2,h3,h4,strong,.block-title,[class*="title"]')].find((e) => p((e as HTMLElement).innerText ?? '') === p(within));
+        if (!h) return { error: `no block with the heading "${within}" on the page` };
+        for (let c: Element | null = h; c; c = c.parentElement) if (c.querySelectorAll(CARDS).length >= 1) { scope = c; break; }
+      }
+      const cards = [...scope.querySelectorAll(CARDS)].filter((c) => !c.closest('header, nav, footer, .minicart-wrapper, [class*="minicart"]'));
+      for (const c of cards) {
+        const nameEl = c.querySelector(NAMES) as HTMLAnchorElement | null;
+        // a real page link (not "#" or javascript:), preferring the name link
+        const real = (a: HTMLAnchorElement | null): boolean => !!a && /^https?:/.test(a.href) && !/#$/.test(a.href);
+        const link = real(nameEl) ? nameEl : ([...c.querySelectorAll('a[href]')] as HTMLAnchorElement[]).find(real) ?? null;
+        const name = (nameEl?.innerText || nameEl?.title || '').trim();
+        if (!link?.href || !name || done.includes(p(name))) continue;
+        const r = link.getBoundingClientRect();
+        link.setAttribute('data-qa-forge-product', '1');
+        return { name, href: link.href, shown: r.width > 0 && r.height > 0 };
+      }
+      return { error: `no product${within ? ` in "${within}"` : ''} that this test has not opened yet` };
+    },
+    { within: within ?? '', done, CARDS: PRODUCT_CARDS, NAMES: PRODUCT_NAMES },
+  );
+  if ('error' in pick && pick.error) {
+    // The block is not on every page or environment: any other product still tests the flow; say so in the report.
+    if (within && /^no block with the heading/.test(pick.error)) {
+      test.info().annotations.push({ type: 'note', description: `${pick.error}; opened another product on the page instead` });
+      return openAnyProduct(page);
+    }
+    throw new Error(pick.error);
+  }
+  if (!('href' in pick) || !pick.href) throw new Error('no product link found');
+  const before = page.url();
+  // A real click when the product is on screen; carousels hide some items, then open its link directly.
+  if (pick.shown) await page.locator('[data-qa-forge-product]').first().click({ timeout: 8000 }).catch(() => undefined);
+  if (page.url() === before) await page.goto(pick.href, { waitUntil: 'domcontentloaded' });
+  await expectPageKind(page, 'product');
+  await page.waitForLoadState('load').catch(() => undefined);
+  await page.waitForTimeout(1500); // the shop saves "recently viewed" after the page loads
+  const name = (await heading(page)) || pick.name;
+  openedByPage.set(page, [...(openedByPage.get(page) ?? []), { name, url: page.url() }]);
+  return name;
+}
+
+/**
+ * The block with this heading (e.g. "Recently Viewed") lists every product opened in this test, except the one
+ * open now (shops leave the current product out). Fails with the names that are missing.
+ */
+export async function sectionShowsOpened(page: Page, section: string): Promise<void> {
+  const here = plain(await heading(page));
+  const want = openedProducts(page).filter((n) => plain(n) !== here);
+  if (!want.length) throw new Error(`sectionShowsOpened("${section}"): open at least two products first (openAnyProduct)`);
+  await scrollToSection(page, section);
+  const text = async (): Promise<string> => (await sectionItems(page, section)).join(' | ');
+  await expect
+    .poll(async () => { const t = plain(await text()); return want.filter((n) => !t.includes(plain(n))); }, { message: `"${section}" should list the products opened in this test: ${want.join(', ')}`, timeout: 15_000 })
+    .toEqual([]);
+}
+
+const sectionHeading = (page: Page, section: string): Locator =>
+  page.locator(':is(h1,h2,h3,h4,strong,.block-title,[class*="title"])', { hasText: new RegExp(`^\\s*${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i') }).first();
+
+/** Scroll down until the block with this heading shows (such blocks often load late). */
+export async function scrollToSection(page: Page, section: string): Promise<void> {
+  const h = sectionHeading(page, section);
+  for (let i = 0; i < 14 && !(await h.isVisible().catch(() => false)); i++) {
+    await page.mouse.wheel(0, 1000);
+    await page.waitForTimeout(400);
+  }
+  await expect(h, `the page should have a "${section}" block`).toBeVisible({ timeout: 15_000 });
+  await h.scrollIntoViewIfNeeded();
+}
+
+/** Product names listed in the block with this heading. */
+export async function sectionItems(page: Page, section: string): Promise<string[]> {
+  return sectionHeading(page, section).evaluate((h, NAMES) => {
+    for (let c: Element | null = h.parentElement; c; c = c.parentElement) {
+      const names = [...c.querySelectorAll(NAMES)].map((a) => ((a as HTMLElement).innerText || (a as HTMLAnchorElement).title).trim()).filter(Boolean);
+      if (names.length) return names;
+    }
+    return [];
+  }, PRODUCT_NAMES);
+}
+
+/** Open again the n-th product this test opened (1 = the first). */
+export async function reopenProduct(page: Page, n = 1): Promise<void> {
+  const o = (openedByPage.get(page) ?? [])[n - 1];
+  if (!o) throw new Error(`reopenProduct(${n}): only ${openedProducts(page).length} products were opened in this test`);
+  await page.goto(o.url, { waitUntil: 'load' });
+  await expectPageKind(page, 'product');
+  await page.waitForTimeout(1500);
+  openedByPage.set(page, [...(openedByPage.get(page) ?? []), o]);
+}
+
+/** No product is listed twice in the block with this heading. */
+export async function sectionNoDuplicates(page: Page, section: string): Promise<void> {
+  await scrollToSection(page, section);
+  const items = (await sectionItems(page, section)).map(plain);
+  const twice = [...new Set(items.filter((n, i) => items.indexOf(n) !== i))];
+  expect(twice, `"${section}" lists these products more than once`).toEqual([]);
 }

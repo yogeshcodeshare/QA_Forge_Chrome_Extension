@@ -89,7 +89,7 @@ add(
       `QA Forge ${version}`,
       '',
       '1. Keep this folder where it is (Chrome loads QA Forge from here; moving it later means loading it again).',
-      '2. Chrome: open chrome://extensions, turn on "Developer mode", click "Load unpacked", choose THIS folder.',
+      '2. Chrome: open chrome://extensions, turn on "Developer mode", click "Load unpacked", choose THIS folder (the one named QA-Forge, with manifest.json inside).',
       '   Updating later: unzip the new zip into the same place (it replaces this QA-Forge folder), then click the reload arrow on QA Forge.',
       '3. Pin QA Forge (puzzle icon) and click it: the side panel opens.',
       '4. Connect GitHub (the panel explains how to make a token for your project repo).',
@@ -102,6 +102,17 @@ add(
   ),
 );
 
+// Next to the QA-Forge folder (outside it): Windows "Extract All" adds an outer folder, and choosing that outer
+// folder in "Load unpacked" gives "Manifest file is missing or unreadable".
+files['IMPORTANT - in Chrome choose the QA-Forge folder.txt'] = enc(
+  [
+    'In Chrome "Load unpacked", choose the folder named QA-Forge that is next to this file,',
+    'not the folder this file is in. (Choosing this outer folder shows "Manifest file is missing or unreadable".)',
+    '',
+    'Then open QA-Forge\\READ ME FIRST.txt.',
+    '',
+  ].join('\r\n'),
+);
 const zip = zipSync(files, { level: 9 });
 mkdirSync(path.join(ROOT, 'release'), { recursive: true });
 const out = path.join(ROOT, 'release', `QA-Forge-${version}.zip`);

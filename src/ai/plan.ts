@@ -13,7 +13,7 @@
  */
 
 export const RULES_PATH = 'src/rules/qa-forge-rules.ts';
-export const RULES_VERSION = 3;
+export const RULES_VERSION = 4;
 export const SEED_PATH = 'tests/seed.spec.ts';
 
 export type PageKind = 'product' | 'category' | 'search' | 'home' | 'page';
@@ -38,6 +38,10 @@ export type PlanStep = { say: string } & (
   | { do: 'imagesLoad' }
   | { do: 'linksNotBroken' }
   | { do: 'forEachBannerButton'; checks: BannerCheck[] }
+  | { do: 'openAnyProduct'; within?: string }
+  | { do: 'reopenProduct'; n: number }
+  | { do: 'sectionShowsOpened'; section: string }
+  | { do: 'sectionNoDuplicates'; section: string }
 );
 export type PlanAction = PlanStep['do'];
 
@@ -59,11 +63,20 @@ export const PLAN_VOCAB = `PLAN STEPS (each {"do": ..., "say": "the step in plai
 - landingMatches {linkText, bannerText, imageFiles?}: the page opened from a banner matches it (heading has the button text, OR shares words with banner text/image name, OR is the banner's product, OR the listing has the banner's product)
 - imagesHaveAlt | imagesLoad | linksNotBroken: for the main content
 - forEachBannerButton {checks: ["landingMatches","categoryHasProducts","imagesLoad"]}: at run time, find EVERY banner button on the current page, open each and run the checks (covers banners that change after recording)
+- openAnyProduct {within?}: open ANY product shown on the current page that this test has not opened yet (within = heading of the block to pick from, e.g. "Recommended For You"); its name is remembered. USE THIS instead of click on a product name whenever the tester means "any item" or the clicked item was just an example: listed products change, a named one will be gone later
+- reopenProduct {n}: open again the n-th product this test opened (1 = first)
+- sectionShowsOpened {section}: the block with this heading (e.g. "Recently Viewed") lists every product this test opened (the open one may be left out)
+- sectionNoDuplicates {section}: no product is listed twice in the block with this heading
+Every automated case MUST end with at least one check step (anything other than open/click/fill/press/back/openAnyProduct/reopenProduct): a test without a check cannot fail and proves nothing.
 Manual cases (a person must judge) have no plan.`;
 
-const ACTIONS = new Set<PlanAction>(['open', 'click', 'fill', 'press', 'back', 'visible', 'landsOnPath', 'pageKind', 'headingContains', 'categoryHasProducts', 'categoryContainsProduct', 'productTitleMatches', 'productBuyable', 'landingMatches', 'imagesHaveAlt', 'imagesLoad', 'linksNotBroken', 'forEachBannerButton']);
+const ACTIONS = new Set<PlanAction>(['open', 'click', 'fill', 'press', 'back', 'visible', 'landsOnPath', 'pageKind', 'headingContains', 'categoryHasProducts', 'categoryContainsProduct', 'productTitleMatches', 'productBuyable', 'landingMatches', 'imagesHaveAlt', 'imagesLoad', 'linksNotBroken', 'forEachBannerButton', 'openAnyProduct', 'reopenProduct', 'sectionShowsOpened', 'sectionNoDuplicates']);
 const KINDS: PageKind[] = ['product', 'category', 'search', 'home', 'page'];
 const BANNER_CHECKS: BannerCheck[] = ['landingMatches', 'categoryHasProducts', 'imagesLoad'];
+
+const ACTION_ONLY = new Set<PlanAction>(['open', 'click', 'fill', 'press', 'back', 'openAnyProduct', 'reopenProduct']);
+/** True when the plan checks something: a plan of only actions passes whatever the site does. */
+export const hasCheck = (plan: PlanStep[]): boolean => plan.some((p) => !ACTION_ONLY.has(p.do));
 
 const s = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -152,11 +165,26 @@ export function checkPlan(raw: unknown, known?: Set<string>): { plan: PlanStep[]
         const checks = (Array.isArray(o.checks) ? o.checks : []).map(String).filter((c): c is BannerCheck => BANNER_CHECKS.includes(c as BannerCheck));
         return void plan.push({ do: 'forEachBannerButton', say, checks: checks.length ? [...new Set(checks)] : ['landingMatches'] });
       }
+      case 'openAnyProduct': {
+        const within = s(o.within, 120);
+        return void plan.push({ do: 'openAnyProduct', say, ...(within ? { within } : {}) });
+      }
+      case 'reopenProduct': {
+        const n = Math.max(1, Math.min(20, Math.round(Number(o.n) || 1)));
+        return void plan.push({ do: 'reopenProduct', say, n });
+      }
+      case 'sectionShowsOpened':
+      case 'sectionNoDuplicates': {
+        const section = need('section');
+        if (section) plan.push({ do: act, say, section });
+        return;
+      }
       default:
         return void plan.push({ do: act, say } as PlanStep);
     }
   });
   if (plan.length && plan[0].do !== 'open') plan.unshift({ do: 'open', say: 'Open the start page', path: '/' });
+  if (plan.length && !hasCheck(plan)) problems.push('no check step: this test could never fail, so it is not automated (add a check such as visible, pageKind or sectionShowsOpened)');
   return { plan, problems };
 }
 
@@ -245,6 +273,14 @@ function stepCode(p: PlanStep, dataVar: string | null): string {
     case 'forEachBannerButton':
       // Every banner button found at run time is opened and checked on its own; all failures are reported.
       return `await R.eachBannerButton(page, ${JSON.stringify(p.checks)});`;
+    case 'openAnyProduct':
+      return `await R.openAnyProduct(page${p.within ? `, ${q(p.within)}` : ''});`;
+    case 'reopenProduct':
+      return `await R.reopenProduct(page, ${p.n});`;
+    case 'sectionShowsOpened':
+      return `await R.sectionShowsOpened(page, ${q(p.section)});`;
+    case 'sectionNoDuplicates':
+      return `await R.sectionNoDuplicates(page, ${q(p.section)});`;
   }
 }
 

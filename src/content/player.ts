@@ -27,9 +27,11 @@ export type PlayerMsg =
   | { type: 'PLAY_RULE'; rule: RuleName; args: unknown[]; timeoutMs: number }
   /** Tab-group runs: every banner button on the page (scrolls through the page first). */
   | { type: 'PLAY_BANNERS' }
+  /** Tab-group runs: scroll down (lazy blocks), then pick a product this test has not opened. */
+  | { type: 'PLAY_PICK_PRODUCT'; within?: string; done: string[] }
   | { type: 'PLAY_CLEAR' };
 
-export type RuleName = 'visible' | 'headingContains' | 'pageKind' | 'categoryHasProducts' | 'categoryContainsProduct' | 'productTitleMatches' | 'productBuyable' | 'landingMatches' | 'imagesHaveAlt' | 'imagesLoad';
+export type RuleName = 'visible' | 'headingContains' | 'pageKind' | 'categoryHasProducts' | 'categoryContainsProduct' | 'productTitleMatches' | 'productBuyable' | 'landingMatches' | 'imagesHaveAlt' | 'imagesLoad' | 'sectionShows' | 'sectionNoDuplicates';
 
 function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
   const s = (i: number): string => String(a[i] ?? '');
@@ -54,6 +56,10 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
       return rules.ruleImagesHaveAlt(document);
     case 'imagesLoad':
       return rules.ruleImagesLoad(document);
+    case 'sectionShows':
+      return rules.ruleSectionShows(document, s(0), (a[1] as string[]) ?? []);
+    case 'sectionNoDuplicates':
+      return rules.ruleSectionNoDuplicates(document, s(0));
   }
 }
 
@@ -98,9 +104,31 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
     return { el: null, info: last };
   }
 
-  function center(el: Element): { x: number; y: number; rect: DOMRect } {
+  /**
+   * Scroll the element into view and return a point that really hits it. Carousels slide (smooth scroll or
+   * transforms) after scrollIntoView, so the first measured position can belong to the next product: wait until
+   * the element stops moving, and prefer a point where elementFromPoint is the element (or inside it).
+   */
+  async function center(el: Element): Promise<{ x: number; y: number; rect: DOMRect }> {
     el.scrollIntoView({ block: 'center', inline: 'center' });
-    const rect = el.getBoundingClientRect();
+    let rect = el.getBoundingClientRect();
+    for (let i = 0; i < 20; i++) {
+      await sleep(80);
+      const r = el.getBoundingClientRect();
+      const still = Math.abs(r.left - rect.left) < 1 && Math.abs(r.top - rect.top) < 1;
+      rect = r;
+      if (still && i >= 1) break;
+    }
+    const hits = (x: number, y: number): boolean => {
+      const h = document.elementFromPoint(x, y);
+      return !!h && (h === el || el.contains(h) || h.contains(el));
+    };
+    const pts: [number, number][] = [[0.5, 0.5], [0.5, 0.3], [0.3, 0.5], [0.7, 0.5], [0.5, 0.7]];
+    for (const [fx, fy] of pts) {
+      const x = rect.left + rect.width * fx;
+      const y = rect.top + rect.height * fy;
+      if (hits(x, y)) return { x, y, rect };
+    }
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, rect };
   }
 
@@ -111,7 +139,7 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
       case 'PLAY_LOCATE': {
         const { el, info } = await waitFor(msg.locator, msg.fallbacks, msg.timeoutMs);
         if (!el) return { found: false, info };
-        const c = center(el);
+        const c = await center(el);
         outline(el);
         return { found: true, x: c.x, y: c.y, info, checked: (el as HTMLInputElement).checked ?? null, dpr: devicePixelRatio };
       }
@@ -126,7 +154,7 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
       case 'PLAY_SELECT': {
         const { el, info } = await waitFor(msg.locator, msg.fallbacks, msg.timeoutMs);
         if (!(el instanceof HTMLSelectElement)) return { ok: false, info: info || 'not a dropdown' };
-        center(el);
+        await center(el);
         outline(el);
         const opt = [...el.options].find((o) => o.label === msg.label || o.text.trim() === msg.label);
         if (!opt) return { ok: false, info: `option "${msg.label}" not found` };
@@ -153,7 +181,7 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
         while (Date.now() < end) {
           const el = msg.kind === 'field' ? rules.findField(document, msg.name) : rules.findTarget(document, msg.name, msg.within);
           if (el) {
-            const c = center(el);
+            const c = await center(el);
             outline(el);
             if (msg.kind === 'field') {
               (el as HTMLInputElement).focus();
@@ -170,6 +198,8 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
         let r: rules.RuleResult = { ok: false, message: '' };
         while (Date.now() < end) {
           r = runRule(msg.rule, msg.args);
+          // blocks such as "Recently Viewed" load when scrolled to
+          if (!r.ok && /^the page should have a "/.test(r.message)) window.scrollBy(0, 900);
           if (r.ok) break;
           await sleep(200);
         }
@@ -182,6 +212,13 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
         }
         window.scrollTo(0, 0);
         return rules.bannerButtons(document, innerWidth);
+      }
+      case 'PLAY_PICK_PRODUCT': {
+        for (let y = 0; y < document.body.scrollHeight; y += 800) {
+          window.scrollTo(0, y);
+          await sleep(120);
+        }
+        return rules.pickProduct(document, msg.within, msg.done);
       }
       case 'PLAY_BADGE':
         badge.textContent = msg.text;
