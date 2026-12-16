@@ -1,3 +1,4 @@
+import { currentOs, runnerInstaller, terminalName } from '../../shared/os';
 import { useEffect, useState } from 'react';
 import { browsersParam, cleanBrowsers } from '../../core/browsers';
 import { SETUP } from '../../core/failure';
@@ -92,7 +93,7 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
       {runnerMsg && <div className="alert warn">{runnerMsg}</div>}
       {(state === 'missing' || runnerMsg) && (
         <div className="stack">
-          <div className="muted">One-time setup (needs Node.js 20+, no admin rights). {isReleaseBuild() ? <>In the QA Forge folder you unzipped, double-click <b>Install QA Forge Runner</b>, or run this there in PowerShell:</> : <>Open <b>PowerShell</b>, paste this and press Enter:</>}</div>
+          <div className="muted">One-time setup (needs Node.js 20+, no admin rights). {isReleaseBuild() ? (runnerInstaller(currentOs()) ? <>In the QA Forge folder you unzipped, double-click <b>{runnerInstaller(currentOs())}</b>, or run this there in {terminalName(currentOs())}:</> : <>Open {terminalName(currentOs())} in the QA Forge folder you unzipped and run:</>) : <>Open <b>{terminalName(currentOs())}</b>, paste this and press Enter:</>}</div>
           <pre className="json" style={{ whiteSpace: 'pre-wrap' }} aria-label="Runner install command">{env.installCmd}</pre>
           <button className="btn sm" onClick={() => void navigator.clipboard.writeText(env.installCmd).then(() => setCopied(true))}>{copied ? '✓ Copied' : '📋 Copy command'}</button>
           <div className="muted">It should print "QA Forge Runner installed". Then press <b>Connect</b> again (no reload needed).</div>

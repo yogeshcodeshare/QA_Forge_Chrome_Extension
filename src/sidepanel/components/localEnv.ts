@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+import { currentOs, runnerInstallCommand } from '../../shared/os';
 import type { ProjectCheck } from '../../core/local';
 import { storage } from '../../shared/storage';
 import { runner } from '../screens/LocalRun';
 
 /** The runner version this build of the extension expects (runner/host.mjs VERSION). */
-export const RUNNER_VERSION = '0.14.4';
+export const RUNNER_VERSION = '0.14.5';
 
 export interface Hello {
   version: string;
@@ -39,8 +40,7 @@ export const isReleaseBuild = (): boolean => typeof __QF_EXT_DIR__ !== 'string' 
 
 /** The exact command to (re)register the runner for THIS copy of the extension. */
 export function installCommand(): string {
-  if (isReleaseBuild()) return `node runner\\install.mjs ${chrome.runtime.id}`;
-  return `cd "${__QF_EXT_DIR__.replace(/\//g, '\\')}"; node runner/install.mjs ${chrome.runtime.id}`;
+  return runnerInstallCommand(currentOs(), isReleaseBuild() ? '' : __QF_EXT_DIR__, chrome.runtime.id);
 }
 
 /**

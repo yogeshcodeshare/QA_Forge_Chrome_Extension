@@ -61,6 +61,11 @@ export const db = {
   putShot: (s: Shot) => tx<IDBValidKey>('shots', 'readwrite', (st) => st.put(s)),
   getShot: (id: string) => tx<Shot | undefined>('shots', 'readonly', (s) => s.get(id)),
   deleteShot: (id: string) => tx('shots', 'readwrite', (s) => void s.delete(id)),
+  /** Every screenshot of one draft / run (index draftId). */
+  async deleteShotsOf(draftId: string): Promise<void> {
+    const keys = await tx<IDBValidKey[]>('shots', 'readonly', (s) => s.index('draftId').getAllKeys(draftId));
+    if (keys.length) await tx('shots', 'readwrite', (s) => void keys.forEach((k) => s.delete(k)));
+  },
 
   putRun: (r: RunRecord) => tx<IDBValidKey>('runs', 'readwrite', (s) => s.put(r)),
   getRun: (id: string) => tx<RunRecord | undefined>('runs', 'readonly', (s) => s.get(id)),
@@ -68,9 +73,15 @@ export const db = {
   async listRuns(projectId: string): Promise<RunRecord[]> {
     const all = (await tx<RunRecord[]>('runs', 'readonly', (s) => s.index('projectId').getAll(projectId))).sort((a, b) => b.startedAt - a.startedAt);
     const old = all.slice(50);
-    if (old.length) await tx('runs', 'readwrite', (s) => void old.forEach((r) => s.delete(r.id)));
+    if (old.length) {
+      await tx('runs', 'readwrite', (s) => void old.forEach((r) => s.delete(r.id)));
+      for (const r of old) await db.deleteShotsOf(`run:${r.id}`).catch(() => undefined); // Phase 3.1: their pictures too
+    }
     return all.slice(0, 50);
   },
-  deleteRun: (id: string) => tx('runs', 'readwrite', (s) => void s.delete(id)),
+  async deleteRun(id: string): Promise<void> {
+    await tx('runs', 'readwrite', (s) => void s.delete(id));
+    await db.deleteShotsOf(`run:${id}`).catch(() => undefined);
+  },
   allRuns: () => tx<RunRecord[]>('runs', 'readonly', (s) => s.getAll()),
 };

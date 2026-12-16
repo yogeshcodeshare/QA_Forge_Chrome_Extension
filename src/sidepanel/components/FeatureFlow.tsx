@@ -182,7 +182,7 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
   const app = useApp();
   const [feedback, setFeedback] = useState('');
   const [saveDoc, setSaveDoc] = useState(cfg.saveFeatureDocs);
-  const [result, setResult] = useState<{ ids: string[]; commitSha: string; prUrl?: string } | null>(null);
+  const [result, setResult] = useState<{ ids: string[]; commitSha: string; prUrl?: string; rulesPrUrl?: string } | null>(null);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
   const [localErr, setLocalErr] = useState<string | null>(null);
@@ -263,6 +263,7 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
           if (u) shots[s.screenshotId] = u;
         }
         const { buildStepDocPdf } = await import('../../core/pdf');
+        await (await import('../../core/pdfFonts')).loadPdfFonts([draft.feature, draft.page, app.active.name, JSON.stringify(draft.steps)]);
         const pdf = buildStepDocPdf({ draft, title: `${draft.feature} (${draft.page} page)`, projectName: app.active.name, shots, author: app.user?.login });
         pdfBase64 = pdf.output('datauristring').replace(/^data:[^,]+,/, '');
       }
@@ -362,6 +363,12 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
             <button className="btn primary block" style={{ marginTop: 8 }} onClick={() => app.runCases({ name: `${draft.feature}: ${result.ids.length} new cases`, ids: result.ids })}>▶ Run these {result.ids.length} test cases now</button>
           )}
           {result.prUrl && <div className="muted">Merge the pull request first, then run them from Library → ▶ Run.</div>}
+          {result.rulesPrUrl && (
+            <div className="muted">
+              Your project's rules library was edited, so QA Forge didn't overwrite it. The new version is in{' '}
+              <a href={result.rulesPrUrl} target="_blank" rel="noreferrer">its own pull request</a>: compare and merge it.
+            </div>
+          )}
         </div>
       )}
 

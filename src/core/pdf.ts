@@ -1,6 +1,7 @@
 import { signedInDraft } from './login';
 import { redact } from './redact';
 import { jsPDF } from 'jspdf';
+import { ascii, pdfText } from './pdfFonts';
 import { overviewOf, stepTexts } from './narration';
 import { describeStep, type Draft } from './steps';
 
@@ -23,6 +24,7 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
   const { title, projectName, shots } = input;
   const draft = signedInDraft(input.draft).draft;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const T = pdfText(doc); // Phase 3.2: every language when the fonts are loaded (loadPdfFonts)
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const M = 40;
@@ -36,10 +38,11 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
     }
   };
   const text = (s: string, size: number, opts: { bold?: boolean; color?: [number, number, number]; indent?: number } = {}): void => {
-    doc.setFont('helvetica', opts.bold ? 'bold' : 'normal');
+    const t = redact(s);
+    T.font(t, opts.bold);
     doc.setFontSize(size);
     doc.setTextColor(...(opts.color ?? [29, 36, 48]));
-    const lines = doc.splitTextToSize(ascii(redact(s)), W - 2 * M - (opts.indent ?? 0)) as string[];
+    const lines = doc.splitTextToSize(T.clean(t), W - 2 * M - (opts.indent ?? 0)) as string[];
     for (const line of lines) {
       ensure(size * 1.35);
       doc.text(line, M + (opts.indent ?? 0), y + size);
@@ -118,22 +121,13 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
   const pages = doc.getNumberOfPages();
   for (let i = 1; i <= pages; i++) {
     doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
+    const foot = `QA Forge · ${projectName} · page ${i}/${pages}`;
+    T.font(foot);
     doc.setFontSize(8);
     doc.setTextColor(107, 117, 132);
-    doc.text(`QA Forge · ${ascii(projectName)} · page ${i}/${pages}`, W / 2, H - 18, { align: 'center' });
+    doc.text(T.clean(foot), W / 2, H - 18, { align: 'center' });
   }
   return doc;
 }
 
-/** The built-in PDF fonts are Latin-1 only: replace characters they can't draw. */
-export function ascii(s: string): string {
-  return s
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/[–—]/g, '-')
-    .replace(/…/g, '...')
-    .replace(/→/g, '->')
-    .replace(/[•·]/g, (c) => (c === '·' ? '\xB7' : '-'))
-    .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?');
-}
+export { ascii };

@@ -1,3 +1,4 @@
+import { agentInstallCommand, currentOs, runnerInstaller, terminalName } from '../../shared/os';
 import { useEffect, useState } from 'react';
 import { Bot, Check, ChevronDown, CircleCheck, Circle, Cpu, FolderGit2, GitBranch, Globe, Server, ShieldCheck, Sparkles, Video, type LucideIcon } from 'lucide-react';
 import { AGENT_NAMES, capabilities, chosenAgent, type SetupStep, type StepId } from '../../core/setup';
@@ -17,6 +18,7 @@ export function SetupScreen() {
   const app = useApp();
   const p = app.active!;
   const { facts, steps, missing, checking, env, refresh } = useSetupFacts();
+  const os = currentOs();
   const [open, setOpen] = useState<StepId | null>(null);
   const [copied, setCopied] = useState(false);
   const [siteErr, setSiteErr] = useState('');
@@ -41,8 +43,9 @@ export function SetupScreen() {
   async function allowSites(): Promise<void> {
     setSiteErr('');
     const origin = originPattern(p.baseUrl);
-    // One Chrome prompt for both: the project's site (recording) and all sites (screenshots).
-    const ok = await chrome.permissions.request({ origins: [...(origin ? [origin] : []), '<all_urls>'] }).catch(() => false);
+    // Phase 3.3: only the project's own website here. Access to all sites (Chrome needs it for screenshots)
+    // is asked when a recording starts, with the reason, and recording works without it.
+    const ok = origin ? await chrome.permissions.request({ origins: [origin] }).catch(() => false) : false;
     if (!ok) setSiteErr('Chrome did not allow it. Press the button again and choose "Allow".');
   }
 
@@ -63,9 +66,9 @@ export function SetupScreen() {
             {(env.state !== 'ok' || env.runnerMsg) && (
               <>
                 {isReleaseBuild() ? (
-                  <div>Open the <b>QA Forge folder</b> you unzipped (the one you loaded in Chrome) and double-click <b>Install QA Forge Runner</b>. Or, in PowerShell inside that folder, run (one time, no admin rights, needs Node.js 20+):</div>
+                  <div>Open the <b>QA Forge folder</b> you unzipped (the one you loaded in Chrome){runnerInstaller(os) ? <> and double-click <b>{runnerInstaller(os)}</b>. Or, in {terminalName(os)} inside that folder, run</> : <>, open {terminalName(os)} there and run</>} (one time, no admin rights, needs Node.js 20+):</div>
                 ) : (
-                  <div>Open <b>PowerShell</b>, paste this, press Enter (one time, no admin rights, needs Node.js 20+):</div>
+                  <div>Open <b>{terminalName(os)}</b>, paste this, press Enter (one time, no admin rights, needs Node.js 20+):</div>
                 )}
                 <pre className="json" style={{ whiteSpace: 'pre-wrap' }} aria-label="Runner install command">{env.installCmd}</pre>
                 <div className="row">
@@ -116,8 +119,8 @@ export function SetupScreen() {
       case 'site':
         return (
           <div className="stack">
-            <div className="muted">Chrome asks once. QA Forge only reads pages while you record or replay; screenshots are kept in this browser.</div>
-            <button className="btn primary" onClick={() => void allowSites()}>Allow website access</button>
+            <div className="muted">Chrome asks for this project's website only. QA Forge only reads pages while you record or replay. For screenshots, Chrome also asks for access to all sites when you start recording: you can say no and still record.</div>
+            <button className="btn primary" onClick={() => void allowSites()}>Allow access to this website</button>
             {siteErr && <div className="alert warn">{siteErr}</div>}
           </div>
         );
@@ -143,8 +146,8 @@ export function SetupScreen() {
                       <button role="radio" aria-checked={on} className={`btn sm ${on ? 'primary' : ''}`} disabled={on} onClick={() => void pickAgent(a.id)}>{on ? '✓ In use' : `Use ${AGENT_NAMES[a.id]}`}</button>
                     ) : (
                       <div className="stack" style={{ gap: 4 }}>
-                        <code className="cmd">{a.install}</code>
-                        <small className="muted">Run it in PowerShell, then <b>{a.signIn}</b> once to sign in, then press ↻ Re-check. <a href={a.docs} target="_blank" rel="noreferrer">Guide</a></small>
+                        <code className="cmd">{agentInstallCommand(a.id, os)}</code>
+                        <small className="muted">Run it in {terminalName(os)}, then <b>{a.signIn}</b> once to sign in, then press ↻ Re-check. <a href={a.docs} target="_blank" rel="noreferrer">Guide</a></small>
                       </div>
                     )}
                   </div>
@@ -234,7 +237,7 @@ export function SetupCard() {
 
 const ICONS: Record<StepId, LucideIcon> = { github: GitBranch, sites: Globe, runner: Server, folder: FolderGit2, tools: Video, site: ShieldCheck, ai: Sparkles, agent: Bot };
 
-const AGENTS: { id: AgentCli; logo: JSX.Element; plan: string; install: string; signIn: string; docs: string }[] = [
-  { id: 'claude', logo: <Cpu size={18} />, plan: 'Your Claude plan (Pro / Max)', install: 'irm https://claude.ai/install.ps1 | iex', signIn: 'claude', docs: 'https://docs.claude.com/en/docs/claude-code/setup' },
-  { id: 'codex', logo: <Bot size={18} />, plan: 'Your ChatGPT plan (Plus / Pro)', install: 'npm i -g @openai/codex', signIn: 'codex login', docs: 'https://developers.openai.com/codex/cli' },
+const AGENTS: { id: AgentCli; logo: JSX.Element; plan: string; signIn: string; docs: string }[] = [
+  { id: 'claude', logo: <Cpu size={18} />, plan: 'Your Claude plan (Pro / Max)', signIn: 'claude', docs: 'https://docs.claude.com/en/docs/claude-code/setup' },
+  { id: 'codex', logo: <Bot size={18} />, plan: 'Your ChatGPT plan (Plus / Pro)', signIn: 'codex login', docs: 'https://developers.openai.com/codex/cli' },
 ];

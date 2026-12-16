@@ -133,6 +133,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
     try {
       const shots = await loadShots();
       const { buildStepDocPdf } = await import('../../core/pdf'); // jsPDF loads only when needed
+      await (await import('../../core/pdfFonts')).loadPdfFonts([title, app.active?.name ?? '', JSON.stringify(draft.steps)]); // Phase 3.2: any language
       const pdf = buildStepDocPdf({ draft, title, projectName: app.active?.name ?? '', shots, author: app.user?.login });
       pdf.save(`${fileSafe(title || 'recording')}.pdf`);
     } finally {

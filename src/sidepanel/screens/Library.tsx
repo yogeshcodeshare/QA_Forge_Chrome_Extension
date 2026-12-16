@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { editChanges, PRIORITIES as CASE_PRIORITIES, retireChanges, SUITES, type CaseChange } from '../../core/caseEdit';
 import { renameChanges, renamePlan } from '../../core/renameIds';
 import { ImportChecklist } from './ImportChecklist';
 import { SortPlanned } from './SortPlanned';
@@ -47,7 +48,7 @@ export function LibraryScreen() {
   if (sorting) return <SortPlanned onBack={() => setSorting(false)} />;
   if (open)
     return (
-      <CaseDetail tc={open} onBack={() => setOpen(null)} repo={app.active!.id}
+      <CaseDetail tc={app.data?.testCases.find((t) => t.id === open.id) ?? open} onBack={() => setOpen(null)} repo={app.active!.id}
         onAutomate={!app.active!.local && open.automation === 'planned' ? () => { setOpen(null); setStudio({ topic: caseTopic(open) }); } : undefined} />
     );
 
@@ -207,10 +208,104 @@ function SuiteBar({ ids, onDone }: { ids: string[]; onDone: () => void }) {
   );
 }
 
+/** Phase 3.7: edit the case (one commit); the spec's title and tags follow when the spec is its own. */
+function EditCase({ tc, onDone }: { tc: TestCase & { path: string }; onDone: (notes: string[]) => void }) {
+  const app = useApp();
+  const [title, setTitle] = useState(tc.title);
+  const [priority, setPriority] = useState(tc.priority);
+  const [suites, setSuites] = useState(tc.suites);
+  const [steps, setSteps] = useState(tc.steps.join('\n'));
+  const [expected, setExpected] = useState(tc.expected);
+  const [notes, setNotes] = useState(tc.notes ?? '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  async function save(): Promise<void> {
+    setBusy(true);
+    setErr('');
+    try {
+      const c = await editChanges(app.gh!, app.active!, tc, { title, priority, suites, steps: steps.split('\n'), expected: expected.trim(), notes: notes.trim() || undefined });
+      await app.gh!.commitFiles(app.active!.owner, app.active!.repo, app.active!.defaultBranch, c.changes, c.message);
+      await app.refresh();
+      onDone(c.notes);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="stack card" aria-label="Edit test case">
+      <label>Title<input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label>Priority
+        <select value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>{CASE_PRIORITIES.map((x) => <option key={x}>{x}</option>)}</select>
+      </label>
+      <div className="row" role="group" aria-label="Suites">
+        {SUITES.map((s) => (
+          <label key={s} className="row" style={{ gap: 4 }}>
+            <input type="checkbox" checked={suites.includes(s)} onChange={(e) => setSuites(e.target.checked ? SUITES.filter((x) => x === s || suites.includes(x)) : suites.filter((x) => x !== s))} />
+            {s}
+          </label>
+        ))}
+      </div>
+      <label>Steps (one per line)<textarea rows={Math.min(10, Math.max(3, steps.split('\n').length))} value={steps} onChange={(e) => setSteps(e.target.value)} /></label>
+      <label>Expected<textarea rows={2} value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+      <label>Notes<textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+      <button className="btn primary" disabled={busy} onClick={() => void save()}>{busy ? <span className="spin" /> : 'Save to GitHub'}</button>
+      <div className="muted">One commit on {app.active!.defaultBranch}.</div>
+    </section>
+  );
+}
+
 function CaseDetail({ tc, onBack, repo, onAutomate }: { tc: TestCase; onBack: () => void; repo: string; onAutomate?: () => void }) {
+  const app = useApp();
+  const [mode, setMode] = useState<'view' | 'edit' | 'retire'>('view');
+  const [done, setDone] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const canChange = !!tc.path && !!app.gh && !app.active?.local;
+  async function retire(): Promise<void> {
+    setBusy(true);
+    setErr('');
+    try {
+      const c: CaseChange = await retireChanges(app.gh!, app.active!, { id: tc.id, title: tc.title, spec: tc.spec, path: tc.path! });
+      await app.gh!.commitFiles(app.active!.owner, app.active!.repo, app.active!.defaultBranch, c.changes, c.message);
+      await app.refresh();
+      setDone([`${tc.id} was retired.`, ...c.notes]);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (done && mode === 'retire')
+    return (
+      <div className="stack">
+        <button className="linkbtn" onClick={onBack}>← Back to library</button>
+        {done.map((n) => <div key={n} className="alert ok" role="status">{n}</div>)}
+      </div>
+    );
   return (
     <div className="stack">
       <button className="linkbtn" onClick={onBack}>← Back to library</button>
+      {canChange && (
+        <div className="row">
+          <button className="btn sm" aria-pressed={mode === 'edit'} onClick={() => { setMode(mode === 'edit' ? 'view' : 'edit'); setDone(null); }}>✎ Edit</button>
+          <button className="btn sm" aria-pressed={mode === 'retire'} onClick={() => setMode(mode === 'retire' ? 'view' : 'retire')}>🗄 Retire</button>
+        </div>
+      )}
+      {done && mode !== 'retire' && done.map((n) => <div key={n} className="alert info" role="status">{n}</div>)}
+      {mode === 'edit' && canChange && <EditCase tc={tc as TestCase & { path: string }} onDone={(notes) => { setDone(['Saved to GitHub.', ...notes]); setMode('view'); }} />}
+      {mode === 'retire' && canChange && (
+        <div className="alert warn stack" role="group" aria-label="Retire test case">
+          <div>Retire <b>{tc.id}</b>? Its test case file{tc.spec ? ' and its Playwright test' : ''} are deleted and it leaves your suites. GitHub keeps the history (it can be restored from there).</div>
+          {err && <div className="alert bad" role="alert">{err}</div>}
+          <div className="row">
+            <button className="btn danger sm" disabled={busy} onClick={() => void retire()}>{busy ? <span className="spin" /> : `Retire ${tc.id}`}</button>
+            <button className="btn sm" onClick={() => setMode('view')}>Cancel</button>
+          </div>
+        </div>
+      )}
       <h2>{tc.id} · {tc.title}</h2>
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <span className="pill">{tc.page}</span>

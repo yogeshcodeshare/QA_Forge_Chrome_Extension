@@ -4,7 +4,7 @@ import { coverage } from './checklist';
 import { browserLabel, browsersLabel } from './browsers';
 import { explainFailure, shortError } from './failure';
 import { verdictLabel } from './triage';
-import { ascii } from './pdf';
+import { pdfText } from './pdfFonts';
 import type { CaseResult, RunRecord } from './runs';
 import type { TestCase } from './types';
 
@@ -50,6 +50,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   const res = run.results;
   const tcs = new Map((input.testCases ?? []).map((t) => [t.id, t]));
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const T = pdfText(doc); // Phase 3.2: every language when the fonts are loaded (loadPdfFonts)
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const M = 40;
@@ -62,10 +63,11 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     }
   };
   const text = (s: string, size: number, o: { bold?: boolean; color?: RGB; x?: number; width?: number; font?: string } = {}): void => {
-    doc.setFont(o.font ?? 'helvetica', o.bold ? 'bold' : 'normal');
+    if (o.font) doc.setFont(o.font, o.bold ? 'bold' : 'normal');
+    else T.font(s, o.bold);
     doc.setFontSize(size);
     doc.setTextColor(...(o.color ?? INK));
-    for (const line of doc.splitTextToSize(ascii(s), o.width ?? W - 2 * M - (o.x ?? 0)) as string[]) {
+    for (const line of doc.splitTextToSize(o.font ? T.clean(s).replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?') : T.clean(s), o.width ?? W - 2 * M - (o.x ?? 0)) as string[]) {
       ensure(size * 1.35);
       doc.text(line, M + (o.x ?? 0), y + size);
       y += size * 1.35;
@@ -157,9 +159,9 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     doc.setFontSize(9);
     doc.setTextColor(...MUTED);
     doc.text(k, M + 8, y + 10);
-    doc.setFont('helvetica', 'normal');
+    T.font(v);
     doc.setTextColor(...INK);
-    doc.text(ascii(v).slice(0, 110), M + 95, y + 10);
+    doc.text(T.clean(v).slice(0, 110), M + 95, y + 10);
     y += 15;
   }
   y += 14;
@@ -214,7 +216,10 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   const manyBrowsers = new Set(cases.map((c) => c.project)).size > 1;
   for (const c of cases) {
     const tc = tcs.get(c.id);
-    const title = doc.splitTextToSize(ascii(withoutId(c.title) + (manyBrowsers ? ` (${browserLabel(c.project)})` : '')), cols[2] - cols[1] - 8) as string[];
+    const titleText = withoutId(c.title) + (manyBrowsers ? ` (${browserLabel(c.project)})` : '');
+    doc.setFontSize(8.5);
+    T.font(titleText);
+    const title = doc.splitTextToSize(T.clean(titleText), cols[2] - cols[1] - 8) as string[];
     const h = Math.max(16, title.length * 10.5 + 5);
     if (y + h > H - M) {
       doc.addPage();
@@ -225,8 +230,11 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     doc.setFontSize(8.5);
     doc.setTextColor(...INK);
     doc.text(c.id || '-', M + cols[0] + 4, y + 10);
+    T.font(titleText);
     doc.text(title, M + cols[1] + 4, y + 10);
-    doc.text(ascii(tc?.feature ?? '-').slice(0, 16), M + cols[2] + 4, y + 10);
+    T.font(tc?.feature ?? '-');
+    doc.text(T.clean(tc?.feature ?? '-').slice(0, 16), M + cols[2] + 4, y + 10);
+    doc.setFont('helvetica', 'normal');
     doc.text(tc?.priority ?? '-', M + cols[3] + 4, y + 10);
     const st = statusOf(c);
     pill(st, M + cols[4] + 2, y + 2, COL[st] ?? MUTED, 7);
@@ -324,10 +332,11 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
     const pages = doc.getNumberOfPages();
     for (let i = 1; i <= pages; i++) {
       doc.setPage(i);
-      doc.setFont('helvetica', 'normal');
+      const foot = `QA Forge · ${projectName} · ${run.suite} · page ${i}/${pages}`;
+      T.font(foot);
       doc.setFontSize(8);
       doc.setTextColor(...MUTED);
-      doc.text(`QA Forge · ${ascii(projectName)} · ${ascii(run.suite)} · page ${i}/${pages}`, W / 2, H - 18, { align: 'center' });
+      doc.text(T.clean(foot), W / 2, H - 18, { align: 'center' });
     }
     return doc;
   }

@@ -75,6 +75,7 @@ function StartRecording() {
   const [tabs, setTabs] = useState<chrome.tabs.Tab[]>([]);
   const [tabId, setTabId] = useState<number | null>(null);
   const [site, setSite] = useState<boolean | null>(null);
+  const [allSites, setAllSites] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -94,6 +95,7 @@ function StartRecording() {
 
   async function refreshTabs(): Promise<void> {
     setSite(await hasSiteAccess(base));
+    setAllSites(await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false));
     // Tabs on the project's site (their URLs are visible once site access is granted).
     const all = await chrome.tabs.query({});
     const mine = all.filter((t) => t.url && t.url.includes(`//${host}`));
@@ -124,7 +126,7 @@ function StartRecording() {
     if (!tabId) return;
     // Chrome only allows screenshots with all-sites access (or activeTab, which is lost on every
     // navigation). Ask first, while this click still counts as a user gesture; recording works without it.
-    const screenshots = await chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false);
+    const screenshots = (await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false)) || (await chrome.permissions.request({ origins: ['<all_urls>'] }).catch(() => false));
     setBusy(true);
     setErr(null);
     app.clearRecError();
@@ -190,6 +192,7 @@ function StartRecording() {
       <button className="btn rec block" disabled={busy || !tabId || site === false} onClick={start}>
         {busy ? <span className="spin" /> : '● Start recording'}
       </button>
+      {!allSites && <div className="muted">Chrome will ask for access to all sites: Chrome only allows screenshots with it. Say no to record without screenshots.</div>}
       {(err ?? app.recError) && <div className="alert bad" role="alert">{err ?? app.recError}</div>}
       <div className="muted">Shortcuts while recording: <b>Alt+C</b> add a check · <b>Esc</b> cancel check.</div>
       <MyRecordings projectId={p.id} />

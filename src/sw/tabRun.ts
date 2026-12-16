@@ -12,6 +12,7 @@ import type { CaseResult, RunRecord } from '../core/runs';
 import type { SpecCase } from '../core/specPlan';
 import type { RuleName } from '../content/player';
 import { db } from '../shared/db';
+import { keepRunShot } from '../shared/runShots';
 import { startNetGuard, stopNetGuard, takeBlocked } from './netWatch';
 import { cdp, keyGuard, mouseClick, pressKey, setPlayerProfile, toPlayer, waitComplete, waitForLoad } from './live';
 
@@ -23,6 +24,8 @@ let stopRequested = false;
 let detached: string | null = null;
 /** The run this worker is doing (Phase 2.8 recovery leaves it alone). */
 let currentRunId: string | null = null;
+/** Screenshot counter of the current run (each one is stored once, the run keeps a reference). */
+let shotNo = 0;
 const DETACHED = 'Not run: the run stopped because Chrome\'s debugging bar (or the test window) was closed.';
 let running = false;
 /** G1: the run's site is production (from the panel's environments). */
@@ -286,7 +289,7 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
     }
     const stopped = takeBlocked();
     if (stopped) r = stopped;
-    steps.push({ title: s.say, ok: !r, shot: await shot(tabId) });
+    steps.push({ title: s.say, ok: !r, shot: await keepRunShot(currentRunId ?? 'run', ++shotNo, await shot(tabId)) });
     if (r) {
       error = `Step ${i + 1} "${s.say}" failed: ${r}`;
       await toPlayer(tabId, { type: 'PLAY_BADGE', text: `✗ ${c.id}: ${r}`, state: 'fail' }).catch(() => undefined);
@@ -331,6 +334,7 @@ async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<
   await chrome.tabGroups.update(group, { title: 'QA Forge', color: 'purple' });
   const cases: CaseResult[] = [];
   detached = null;
+  shotNo = 0;
   // Phase 2.8: closing the "debugging" bar (or the window) is a Stop, not a pile of failures
   const onDetach = (src: chrome.debugger.Debuggee, reason: string): void => {
     if (src.tabId !== tabId) return;

@@ -7,8 +7,8 @@ import { describeStep, type Draft } from '../core/steps';
 import { nextCaseId } from '../core/testcase';
 import type { Project, TestCase } from '../core/types';
 import { redact, type AiState, type ProposedCase } from './feature';
-import { generateSpec, hasCheck, planMarkdown, planPath, RULES_PATH, RULES_VERSION, specPath, type PlanCase } from './plan';
-import RULES_SOURCE from '../rules-runtime/qa-forge-rules.ts?raw';
+import { generateSpec, hasCheck, planMarkdown, planPath, RULES_PATH, specPath, type PlanCase } from './plan';
+import { openRulesPr, rulesAction, RULES_SOURCE } from './rulesUpgrade';
 
 /**
  * Save approved AI test cases for a feature, in ONE commit (or PR):
@@ -74,7 +74,7 @@ export function featureReadme(d: Draft, ai: AiState, cases: { id: string; title:
   return redact(L.join('\n'));
 }
 
-export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSaveInput, mode: 'commit' | 'pr'): Promise<{ ids: string[]; commitSha: string; prUrl?: string; files: string[] }> {
+export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSaveInput, mode: 'commit' | 'pr'): Promise<{ ids: string[]; commitSha: string; prUrl?: string; files: string[]; rulesPrUrl?: string }> {
   const { draft: d, approved } = input;
   const login = !!findLogin(d.steps); // G6: tests start signed in (@auth)
   const ai = d.ai!;
@@ -145,11 +145,12 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
 
   const schema = schemaUpdate(await read(SCHEMA_PATH));
   if (schema) changes.push({ path: SCHEMA_PATH, content: schema });
+  let rules: Awaited<ReturnType<typeof rulesAction>> = 'none';
   if (anySpec) {
     // rules library: add, or upgrade when the repo has an older version (a newer/edited one is left alone)
-    const current = await read(RULES_PATH);
-    const ver = Number(/qa-forge-rules v(\d+)/.exec(current ?? '')?.[1] ?? 0);
-    if (!current || ver < RULES_VERSION) changes.push({ path: RULES_PATH, content: RULES_SOURCE });
+    // Phase 3.4: an edited copy is never overwritten: its upgrade goes to a pull request of its own
+    rules = await rulesAction((await read(RULES_PATH)) ?? undefined);
+    if (rules === 'add' || rules === 'upgrade') changes.push({ path: RULES_PATH, content: RULES_SOURCE });
     if (Object.keys(aiData).length) {
       const raw = await read('test-data/data.json');
       const data = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
@@ -188,9 +189,14 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
 
   const nSpecs = changes.filter((c) => c.path.endsWith('.spec.ts')).length;
   const message = `Add ${cases.length} test case${cases.length > 1 ? 's' : ''} for feature "${d.feature}"${nSpecs ? ` (${nSpecs} automated)` : ''}${input.saveDoc ? ' + feature document' : ''}\n\nProposed by AI from a QA Forge feature recording, approved by the tester.\nPlan: ${pPath} (Playwright planner format). Code: rule-based from the plan.\n${cases.map((c) => `- ${c.id} ${c.title}`).join('\n')}`;
+  const rulesPr = async (): Promise<{ rulesPrUrl?: string }> => {
+    if (rules !== 'pr') return {};
+    const url = await openRulesPr(gh, p, head).catch(() => undefined);
+    return url ? { rulesPrUrl: url } : {};
+  };
   if (mode === 'commit') {
     const commitSha = await gh.commitFiles(p.owner, p.repo, p.defaultBranch, changes, message);
-    return { ids: cases.map((c) => c.id), commitSha, files: changes.map((c) => c.path) };
+    return { ids: cases.map((c) => c.id), commitSha, files: changes.map((c) => c.path), ...(await rulesPr()) };
   }
   const branch = `qa-forge/feature-${slug(d.feature)}-${Date.now().toString(36)}`;
   await gh.createBranch(p.owner, p.repo, branch, head);
@@ -201,5 +207,5 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
     base: p.defaultBranch,
     body: `${message}\n\n${input.saveDoc ? `Feature document: \`${readmePath}\`` : 'Feature document not saved (tester choice).'}`,
   });
-  return { ids: cases.map((c) => c.id), commitSha, prUrl: pr.html_url, files: changes.map((c) => c.path) };
+  return { ids: cases.map((c) => c.id), commitSha, prUrl: pr.html_url, files: changes.map((c) => c.path), ...(await rulesPr()) };
 }

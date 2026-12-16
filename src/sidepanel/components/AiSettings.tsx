@@ -1,3 +1,4 @@
+import { currentOs, terminalName } from '../../shared/os';
 import { useEffect, useState } from 'react';
 import { callAi, PROVIDERS, type ProviderId } from '../../ai/providers';
 import { storage } from '../../shared/storage';
@@ -16,7 +17,7 @@ export function signInFix(cli: 'claude' | 'codex', message: string): string | un
   const m = message.toLowerCase();
   if (/runner|native host|not installed|connectnative|specified native messaging host/.test(m)) return 'Install the QA Forge Runner first (Setup → "QA Forge Runner"), then press Check sign-in again.';
   if (/not found|enoent|is not recognized|no such file/.test(m)) return cli === 'claude' ? 'Claude Code is not installed on this PC. Install it (claude.com/code), sign in, then press Check sign-in again.' : 'Codex is not installed on this PC. Install it (npm i -g @openai/codex), sign in, then press Check sign-in again.';
-  if (/auth|log ?in|sign ?in|expired|time limit|unauthori[sz]ed|401|credential/.test(m)) return cli === 'claude' ? 'Sign in again: open PowerShell, run  claude auth login  and finish in the browser. Then press Check sign-in again.' : 'Sign in again: open PowerShell, run  codex login  and finish in the browser. Then press Check sign-in again.';
+  if (/auth|log ?in|sign ?in|expired|time limit|unauthori[sz]ed|401|credential/.test(m)) return `Sign in again: open ${terminalName(currentOs())}, run  ${cli === 'claude' ? 'claude auth login' : 'codex login'}  and finish in the browser. Then press Check sign-in again.`;
   if (/limit|quota|usage|rate/.test(m)) return 'Your subscription has reached its usage limit for now. QA Forge uses the API key below until it resets.';
   return undefined;
 }
