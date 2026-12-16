@@ -5,13 +5,30 @@
  * Every check returns { ok, message } so the caller can retry until a timeout, like Playwright's expect.
  */
 
+import { DEFAULT_PROFILE, effectiveProfile, pageKindBy, type SiteProfile } from './siteProfile';
+
 export interface RuleResult {
   ok: boolean;
   message: string;
 }
 
 const norm = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
-const STOP = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'now', 'shop', 'all', 'buy', 'set', 'sets', 'toy', 'toys', 'cart', 'add', 'sale', 'sales', 'offer', 'offers', 'deal', 'deals', 'view', 'more', 'see', 'get', 'lego', 'store', 'official', 'certified', 'ksa', 'desktop', 'mobile', 'banner', 'jpg', 'png', 'webp', 'website', 'main', 'hb']);
+// Filler words only; the site's own name comes from the site profile (brandWords), not from this list.
+const STOP = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'now', 'shop', 'all', 'buy', 'set', 'sets', 'cart', 'add', 'sale', 'sales', 'offer', 'offers', 'deal', 'deals', 'view', 'more', 'see', 'get', 'store', 'official', 'desktop', 'mobile', 'banner', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'website', 'main', 'new']);
+
+/** G3: the project's site profile (set by the player from each message); defaults until then. */
+let P = effectiveProfile(null);
+export function setProfile(p: SiteProfile | null | undefined): void {
+  P = effectiveProfile(p);
+}
+export const profile = (): ReturnType<typeof effectiveProfile> => P;
+const addRe = (): RegExp => {
+  try {
+    return new RegExp(P.addToCart, 'i');
+  } catch {
+    return new RegExp(DEFAULT_PROFILE.addToCart, 'i');
+  }
+};
 
 export function words(s: string): string[] {
   return [...new Set(norm(s).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[®™©]/g, '').split(/[^a-z0-9؀-ۿ]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)))];
@@ -91,13 +108,7 @@ export function findField(doc: Document, name: string): Element | null {
 }
 
 export function pageKind(doc: Document, loc: { pathname: string }): 'product' | 'category' | 'search' | 'home' | 'page' {
-  const cls = doc.body.className;
-  const ld = [...doc.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '').join(' ');
-  if (/catalog-product-view|product-page|pdp/.test(cls) || /"@type"\s*:\s*"Product"/.test(ld)) return 'product';
-  if (/catalogsearch|search-results/.test(cls) || /\/search\//.test(loc.pathname)) return 'search';
-  if (/catalog-category-view|category-page|plp/.test(cls)) return 'category';
-  if (/cms-index-index|home-page/.test(cls)) return 'home';
-  return 'page';
+  return pageKindBy(P, doc, loc.pathname);
 }
 
 export const heading = (doc: Document): string => {
@@ -106,20 +117,28 @@ export const heading = (doc: Document): string => {
 };
 
 export const productNames = (doc: Document): string[] =>
-  [...doc.querySelectorAll('main .product-item-link, main .product-item-name a, main li h3 a, main li h2 a')].map(text).filter(Boolean).slice(0, 60);
+  [...(doc.querySelector('main') ?? doc.body).querySelectorAll(P.productCard)].map((c) => c.querySelector(P.productName)).filter((a): a is Element => !!a).map(text).filter(Boolean).slice(0, 60);
 
 const ok = (message = ''): RuleResult => ({ ok: true, message });
 const fail = (message: string): RuleResult => ({ ok: false, message });
 
-export function ruleVisible(doc: Document, t: string): RuleResult {
+const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The text as whole words ("Sale" does not match "Wholesale"), any language, case ignored. */
+export const wordsRe = (t: string): RegExp => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(norm(t))}($|[^\\p{L}\\p{N}])`, 'iu');
+
+export function ruleVisible(doc: Document, t: string, exact = false): RuleResult {
   const n = norm(t).toLowerCase();
+  if (!n) return fail('give the text to look for');
+  const re = wordsRe(t);
   const hit =
     [...doc.querySelectorAll(FIELDS)].some((e) => visible(e) && norm((e as HTMLInputElement).placeholder).toLowerCase() === n) ||
     [...doc.querySelectorAll(CLICKABLE)].some((e) => visible(e) && accName(e).toLowerCase() === n) ||
-    // The page's rendered text (innerText leaves out hidden elements), so text split across elements
-    // ("<b>Bum</b>blebee") still matches, like Playwright's getByText.
-    norm((doc.body as HTMLElement).innerText ?? doc.body.textContent).toLowerCase().includes(n);
-  return hit ? ok() : fail(`"${t}" should be visible`);
+    (exact
+      ? [...doc.body.querySelectorAll('*')].some((e) => visible(e) && norm((e as HTMLElement).innerText).toLowerCase() === n)
+      : // The page's rendered text (innerText leaves out hidden elements), so text split across elements
+        // ("<b>Bum</b>blebee") still matches, like Playwright's getByText; whole words only.
+        re.test(norm((doc.body as HTMLElement).innerText ?? doc.body.textContent)));
+  return hit ? ok() : fail(`"${t}" should be visible${exact ? ' (exactly this text)' : ''}`);
 }
 
 export function ruleHeadingContains(doc: Document, t: string): RuleResult {
@@ -133,8 +152,10 @@ export function rulePageKind(doc: Document, loc: { pathname: string }, kind: str
 }
 
 export function ruleCategoryHasProducts(doc: Document): RuleResult {
-  const btn = [...doc.querySelectorAll('main button, main [role="button"]')].find((b) => visible(b) && /add to (cart|bag)/i.test(accName(b)));
-  return btn ? ok() : fail('listing should show products');
+  const main = doc.querySelector('main') ?? doc.body;
+  const cards = [...main.querySelectorAll(P.productCard)].filter(visible).length;
+  const btn = [...main.querySelectorAll('button, [role="button"], a')].find((b) => visible(b) && addRe().test(accName(b)));
+  return cards || btn ? ok(`${cards} products`) : fail('listing should show products');
 }
 
 export function ruleCategoryContainsProduct(doc: Document, name: string): RuleResult {
@@ -153,8 +174,14 @@ export function ruleProductTitleMatches(doc: Document, loc: { pathname: string }
 
 export function ruleProductBuyable(doc: Document): RuleResult {
   const main = doc.querySelector('main') ?? doc.body;
-  const price = /(SAR|USD|\$|€|£|₹)\s?\d/.test(text(main));
-  const add = [...main.querySelectorAll('button,[role="button"]')].some((b) => visible(b) && /add to (cart|bag)/i.test(accName(b)));
+  let priceRe: RegExp;
+  try {
+    priceRe = new RegExp(P.price);
+  } catch {
+    priceRe = new RegExp(DEFAULT_PROFILE.price);
+  }
+  const price = priceRe.test(text(main));
+  const add = [...main.querySelectorAll('button,[role="button"]')].some((b) => visible(b) && addRe().test(accName(b)));
   return price && add ? ok() : fail(!price ? 'product should show a price' : 'product should be buyable');
 }
 
@@ -170,10 +197,19 @@ export function ruleLandingMatches(doc: Document, loc: { pathname: string; href:
   const kind = pageKind(doc, loc);
   const h = heading(doc);
   const title = norm(doc.title);
-  const landing = words(`${h} ${title} ${decodeURIComponent(loc.pathname).replace(/[-/]/g, ' ')}`);
+  // The heading and the path only (the page title carries the site name); 4+ letters, not the site's own name.
+  const host = (() => {
+    try {
+      return new URL(loc.href).hostname;
+    } catch {
+      return '';
+    }
+  })();
+  const brand = [...words(host.replace(/^www\./, '').replace(/\.[a-z.]+$/, '').replace(/[.-]/g, ' ')), ...P.brandWords.map((w) => w.toLowerCase())];
+  const landing = words(`${h} ${decodeURIComponent(loc.pathname).replace(/[-_/]/g, ' ')}`).filter((w) => w.length >= 4 && !overlap([w], brand).length);
   const reasons: string[] = [];
   if (!GENERIC.test(b.linkText.trim()) && overlap(words(b.linkText), landing).length) reasons.push(`heading/URL contains the button text "${b.linkText}"`);
-  const bannerWords = words(`${b.bannerText} ${(b.imageFiles ?? []).join(' ')}`);
+  const bannerWords = words(`${b.bannerText} ${(b.imageFiles ?? []).join(' ')}`).filter((w) => w.length >= 4 && !overlap([w], brand).length);
   const shared = overlap(bannerWords, landing);
   if (shared.length) reasons.push(`${kind} page shares "${shared.join(', ')}" with the banner`);
   if (!reasons.length && kind === 'category') {
@@ -237,12 +273,12 @@ export function pickProduct(doc: Document, within: string | undefined, done: str
   if (within) {
     const h = sectionHeadingEl(doc, within);
     if (!h) return { error: `no block with the heading "${within}" on the page` };
-    for (let c: Element | null = h; c; c = c.parentElement) if (c.querySelectorAll(PRODUCT_CARDS).length) { scope = c; break; }
+    for (let c: Element | null = h; c; c = c.parentElement) if (c.querySelectorAll(P.productCard).length) { scope = c; break; }
   }
   const seen = done.map(plainName);
-  for (const c of scope.querySelectorAll(PRODUCT_CARDS)) {
+  for (const c of scope.querySelectorAll(P.productCard)) {
     if (c.closest('header, nav, footer, [class*="minicart"]')) continue;
-    const nameEl = c.querySelector(PRODUCT_NAMES) as HTMLAnchorElement | null;
+    const nameEl = c.querySelector(P.productName) as HTMLAnchorElement | null;
     const real = (a: HTMLAnchorElement | null): boolean => !!a && /^https?:/.test(a.href) && !/#$/.test(a.href);
     const link = real(nameEl) ? nameEl : ([...c.querySelectorAll('a[href]')] as HTMLAnchorElement[]).find(real) ?? null;
     const name = (nameEl?.textContent || nameEl?.title || '').replace(/\s+/g, ' ').trim();
@@ -256,7 +292,7 @@ export function sectionItems(doc: Document, section: string): string[] | null {
   const h = sectionHeadingEl(doc, section);
   if (!h) return null;
   for (let c: Element | null = h.parentElement; c; c = c.parentElement) {
-    const names = [...c.querySelectorAll(PRODUCT_NAMES)].map((a) => (a.textContent || (a as HTMLAnchorElement).title).replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const names = [...c.querySelectorAll(P.productName)].map((a) => (a.textContent || (a as HTMLAnchorElement).title).replace(/\s+/g, ' ').trim()).filter(Boolean);
     if (names.length) return names;
   }
   return [];
@@ -273,7 +309,78 @@ export function ruleSectionShows(doc: Document, section: string, want: string[])
 export function ruleSectionNoDuplicates(doc: Document, section: string): RuleResult {
   const items = sectionItems(doc, section);
   if (!items) return fail(`the page should have a "${section}" block`);
+  if (!items.length) return fail(`"${section}" should list products (it is empty, so "no duplicates" proves nothing)`);
   const p = items.map(plainName);
   const twice = [...new Set(p.filter((n, i) => p.indexOf(n) !== i))];
   return twice.length ? fail(`"${section}" lists these products more than once: ${twice.join(', ')}`) : ok();
+}
+
+// ---------- G4: general checks for any site ----------
+const fieldByName = (doc: Document, name: string): HTMLElement | undefined => {
+  const n = norm(name).toLowerCase();
+  const byLabel = [...doc.querySelectorAll('label')].find((l) => norm(l.textContent).toLowerCase() === n);
+  const viaFor = byLabel?.htmlFor ? doc.getElementById(byLabel.htmlFor) : byLabel?.querySelector('input,select,textarea');
+  if (viaFor) return viaFor as HTMLElement;
+  return [...doc.querySelectorAll<HTMLElement>('input,select,textarea,[role="combobox"],[role="checkbox"],[role="switch"]')].find(
+    (e) => norm((e as HTMLInputElement).placeholder).toLowerCase() === n || norm(e.getAttribute('aria-label')).toLowerCase() === n || norm((e as HTMLInputElement).name).toLowerCase() === n,
+  );
+};
+export function ruleTitleContains(doc: Document, t: string): RuleResult {
+  if (!norm(t)) return fail('give the text');
+  return doc.title.toLowerCase().includes(norm(t).toLowerCase()) ? ok() : fail(`the page title should contain "${t}", it is "${doc.title}"`);
+}
+export function ruleTextIn(doc: Document, region: string, t: string): RuleResult {
+  const r = norm(region).toLowerCase();
+  const heads = [...doc.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"],legend,[aria-label]')].filter((h) => (norm(h.getAttribute('aria-label')) || norm(h.textContent)).toLowerCase().includes(r));
+  if (!heads.length) return fail(`no block named "${region}" on the page`);
+  const re = wordsRe(t);
+  for (const h of heads) {
+    for (let c: Element | null = h.hasAttribute('aria-label') && !/^H\d$/.test(h.tagName) ? h : h.parentElement; c && c !== doc.body; c = c.parentElement) {
+      if (re.test(norm((c as HTMLElement).innerText ?? c.textContent))) return ok();
+      if ((c.textContent ?? '').length > 4000) break;
+    }
+  }
+  return fail(`"${region}" should contain "${t}"`);
+}
+export function ruleCountAtLeast(doc: Document, t: string, n: number): RuleResult {
+  const re = wordsRe(t);
+  const count = [...doc.body.querySelectorAll('*')].filter((e) => visible(e) && (accName(e) ? re.test(accName(e)) && e.matches(CLICKABLE) : false) || (e.children.length === 0 && visible(e) && re.test(norm(e.textContent)))).length;
+  return count >= n ? ok(`${count} found`) : fail(`at least ${n} "${t}" expected, ${count} found`);
+}
+export function ruleWaitGone(doc: Document, t: string): RuleResult {
+  const re = wordsRe(t);
+  const still = [...doc.body.querySelectorAll('*')].some((e) => e.children.length === 0 && visible(e) && re.test(norm(e.textContent)));
+  return still ? fail(`"${t}" should disappear`) : ok();
+}
+export function ruleFieldError(doc: Document, name: string, t = ''): RuleResult {
+  const f = fieldByName(doc, name) as HTMLInputElement | undefined;
+  if (!f) return fail(`no field named "${name}"`);
+  const want = norm(t).toLowerCase();
+  const desc = `${f.validationMessage ?? ''} ${doc.getElementById(f.getAttribute('aria-describedby') ?? '')?.textContent ?? ''}`.toLowerCase();
+  if (f.getAttribute('aria-invalid') === 'true' || (typeof f.checkValidity === 'function' && !f.checkValidity())) if (!want || desc.includes(want) || !desc.trim()) return ok();
+  const err = f.closest('.field, .form-group, label, div')?.querySelector('[role="alert"], .error, [class*="error"], .invalid-feedback, .mage-error');
+  return err && (!want || norm(err.textContent).toLowerCase().includes(want)) ? ok() : fail(`"${name}" should show an error${t ? ` "${t}"` : ''}`);
+}
+export function ruleTableHas(doc: Document, cells: string[]): RuleResult {
+  const res = cells.map(wordsRe);
+  const row = [...doc.querySelectorAll('tr, [role="row"]')].find((r) => visible(r) && res.every((re) => re.test(norm(r.textContent))));
+  return row ? ok() : fail(`a table row should contain ${cells.map((c) => `"${c}"`).join(', ')}`);
+}
+/** select / check in the page itself (no mouse needed). */
+export function actSelect(doc: Document, name: string, option: string): RuleResult {
+  const f = fieldByName(doc, name);
+  if (!(f instanceof HTMLSelectElement)) return fail(f ? `"${name}" is not a plain dropdown: run this test with the runner or in GitHub` : `no field named "${name}"`);
+  const o = [...f.options].find((x) => norm(x.text).toLowerCase() === norm(option).toLowerCase() || x.value === option);
+  if (!o) return fail(`"${name}" has no option "${option}"`);
+  f.value = o.value;
+  f.dispatchEvent(new Event('input', { bubbles: true }));
+  f.dispatchEvent(new Event('change', { bubbles: true }));
+  return ok();
+}
+export function actCheck(doc: Document, name: string, on: boolean): RuleResult {
+  const f = fieldByName(doc, name) as HTMLInputElement | undefined;
+  if (!f) return fail(`no field named "${name}"`);
+  const checked = (): boolean => (f.type === 'checkbox' || f.type === 'radio' ? f.checked : f.getAttribute('aria-checked') === 'true');
+  if (checked() !== on) f.click();
+  return checked() === on ? ok() : fail(`"${name}" could not be ${on ? 'ticked' : 'unticked'}`);
 }

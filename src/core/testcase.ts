@@ -101,7 +101,8 @@ export function draftToTestCase(d: Draft, meta: CaseInput, id = nextCaseId(meta.
     feature: slug(meta.feature),
     priority: meta.priority,
     suites: meta.suites,
-    automation: hasManual ? 'manual' : 'automated',
+    // G2: no check = it can never fail: "planned" until a check is recorded
+    automation: hasManual ? 'manual' : d.steps.some((s) => s.type === 'assert') ? 'automated' : 'planned',
     ...(login ? { login: true } : {}),
     ...(risk ? { risk, riskBy: meta.risk ? 'tester' : 'rules' } : {}),
     ...(meta.preconditions.length ? { preconditions: meta.preconditions } : {}),

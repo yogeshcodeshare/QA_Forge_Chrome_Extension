@@ -90,6 +90,8 @@ export interface Totals {
   failed: number;
   flaky: number;
   skipped: number;
+  /** G7: of the "passed", how many are known bugs still failing as expected (not a real pass). */
+  knownBug?: number;
 }
 
 // ---------- consent: what will run, where ----------
@@ -328,7 +330,7 @@ export function parseResults(
   report.suites.forEach(walk);
 
   const count = (st: CaseResult['status']): number => cases.filter((c) => c.status === st).length;
-  return { totals: { total: cases.length, passed: count('passed'), failed: count('failed'), flaky: count('flaky'), skipped: count('skipped') }, cases };
+  return { totals: { total: cases.length, passed: count('passed'), failed: count('failed'), flaky: count('flaky'), skipped: count('skipped'), knownBug: cases.filter((c) => c.knownBug && c.status === 'passed').length }, cases };
 }
 
 function b64(u8: Uint8Array): string {

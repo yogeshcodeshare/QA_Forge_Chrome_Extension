@@ -15,7 +15,7 @@ describe('parseArtifact (real artifact from a LEGO smoke run on GitHub Actions)'
   const r = parseArtifact(zip);
 
   it('reads totals and cases', () => {
-    expect(r.totals).toEqual({ total: 2, passed: 2, failed: 0, flaky: 0, skipped: 0 });
+    expect(r.totals).toEqual({ total: 2, passed: 2, failed: 0, flaky: 0, skipped: 0, knownBug: 0 });
     expect(r.cases.map((c) => c.id).sort()).toEqual(['TC-HOME-001', 'TC-SEARCH-001']);
     expect(r.cases.every((c) => c.durationMs > 0 && c.project === 'chromium')).toBe(true);
   });

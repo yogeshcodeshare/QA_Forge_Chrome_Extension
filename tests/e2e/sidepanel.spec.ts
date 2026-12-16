@@ -527,7 +527,7 @@ test('Trends (G10): pass rate per run, failing now, flaky and slowest tests, fil
   await expect(panel.getByRole('heading', { name: 'Trends' })).toBeVisible();
   // All suites, all environments.
   await expect(panel.getByLabel('Summary')).toContainText('Average');
-  await expect(panel.getByRole('img', { name: /^Pass rate per run: 100%, 100%, 67%, 67%, 100%, 0%$/ })).toBeVisible();
+  await expect(panel.getByRole('img', { name: /^Pass rate per run: 100%, 67%, 67%, 67%, 100%, 0%$/ })).toBeVisible();
   await expect(panel.getByLabel('Failing now').getByText('TC-HOME-005 Banner opens its page')).toBeVisible();
   await expect(panel.getByLabel('Failing now')).toContainText('failed in the last 2 runs (passed before)');
   await expect(panel.getByLabel('Flaky tests')).toContainText('TC-SEARCH-001 Search with full product name');

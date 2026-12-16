@@ -4,6 +4,7 @@
  * it finds elements, highlights them, checks assertions and shows the step badge.
  */
 import { evaluateCheck } from '../core/checks';
+import { detectProfile } from '../core/siteProfile';
 import { buildLocators, candidates, resolve } from '../core/locator';
 import * as rules from '../core/rulesDom';
 import type { CheckKind, Locator } from '../core/steps';
@@ -32,15 +33,32 @@ export type PlayerMsg =
   | { type: 'PLAY_CLEAR' }
   /** Replay "fix with AI": the interactive elements on the page, numbered; then adopt the one the AI chose. */
   | { type: 'PLAY_CANDIDATES' }
-  | { type: 'PLAY_ADOPT'; i: number };
+  | { type: 'PLAY_ADOPT'; i: number }
+  | { type: 'PLAY_DETECT_PROFILE' };
 
-export type RuleName = 'visible' | 'headingContains' | 'pageKind' | 'categoryHasProducts' | 'categoryContainsProduct' | 'productTitleMatches' | 'productBuyable' | 'landingMatches' | 'imagesHaveAlt' | 'imagesLoad' | 'sectionShows' | 'sectionNoDuplicates';
+export type RuleName = 'visible' | 'headingContains' | 'pageKind' | 'categoryHasProducts' | 'categoryContainsProduct' | 'productTitleMatches' | 'productBuyable' | 'landingMatches' | 'imagesHaveAlt' | 'imagesLoad' | 'sectionShows' | 'sectionNoDuplicates' | 'titleContains' | 'textIn' | 'countAtLeast' | 'waitGone' | 'fieldError' | 'tableHas' | 'select' | 'check';
 
 function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
   const s = (i: number): string => String(a[i] ?? '');
   switch (rule) {
     case 'visible':
-      return rules.ruleVisible(document, s(0));
+      return rules.ruleVisible(document, s(0), a[1] === true);
+    case 'titleContains':
+      return rules.ruleTitleContains(document, s(0));
+    case 'textIn':
+      return rules.ruleTextIn(document, s(0), s(1));
+    case 'countAtLeast':
+      return rules.ruleCountAtLeast(document, s(0), Number(a[1]) || 1);
+    case 'waitGone':
+      return rules.ruleWaitGone(document, s(0));
+    case 'fieldError':
+      return rules.ruleFieldError(document, s(0), s(1));
+    case 'tableHas':
+      return rules.ruleTableHas(document, (a[0] as string[]) ?? []);
+    case 'select':
+      return rules.actSelect(document, s(0), s(1));
+    case 'check':
+      return rules.actCheck(document, s(0), a[1] !== false);
     case 'headingContains':
       return rules.ruleHeadingContains(document, s(0));
     case 'pageKind':
@@ -225,6 +243,8 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
       }
       case 'PLAY_CANDIDATES':
         return candidates(document);
+      case 'PLAY_DETECT_PROFILE':
+        return detectProfile(document, location.href);
       case 'PLAY_ADOPT': {
         const el = document.querySelector(`[data-qa-forge-cand="${Number(msg.i)}"]`);
         if (!el) return { error: 'that element is gone' };
@@ -245,6 +265,9 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
 
   chrome.runtime.onMessage.addListener((msg: PlayerMsg & { type: string }, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !msg?.type?.startsWith('PLAY_')) return false;
+    // G3: the project's site profile comes with each message (the player is re-injected on every page)
+    const prof = (msg as { profile?: unknown }).profile;
+    if (prof && typeof prof === 'object') rules.setProfile(prof as Parameters<typeof rules.setProfile>[0]);
     handle(msg).then(reply, (e: Error) => reply({ error: e.message }));
     return true;
   });

@@ -33,7 +33,7 @@ export interface TestCase {
   login?: boolean;
   /** G4: automate now / later / keep manual, with the reason (core/automate.ts). */
   triage?: { decision: 'now' | 'later' | 'manual'; reason: string; by: 'rules' | 'ai' };
-  /** G4: the id in the imported checklist (e.g. "LEGO-042"), so re-imports match. */
+  /** G4: the id in the imported checklist (e.g. "CHK-042"), so re-imports match. */
   sourceId?: string;
   /** Repo path the case was read from (added by the loader). */
   path?: string;
@@ -62,6 +62,8 @@ export interface ProjectManifest {
   };
   pages?: string[];
   features?: string[];
+  /** G3: how the checks recognise this site (core/siteProfile.ts). */
+  siteProfile?: import('./siteProfile').SiteProfile;
   createdBy?: string;
   /** G9: named environments (see core/environments.ts). */
   environments?: { name: string; baseUrl: string; production?: boolean; suites?: string[]; note?: string }[];

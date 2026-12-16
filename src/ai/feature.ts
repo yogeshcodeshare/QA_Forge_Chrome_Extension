@@ -1,4 +1,5 @@
 import { describeStep, type Draft } from '../core/steps';
+import { signedInDraft } from '../core/login';
 import { suggestRisk, type Risk } from '../core/risk';
 import type { Priority, SuiteTag } from '../core/types';
 import { checkPlan, PLAN_VOCAB, type PlanStep } from './plan';
@@ -80,9 +81,13 @@ export function redact(s: string): string {
 }
 
 /** The recording as compact text for the AI (steps, transcript, page facts), redacted. */
-export function featureBundle(d: Draft): string {
+export function featureBundle(d0: Draft): string {
+  // G6: a recording that signs in: the sign-in steps (and the typed e-mail / password) never go to the AI;
+  // the tests start signed in with the project's test account (@auth).
+  const { draft: d, login } = signedInDraft(d0);
   const lines: string[] = [];
   lines.push(`FEATURE: ${d.feature} · PAGE: ${d.page} · START URL: ${d.startUrl}`);
+  if (login) lines.push('SIGN-IN: the tester signed in first. Every test starts ALREADY signed in with the project test account: never add sign-in steps, e-mails or passwords to steps, testData or plans.');
   lines.push('', 'STEPS (what the tester did):');
   for (const s of d.steps.filter((x) => x.type !== 'note')) {
     let line = `${s.idx}. ${describeStep(s)}`;
@@ -121,10 +126,19 @@ export function sendPreview(d: Draft, imageCount: number): { text: string; token
 
 // ---------- prompts ----------
 
-const SYSTEM = `You are a senior QA engineer helping a manual tester turn a recorded walkthrough of a web feature into test cases.
-You get: the steps they performed, what they said (transcript), and facts observed on the pages (links and where they go, images, products, headings).
+/** G5: what kind of site this project tests (from its site profile), so prompts fit any site, not only shops. */
+let site: { kind?: string; language?: string } = {};
+export function setSiteContext(p: { kind?: string; language?: string } | undefined): void {
+  site = p ?? {};
+}
+const KIND_WORDS: Record<string, string> = { shop: 'an online shop', saas: 'a web application (SaaS)', forms: 'a forms / portal site', banking: 'a banking or finance site', content: 'a content / news site', other: 'a website' };
+const siteWords = (): string => KIND_WORDS[site.kind ?? ''] ?? 'a website';
+
+const SYSTEM_BASE = `You are a senior QA engineer helping a manual tester turn a recorded walkthrough of a web feature into test cases.
+You get: the steps they performed, what they said (transcript), and facts observed on the pages (links and where they go, images, items, headings, forms).
 Be concrete and specific to THIS site. Never invent pages or elements that aren't in the input; when unsure, ask.
-Answer in English, plain words, no marketing language.`;
+Answer in the language the tester used in the transcript (English when there is no transcript), plain words, no marketing language. Keep element names, texts and paths exactly as they appear on the site (any language).`;
+const systemPrompt = (): string => `${SYSTEM_BASE}\nThe site under test is ${siteWords()}${site.language ? `; its pages are in "${site.language}"` : ''}.`;
 
 function understandPrompt(bundle: string): string {
   return `${bundle}
@@ -133,9 +147,9 @@ TASK: Understand the feature.
 Return JSON: {"summary": "2-3 sentences: what the feature is and how it should behave",
 "rules": [{"id":"R1","text":"a verifiable rule the tester described or clearly implied","quote":"the tester's words it comes from (short)"}],
 "questions": [{"id":"Q1","text":"a question where the intent is unclear or a decision is needed","why":"why it matters for the tests"}]}
-Rules must be checkable (e.g. "After clicking a banner button, the landing page heading contains the button text").
+Rules must be checkable (e.g. "After saving the form, a confirmation with the entered name is shown" or "After clicking a banner button, the landing page heading contains the button text").
 Testers often show a flow without saying what to verify: also add the rules a senior QA would check for what was shown (where each action must land, what must appear or change, what must NOT happen), marked with "quote": "(implied)".
-Where an item they clicked looks like just an example ("any item", a product from a list), write the rule for ANY such item, not that one.
+Where an item they clicked looks like just an example ("any item", a product, record or article from a list), write the rule for ANY such item, not that one.
 Ask questions instead of guessing when the expected result is unclear (at most 5, most important first).`;
 }
 
@@ -145,7 +159,7 @@ function researchPrompt(bundle: string, u: Understanding): string {
 FEATURE SUMMARY: ${u.summary}
 RULES: ${u.rules.map((r) => `${r.id}: ${r.text}`).join(' | ')}
 
-TASK: Search the web for what QA teams commonly verify for this kind of feature on e-commerce sites, and suggest EXTRA checks the tester did not mention (e.g. broken links, images load, accessibility, mobile layout).
+TASK: Search the web for what QA teams commonly verify for this kind of feature on ${siteWords()}, and suggest EXTRA checks the tester did not mention (e.g. validation messages, empty and long inputs, broken links, images load, accessibility, mobile layout).
 Return ONLY JSON: {"checks":[{"id":"C1","title":"short check","why":"why it matters"}]} with at most 8 checks, most valuable first.`;
 }
 
@@ -153,14 +167,14 @@ Return ONLY JSON: {"checks":[{"id":"C1","title":"short check","why":"why it matt
 function planRules(): string {
   return `Use "manual" automation only for things a program cannot verify (e.g. whether a picture matches a campaign).
 For every automated case also give a "plan": the same test as machine steps, using ONLY these actions and exact texts/paths seen in the input.
-Element names in click/fill MUST be names that appear in the STEPS (e.g. combobox "Enter Keyword or Item") or PAGE FACTS links/products; never describe an element in words ("the search icon at the top right").
-Every automated case MUST verify its outcome with check steps after the actions (where it lands, what is shown, counts, blocks such as "Recently Viewed"), including checks the tester did not say but a senior QA would add. A case whose plan has no check is not saved as automated.
+Element names in click/fill/select MUST be names that appear in the STEPS (e.g. combobox "Search" or textbox "Email") or PAGE FACTS links/products; never describe an element in words ("the search icon at the top right").
+Every automated case MUST verify its outcome with check steps after the actions (where it lands, what is shown, field errors, table rows, counts, blocks such as "Recently Viewed"), including checks the tester did not say but a senior QA would add. A case whose plan has no check is not saved as automated.
 Do not depend on today's content: when a clicked item was an example, use run-time steps (openAnyProduct, forEachBannerButton) instead of its name.
 Checks MUST assert the EXPECTED behaviour from the tester's rules and answers, never the current behaviour when the tester says it is wrong. If the site does not behave as expected today, still assert the expected behaviour and set "knownBug" to a short description of the current wrong behaviour.
 Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
 Set "risk" for every case: "payment" if it pays, orders, books or sends money for real (checkout, place order, card, wallet); "destructive" if it creates or changes real data (account, address, review, form sent, delete, subscribe); otherwise "none". These are left out on production.
 ${PLAN_VOCAB}
-Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","risk":"none|payment|destructive","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
+Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"short English slug, e.g. home, login, checkout","feature":"short English slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","risk":"none|payment|destructive","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
 }
 
 function proposePrompt(bundle: string, s: AiState, revise: boolean): string {
@@ -260,18 +274,18 @@ export function checkProposal(raw: unknown, fallback: { page: string; feature: s
 // ---------- stages ----------
 
 export async function understand(cfg: AiConfig, d: Draft, images: string[], fetchImpl?: typeof fetch): Promise<Understanding> {
-  const r = await callAi(cfg, { system: SYSTEM, user: understandPrompt(featureBundle(d)), images, json: true }, fetchImpl);
+  const r = await callAi(cfg, { system: systemPrompt(), user: understandPrompt(featureBundle(d)), images, json: true }, fetchImpl);
   return checkUnderstanding(parseJson(r.text));
 }
 
 export async function research(cfg: AiConfig, d: Draft, u: Understanding, fetchImpl?: typeof fetch): Promise<{ checks: SuggestedCheck[]; sources: { title: string; url: string }[] }> {
   const web = PROVIDERS[cfg.provider].webSearch;
-  const r = await callAi(cfg, { system: SYSTEM, user: researchPrompt(featureBundle(d), u), json: true, webSearch: web }, fetchImpl);
+  const r = await callAi(cfg, { system: systemPrompt(), user: researchPrompt(featureBundle(d), u), json: true, webSearch: web }, fetchImpl);
   return { checks: checkChecks(parseJson(r.text)), sources: (r.sources ?? []).slice(0, 8) };
 }
 
 export async function propose(cfg: AiConfig, d: Draft, s: AiState, images: string[], revise = false, fetchImpl?: typeof fetch): Promise<ProposedCase[]> {
-  const r = await callAi(cfg, { system: SYSTEM, user: proposePrompt(featureBundle(d), s, revise), images: revise ? [] : images, json: true, maxTokens: 12000 }, fetchImpl);
+  const r = await callAi(cfg, { system: systemPrompt(), user: proposePrompt(featureBundle(d), s, revise), images: revise ? [] : images, json: true, maxTokens: 12000 }, fetchImpl);
   return checkProposal(parseJson(r.text), { page: d.page, feature: d.feature }, knownNames(d));
 }
 
@@ -293,6 +307,6 @@ ${info}
 TASK: Write test cases ONLY for points in the extra information that the existing test cases do not cover. If a point is already covered, skip it.
 For points that can't be automated from what was recorded (e.g. typing speed, keyboard navigation without recorded names), use "manual" automation.
 ${planRules()}`;
-  const r = await callAi(cfg, { system: SYSTEM, user, json: true, maxTokens: 12000 }, fetchImpl);
+  const r = await callAi(cfg, { system: systemPrompt(), user, json: true, maxTokens: 12000 }, fetchImpl);
   return checkProposal(parseJson(r.text), { page: d.page, feature: d.feature }, knownNames(d));
 }

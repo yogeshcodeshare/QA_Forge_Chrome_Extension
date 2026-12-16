@@ -1,4 +1,5 @@
 import type { FileChange, GitHubClient } from '../core/github';
+import { findLogin } from '../core/login';
 import { schemaUpdate, SCHEMA_PATH } from '../core/schemaSync';
 import { docOverview } from '../core/narration';
 import { describeStep, type Draft } from '../core/steps';
@@ -74,6 +75,7 @@ export function featureReadme(d: Draft, ai: AiState, cases: { id: string; title:
 
 export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSaveInput, mode: 'commit' | 'pr'): Promise<{ ids: string[]; commitSha: string; prUrl?: string; files: string[] }> {
   const { draft: d, approved } = input;
+  const login = !!findLogin(d.steps); // G6: tests start signed in (@auth)
   const ai = d.ai!;
   const head = await gh.getHeadSha(p.owner, p.repo, p.defaultBranch);
   const tree = await gh.getTree(p.owner, p.repo, head);
@@ -112,6 +114,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       suites: c.suites,
       automation: c.automation === 'manual' ? 'manual' : automated ? 'automated' : 'planned',
       ...(c.risk ? { risk: c.risk, riskBy: c.riskBy ?? 'ai' } : {}),
+      ...(login ? { login: true } : {}),
       ...(spec ? { spec } : {}),
       steps: c.steps,
       ...(Object.keys(c.testData).length ? { testData: c.testData } : {}),
@@ -128,7 +131,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       anySpec = true;
       const usesData = c.plan!.some((x) => x.do === 'fill' && /^\{\{\w+\}\}$/.test(x.value));
       if (usesData && Object.keys(c.testData).length) aiData[id] = c.testData;
-      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData, knownBug: c.knownBug, risk: c.risk && c.risk !== 'none' ? c.risk : null }) });
+      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData, knownBug: c.knownBug, risk: c.risk && c.risk !== 'none' ? c.risk : null, login }) });
     }
   }
 

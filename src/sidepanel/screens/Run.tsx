@@ -1,3 +1,4 @@
+import { passRate } from '../../core/trends';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitHubError } from '../../core/github';
 import { fetchResults, findRun, newLabel, phaseOf, planRun, planSelection, startRun, suiteDefaultsOf, triggerLabel, type CaseResult, type RunPlan, type RunRecord, type Selection } from '../../core/runs';
@@ -216,7 +217,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       const cases = (tabPlan?.runnable ?? []).filter((c) => allowed.has(c.id));
       const tabRec: RunRecord = { ...rec, mode: 'tab', expectedCases: cases.length, tabCases: cases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
       await db.putRun(tabRec);
-      const r = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: target, cases, production: prod }).catch((e: Error) => ({ error: e.message }));
+      const r = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: target, cases, production: prod, profile: d.manifest?.siteProfile }).catch((e: Error) => ({ error: e.message }));
       if (r?.error) {
         setErr(r.error);
         setBusy(false);
@@ -497,7 +498,8 @@ function Results({ r }: { r: RunRecord }) {
   const app = useApp();
   const res = r.results!;
   const t = res.totals;
-  const pct = t.total ? Math.round(((t.passed + t.flaky) / t.total) * 100) : 0;
+  // G7: honest: known bugs and passed-on-retry are not passes; skipped did not run
+  const pct = passRate({ ...t, knownBug: res.cases.filter((c) => c.knownBug && c.status === 'passed').length });
   const firstFail = res.cases.find((c) => c.status === 'failed');
   const [open, setOpen] = useState<string | null>(firstFail ? `${firstFail.title}|${firstFail.project}` : null);
   // G11: more than one browser in this run → each row says which.
@@ -506,7 +508,7 @@ function Results({ r }: { r: RunRecord }) {
   const [cases, setCases] = useState(res.cases);
   const [issues, setIssues] = useState<Map<string, { number: number; url: string }>>(new Map());
   const failedCases = cases.filter((c) => c.status === 'failed');
-  // Known bugs still failing count as passed for the run, but are shown on their own.
+  // Known bugs still failing are shown on their own, not as passes (G7).
   const knownBugs = cases.filter((c) => c.knownBug && c.status === 'passed').length;
   const canFile = !!app.gh && !!app.active && !app.active.local;
   useEffect(() => {
@@ -545,7 +547,7 @@ function Results({ r }: { r: RunRecord }) {
   return (
     <div className="stack">
       <div className="row">
-        <div className="donut" style={{ background: `conic-gradient(var(--ok) 0 ${(t.passed / Math.max(1, t.total)) * 100}%, var(--warn) 0 ${((t.passed + t.flaky) / Math.max(1, t.total)) * 100}%, var(--bad) 0 100%)` }} aria-label={`${pct}% passed`}>
+        <div className="donut" style={{ background: `conic-gradient(var(--ok) 0 ${((t.passed - knownBugs) / Math.max(1, t.total)) * 100}%, var(--warn) 0 ${((t.passed + t.flaky) / Math.max(1, t.total)) * 100}%, var(--bad) 0 ${((t.passed + t.flaky + t.failed) / Math.max(1, t.total)) * 100}%, var(--line, #ccc) 0 100%)` }} aria-label={`${pct}% passed`}>
           <span>{pct}%</span>
         </div>
         <div className="stack grow" style={{ marginTop: 0 }}>
@@ -681,7 +683,7 @@ function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void })
       if (r.mode === 'tab') {
         const tabRec: RunRecord = { ...rec, tabCases: r.tabCases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
         await db.putRun(tabRec);
-        const res = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: r.baseUrl || p.baseUrl, cases: r.tabCases ?? [], production: r.environment === 'production' });
+        const res = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: r.baseUrl || p.baseUrl, cases: r.tabCases ?? [], production: r.environment === 'production', profile: app.data?.manifest?.siteProfile });
         if (res?.error) throw new Error(res.error);
       } else if (local) {
         const path = await storage.getLocalPath(p.id);

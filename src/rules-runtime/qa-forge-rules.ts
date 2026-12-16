@@ -1,13 +1,62 @@
-// qa-forge-rules v4
+// qa-forge-rules v5
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
  * Every check fails with a message that says what was expected and what was found.
  */
+import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+// ---------- site profile (G3) ----------
+// How the checks recognise THIS site: "siteProfile" in qa-forge.project.json (QA Forge → Settings → Site profile).
+// Anything not set uses these defaults (common shop platforms, English wording).
+type PageRule = { url?: string; selector?: string };
+type Profile = {
+  pages: Partial<Record<'product' | 'category' | 'search' | 'home', PageRule>>;
+  productCard: string;
+  productName: string;
+  addToCart: string;
+  price: string;
+  cookieButton?: string;
+  brandWords: string[];
+};
+const DEFAULTS: Profile = {
+  pages: {
+    product: { selector: 'body.catalog-product-view, body.product-page, body.pdp, [itemtype*="schema.org/Product"]' },
+    category: { selector: 'body.catalog-category-view, body.category-page, body.plp' },
+    search: { url: '/search/', selector: 'body.catalogsearch-result-index, body.search-results' },
+    home: { selector: 'body.cms-index-index, body.home-page' },
+  },
+  productCard: '.product-item, li.product, [class*="product-card"], [class*="productCard"], [class*="ProductCard"], [data-product-id], [data-sku], [data-product-sku], article[class*="product"]',
+  productName: '.product-item-link, .product-item-name a, .product-name a, [class*="product-title"] a, [class*="productName"] a, h2 a, h3 a, h4 a, a[title]',
+  addToCart: 'add to (cart|bag|basket)|أضف إلى (السلة|الحقيبة)|ajouter au panier|añadir al carrito|in den warenkorb',
+  price: '(SAR|AED|USD|EUR|GBP|INR|QAR|KWD|BHD|OMR|EGP|\\$|€|£|₹|﷼|ر\\.س)\\s?\\d|\\d[\\d.,]*\\s?(SAR|AED|USD|EUR|GBP|INR|€|£|₹|﷼|ر\\.س)',
+  brandWords: [],
+};
+let loaded: Profile | undefined;
+/** The project's site profile with defaults for what is not set. */
+export function siteProfile(): Profile {
+  if (loaded) return loaded;
+  let sp: Partial<Profile> = {};
+  try {
+    sp = (JSON.parse(readFileSync('qa-forge.project.json', 'utf8')) as { siteProfile?: Partial<Profile> }).siteProfile ?? {};
+  } catch {
+    /* no project file: defaults */
+  }
+  loaded = { ...DEFAULTS, ...sp, pages: { ...DEFAULTS.pages, ...(sp.pages ?? {}) }, brandWords: sp.brandWords ?? [] };
+  return loaded;
+}
+const re = (src: string, fallback: string, flags = 'i'): RegExp => {
+  try {
+    return new RegExp(src, flags);
+  } catch {
+    return new RegExp(fallback, flags);
+  }
+};
+
 const norm = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
-const STOP = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'now', 'shop', 'all', 'buy', 'set', 'sets', 'toy', 'toys', 'cart', 'add', 'sale', 'sales', 'offer', 'offers', 'deal', 'deals', 'view', 'more', 'see', 'get', 'lego', 'store', 'official', 'certified', 'ksa', 'desktop', 'mobile', 'banner', 'jpg', 'png', 'webp', 'website', 'main', 'hb']);
+// Filler words only; the site's own name comes from the site profile (brandWords).
+const STOP = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'now', 'shop', 'all', 'buy', 'set', 'sets', 'cart', 'add', 'sale', 'sales', 'offer', 'offers', 'deal', 'deals', 'view', 'more', 'see', 'get', 'store', 'official', 'desktop', 'mobile', 'banner', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'website', 'main', 'new']);
 /** Meaningful words (3+ letters, not filler), lower-case. "HB-Super-Summer-Sale" → super, summer, sale. */
 export function words(s: string): string[] {
   return [...new Set(norm(s).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[®™©]/g, '').split(/[^a-z0-9؀-ۿ]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)))];
@@ -26,9 +75,26 @@ const GENERIC = /^(shop now|shop|buy now|learn more|discover|explore|see more|vi
 
 // ---------- navigation ----------
 
+/** The site's base path ("/store" for https://x.com/store/): environments that live under a sub-path. */
+export function basePath(): string {
+  try {
+    return new URL(String(test.info().project.use.baseURL ?? '')).pathname.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+/** A site path under the base path ("/cart" → "/store/cart"); full URLs and paths already under it are kept. */
+export function sitePath(path: string): string {
+  if (/^https?:/i.test(path) || path.startsWith('#')) return path;
+  const b = basePath();
+  const p = path.startsWith('/') ? path : `/${path}`;
+  return b && !(p === b || p.startsWith(`${b}/`)) ? `${b}${p}` : p;
+}
+
 export async function open(page: Page, path: string): Promise<void> {
-  await page.goto(path, { waitUntil: 'domcontentloaded' });
-  for (const name of [/accept necessary|reject all|necessary only/i, /^(accept|accept all|agree|got it|ok)$/i]) {
+  await page.goto(sitePath(path), { waitUntil: 'domcontentloaded' });
+  const own = siteProfile().cookieButton;
+  for (const name of [...(own ? [new RegExp(`^\\s*${own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i')] : []), /accept necessary|reject all|necessary only/i, /^(accept|accept all|agree|got it|ok)$/i]) {
     const b = page.getByRole('button', { name }).first();
     if (await b.isVisible().catch(() => false)) await b.click({ timeout: 3000 }).catch(() => undefined);
   }
@@ -91,10 +157,18 @@ export async function press(page: Page, key: string): Promise<void> {
   await page.waitForLoadState('domcontentloaded');
 }
 
-/** Visible on the page as text, a placeholder (e.g. a search box hint), or a button/link/field name. */
-export async function visible(page: Page, text: string): Promise<void> {
+const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The text as whole words ("Sale" does not match "Wholesale"), any language, case ignored. */
+export const wordsRe = (text: string): RegExp => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(norm(text))}($|[^\\p{L}\\p{N}])`, 'iu');
+
+/**
+ * Visible on the page as text, a placeholder (e.g. a search box hint), or a button/link/field name.
+ * The text must appear as whole words; `exact` = an element's whole text is exactly this.
+ */
+export async function visible(page: Page, text: string, opts: { exact?: boolean } = {}): Promise<void> {
+  if (!norm(text)) throw new Error('visible(): give the text to look for');
   const any = page
-    .getByText(text, { exact: false })
+    .getByText(opts.exact ? text : wordsRe(text), { exact: opts.exact })
     .or(page.getByPlaceholder(text))
     .or(page.getByRole('button', { name: text }))
     .or(page.getByRole('link', { name: text }))
@@ -109,15 +183,30 @@ export async function visible(page: Page, text: string): Promise<void> {
 
 export async function pageKind(page: Page): Promise<'product' | 'category' | 'search' | 'home' | 'page'> {
   // While a page is loading there may be no body yet, or the evaluate is cut off by the navigation: say "page".
-  return page.evaluate(() => {
-    const cls = document.body?.className ?? '';
+  return page.evaluate((pages) => {
+    if (!document.body) return 'page' as const;
     const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '').join(' ');
-    if (/catalog-product-view|product-page|pdp/.test(cls) || /"@type"\s*:\s*"Product"/.test(ld)) return 'product';
-    if (/catalogsearch|search-results/.test(cls) || /\/search\//.test(location.pathname)) return 'search';
-    if (/catalog-category-view|category-page|plp/.test(cls)) return 'category';
-    if (/cms-index-index|home-page/.test(cls)) return 'home';
-    return 'page';
-  }).catch(() => 'page' as const);
+    const is = (k: string): boolean => {
+      const r = (pages as Record<string, { url?: string; selector?: string } | undefined>)[k];
+      if (!r) return false;
+      try {
+        if (r.selector && document.querySelector(r.selector)) return true;
+      } catch {
+        /* bad selector */
+      }
+      try {
+        if (r.url && new RegExp(r.url, 'i').test(location.pathname)) return true;
+      } catch {
+        /* bad regex */
+      }
+      return false;
+    };
+    if (is('product') || /"@type"\s*:\s*"Product"/.test(ld)) return 'product' as const;
+    if (is('search')) return 'search' as const;
+    if (is('category')) return 'category' as const;
+    if (is('home') || location.pathname === '/' || /^\/[a-z]{2}(-[a-z]{2})?\/?$/i.test(location.pathname)) return 'home' as const;
+    return 'page' as const;
+  }, siteProfile().pages).catch(() => 'page' as const);
 }
 
 export async function heading(page: Page): Promise<string> {
@@ -125,13 +214,25 @@ export async function heading(page: Page): Promise<string> {
 }
 
 export async function productNames(page: Page): Promise<string[]> {
-  return page.locator('main .product-item-link, main .product-item-name a, main li h3 a, main li h2 a').evaluateAll((els) => els.map((e) => (e.textContent ?? '').trim()).filter(Boolean).slice(0, 60));
+  const p = siteProfile();
+  return page.evaluate(({ CARD, NAME }) => [...(document.querySelector('main') ?? document.body).querySelectorAll(CARD)].map((c) => c.querySelector(NAME)?.textContent?.trim() ?? '').filter(Boolean).slice(0, 60), { CARD: p.productCard, NAME: p.productName });
 }
 
 // ---------- checks ----------
 
+/**
+ * The page's path is exactly this (under the site's base path; query ignored). For apps with hash routes give the
+ * route too: "/#/orders" checks the path and the hash route.
+ */
 export async function landsOnPath(page: Page, path: string): Promise<void> {
-  await expect(page, `should land on ${path}`).toHaveURL(new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\?|#|$)`));
+  if (!norm(path)) throw new Error('landsOnPath(): give the path');
+  const [p, route] = path.split('#');
+  const want = (sitePath(p || '/').replace(/\/+$/, '') || '/') + (route !== undefined ? `#${route}` : '');
+  const got = (): string => {
+    const u = new URL(page.url());
+    return (u.pathname.replace(/\/+$/, '') || '/') + (route !== undefined ? `#${u.hash.slice(1).split('?')[0]}` : '');
+  };
+  await expect.poll(got, { message: `should land on ${want}` }).toBe(want);
 }
 
 export async function expectPageKind(page: Page, kind: string): Promise<void> {
@@ -144,7 +245,8 @@ export async function headingContains(page: Page, text: string): Promise<void> {
 
 export async function categoryHasProducts(page: Page): Promise<number> {
   const count = page.getByText(/showing \d+\s+(product|item|result)/i).first();
-  await expect(page.locator('main').getByRole('button', { name: /add to (cart|bag)/i }).first(), 'listing should show products').toBeVisible();
+  const p = siteProfile();
+  await expect.poll(async () => (await page.locator(`main :is(${p.productCard})`).filter({ visible: true }).count()) || (await page.getByRole('button', { name: re(p.addToCart, DEFAULTS.addToCart) }).filter({ visible: true }).count()), { message: 'listing should show products', timeout: 15_000 }).toBeGreaterThan(0);
   const n = Number(((await count.innerText().catch(() => '')).match(/\d+/) ?? ['0'])[0]);
   test.info().annotations.push({ type: 'products', description: String(n || 'shown') });
   return n;
@@ -164,8 +266,9 @@ export async function productTitleMatches(page: Page, text: string): Promise<voi
 }
 
 export async function productBuyable(page: Page): Promise<void> {
-  await expect(page.locator('main').getByText(/(SAR|USD|\$|€|£|₹)\s?\d/).first(), 'product should show a price').toBeVisible();
-  await expect(page.locator('main').getByRole('button', { name: /add to (cart|bag)/i }).first(), 'product should be buyable').toBeVisible();
+  const p = siteProfile();
+  await expect(page.locator('main').getByText(re(p.price, DEFAULTS.price, '')).first(), 'product should show a price').toBeVisible();
+  await expect(page.locator('main').getByRole('button', { name: re(p.addToCart, DEFAULTS.addToCart) }).first(), 'product should be buyable').toBeVisible();
 }
 
 /**
@@ -179,14 +282,18 @@ export async function landingMatches(page: Page, b: { linkText: string; bannerTe
   const kind = await pageKind(page);
   const h = await heading(page);
   const title = norm(await page.title());
-  const landing = words(`${h} ${title} ${decodeURIComponent(new URL(page.url()).pathname).replace(/[-/]/g, ' ')}`);
+  // The heading and the path only: the page title usually carries the site name, which matches every banner.
+  // Words of 4+ letters, and not the site's own name (from the host name).
+  const brand = [...words(new URL(page.url()).hostname.replace(/^www\./, '').replace(/\.[a-z.]+$/, '').replace(/[.-]/g, ' ')), ...siteProfile().brandWords.map((w) => w.toLowerCase())];
+  const landing = words(`${h} ${decodeURIComponent(new URL(page.url()).pathname).replace(/[-_/]/g, ' ')}`).filter((w) => w.length >= 4 && !overlap([w], brand).length);
   const reasons: string[] = [];
   if (!GENERIC.test(b.linkText.trim()) && overlap(words(b.linkText), landing).length) reasons.push(`heading/URL contains the button text "${b.linkText}"`);
-  const bannerWords = words(`${b.bannerText} ${(b.imageFiles ?? []).join(' ')}`);
+  const bannerWords = words(`${b.bannerText} ${(b.imageFiles ?? []).join(' ')}`).filter((w) => w.length >= 4 && !overlap([w], brand).length);
   const shared = overlap(bannerWords, landing);
   if (shared.length) reasons.push(`${kind} page shares "${shared.join(', ')}" with the banner`);
   if (!reasons.length && kind === 'category') {
     const names = await productNames(page);
+    void title;
     const p = names.find((n) => overlap(bannerWords, words(n)).length >= 1);
     if (p) reasons.push(`listing includes "${p}" named on the banner`);
   }
@@ -292,7 +399,10 @@ export async function eachBannerButton(page: Page, checks: BannerCheck[] = ['lan
             const why = await landingMatches(page, b);
             test.info().annotations.push({ type: 'banner ok', description: `"${b.linkText}": ${why}` });
           } else if (c === 'categoryHasProducts') {
-            if ((await pageKind(page)) === 'category') await categoryHasProducts(page);
+            const kind = await pageKind(page);
+            if (kind === 'category' || kind === 'search') await categoryHasProducts(page);
+            // said in the report, not skipped silently
+            else test.info().annotations.push({ type: 'not checked', description: `"${b.linkText}": products not checked, it opened a ${kind} page, not a listing` });
           } else await imagesLoad(page);
         }
       } catch (e) {
@@ -350,7 +460,7 @@ export async function openAnyProduct(page: Page, within?: string): Promise<strin
       }
       return { error: `no product${within ? ` in "${within}"` : ''} that this test has not opened yet` };
     },
-    { within: within ?? '', done, CARDS: PRODUCT_CARDS, NAMES: PRODUCT_NAMES },
+    { within: within ?? '', done, CARDS: siteProfile().productCard, NAMES: siteProfile().productName },
   );
   if ('error' in pick && pick.error) {
     // The block is not on every page or environment: any other product still tests the flow; say so in the report.
@@ -410,7 +520,7 @@ export async function sectionItems(page: Page, section: string): Promise<string[
       if (names.length) return names;
     }
     return [];
-  }, PRODUCT_NAMES);
+  }, siteProfile().productName);
 }
 
 /** Open again the n-th product this test opened (1 = the first). */
@@ -427,6 +537,128 @@ export async function reopenProduct(page: Page, n = 1): Promise<void> {
 export async function sectionNoDuplicates(page: Page, section: string): Promise<void> {
   await scrollToSection(page, section);
   const items = (await sectionItems(page, section)).map(plain);
+  expect(items.length, `"${section}" should list products (it is empty, so "no duplicates" proves nothing)`).toBeGreaterThan(0);
   const twice = [...new Set(items.filter((n, i) => items.indexOf(n) !== i))];
   expect(twice, `"${section}" lists these products more than once`).toEqual([]);
+}
+
+// ---------- general steps for any site (v5, G4): forms, web apps, banking, content ----------
+
+/** A form field by its label, placeholder or accessible name. */
+export function field(page: Page, name: string): Locator {
+  return page
+    .getByLabel(name, { exact: true })
+    .or(page.getByPlaceholder(name, { exact: true }))
+    .or(page.getByRole('combobox', { name, exact: true }))
+    .or(page.getByRole('textbox', { name, exact: true }))
+    .or(page.getByRole('checkbox', { name, exact: true }))
+    .or(page.getByRole('switch', { name, exact: true }))
+    .filter({ visible: true })
+    .first();
+}
+
+export async function select(page: Page, name: string, option: string): Promise<void> {
+  const f = field(page, name);
+  if ((await f.evaluate((e) => e.tagName).catch(() => '')) === 'SELECT') await f.selectOption({ label: option }).catch(() => f.selectOption(option));
+  else {
+    // custom dropdowns: open it, then pick the option by its text
+    await f.click();
+    await page.getByRole('option', { name: option }).or(page.getByText(option, { exact: true })).filter({ visible: true }).first().click();
+  }
+}
+
+export async function check(page: Page, name: string, on = true): Promise<void> {
+  const f = field(page, name);
+  await f.setChecked(on);
+  if (on) await expect(f, `"${name}" should be ticked`).toBeChecked();
+  else await expect(f, `"${name}" should not be ticked`).not.toBeChecked();
+}
+
+export async function hover(page: Page, text: string): Promise<void> {
+  await (await target(page, text)).hover();
+}
+
+/** Click a link that opens a new tab; returns that tab (the next steps run there). */
+export async function clickNewTab(page: Page, text: string): Promise<Page> {
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), (await target(page, text)).click()]);
+  await tab.waitForLoadState('domcontentloaded');
+  return tab;
+}
+
+/** An embedded frame by its title, name or part of its address. */
+function frame(page: Page, which: string) {
+  const w = which.replace(/"/g, '\\"');
+  return page.frameLocator(`iframe[title*="${w}" i], iframe[name*="${w}" i], iframe[src*="${w}" i]`).first();
+}
+export async function clickInFrame(page: Page, which: string, text: string): Promise<void> {
+  const f = frame(page, which);
+  await f.getByRole('button', { name: text }).or(f.getByRole('link', { name: text })).or(f.getByText(text, { exact: true })).first().click();
+}
+export async function fillInFrame(page: Page, which: string, name: string, value: string): Promise<void> {
+  const f = frame(page, which);
+  await f.getByLabel(name).or(f.getByPlaceholder(name)).first().fill(value);
+}
+
+export async function urlContains(page: Page, text: string): Promise<void> {
+  if (!norm(text)) throw new Error('urlContains(): give the text');
+  await expect.poll(() => decodeURIComponent(page.url()), { message: `the address should contain "${text}"` }).toContain(text);
+}
+
+export async function titleContains(page: Page, text: string): Promise<void> {
+  if (!norm(text)) throw new Error('titleContains(): give the text');
+  await expect(page, `the page title should contain "${text}"`).toHaveTitle(new RegExp(esc(text), 'i'));
+}
+
+/** The block (section, dialog, form, region) whose heading or label is `region` contains the text. */
+export async function textIn(page: Page, region: string, text: string): Promise<void> {
+  const r = page
+    .getByRole('dialog', { name: region })
+    .or(page.getByRole('region', { name: region }))
+    .or(page.getByRole('form', { name: region }))
+    .or(page.locator('section, article, aside, form, [class*="card"], [class*="panel"], div').filter({ has: page.getByRole('heading', { name: region }) }).last())
+    .filter({ visible: true })
+    .first();
+  await expect(r, `"${region}" should contain "${text}"`).toContainText(wordsRe(text));
+}
+
+export async function countAtLeast(page: Page, text: string, n: number): Promise<void> {
+  const all = page.getByText(wordsRe(text)).or(page.getByRole('link', { name: text })).or(page.getByRole('button', { name: text })).filter({ visible: true });
+  await expect.poll(() => all.count(), { message: `at least ${n} visible "${text}"` }).toBeGreaterThanOrEqual(n);
+}
+
+/** A spinner, toast or dialog with this text goes away. */
+export async function waitGone(page: Page, text: string): Promise<void> {
+  await expect(page.getByText(text).filter({ visible: true }), `"${text}" should disappear`).toHaveCount(0, { timeout: 30_000 });
+}
+
+/** The field shows a validation error: aria-invalid, the browser's own check, or an error text next to it. */
+export async function fieldError(page: Page, name: string, text?: string): Promise<void> {
+  const f = field(page, name);
+  await expect
+    .poll(
+      async () =>
+        f.evaluate((el, want) => {
+          const e = el as HTMLInputElement;
+          const msg = `${e.validationMessage ?? ''} ${document.getElementById(e.getAttribute('aria-describedby') ?? '')?.textContent ?? ''}`.toLowerCase();
+          if (e.getAttribute('aria-invalid') === 'true' || (typeof e.checkValidity === 'function' && !e.checkValidity())) return !want || msg.includes(want.toLowerCase()) || !msg.trim();
+          const box = e.closest('.field, .form-group, label, div');
+          const err = box?.querySelector('[role="alert"], .error, [class*="error"], .invalid-feedback, .mage-error');
+          return !!err && (!want || (err.textContent ?? '').toLowerCase().includes(want.toLowerCase()));
+        }, text ?? ''),
+      { message: `"${name}" should show an error${text ? ` "${text}"` : ''}` },
+    )
+    .toBe(true);
+}
+
+/** A table row contains all these cell texts. */
+export async function tableHas(page: Page, cells: string[]): Promise<void> {
+  let row = page.getByRole('row');
+  for (const c of cells) row = row.filter({ hasText: wordsRe(c) });
+  await expect(row.first(), `a table row should contain ${cells.map((c) => `"${c}"`).join(', ')}`).toBeVisible();
+}
+
+/** Clicking this starts a download (optionally with this in the file name). */
+export async function download(page: Page, text: string, file?: string): Promise<void> {
+  const [d] = await Promise.all([page.waitForEvent('download'), (await target(page, text)).click()]);
+  if (file) expect(d.suggestedFilename(), `downloaded file should be named like "${file}"`).toContain(file);
 }

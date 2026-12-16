@@ -153,6 +153,8 @@ function NewProject() {
   const [url, setUrl] = useState('https://');
   const [homePath, setHomePath] = useState('/');
   const [isPrivate, setPrivate] = useState(false);
+  const [tpl, setTpl] = useState('');
+  const tplRepo = /^[\w.-]+\/[\w.-]+$/.test(tpl.trim()) ? { owner: tpl.trim().split('/')[0], repo: tpl.trim().split('/')[1] } : TEMPLATE;
   const [repoName, setRepoName] = useState('');
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState('');
@@ -170,7 +172,7 @@ function NewProject() {
       setStep('Asking Chrome for access to the website…');
       await requestSiteAccess(url);
       setStep(`Creating ${app.user.login}/${finalRepo} from the template…`);
-      const r = await createProjectRepo(app.gh, { owner: app.user.login, name: finalRepo, projectName: name.trim(), baseUrl: url.trim(), homePath, private: isPrivate });
+      const r = await createProjectRepo(app.gh, { owner: app.user.login, name: finalRepo, projectName: name.trim(), baseUrl: url.trim(), homePath, private: isPrivate, template: tplRepo });
       setStep('Loading project…');
       await app.addProject({
         id: `${r.owner}/${r.repo}`,
@@ -200,7 +202,11 @@ function NewProject() {
         <button aria-pressed={!isPrivate} onClick={() => setPrivate(false)}>Public (unlimited free CI)</button>
         <button aria-pressed={isPrivate} onClick={() => setPrivate(true)}>Private (2,000 min/month)</button>
       </div>
-      <div className="muted">Creates <b>{app.user?.login}/{finalRepo}</b> from {TEMPLATE.owner}/{TEMPLATE.repo}, writes qa-forge.project.json and removes examples/.</div>
+      <details>
+        <summary className="muted">Template (advanced)</summary>
+        <label className="f">Template repository (owner/name), for a team copy of the template<input value={tpl} onChange={(e) => setTpl(e.target.value)} placeholder={`${TEMPLATE.owner}/${TEMPLATE.repo}`} spellCheck={false} aria-label="Template repository" /></label>
+      </details>
+      <div className="muted">Creates <b>{app.user?.login}/{finalRepo}</b> from {tplRepo.owner}/{tplRepo.repo}, writes qa-forge.project.json and removes examples/.</div>
       <button className="btn primary block" disabled={busy || !name.trim() || !urlOk} onClick={create}>
         {busy ? <><span className="spin" /> {step}</> : 'Create project repo'}
       </button>

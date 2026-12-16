@@ -12,9 +12,9 @@ import type { CaseResult, RunRecord } from '../core/runs';
 import type { SpecCase } from '../core/specPlan';
 import type { RuleName } from '../content/player';
 import { db } from '../shared/db';
-import { cdp, mouseClick, pressKey, toPlayer, waitComplete, waitForLoad } from './live';
+import { cdp, mouseClick, pressKey, setPlayerProfile, toPlayer, waitComplete, waitForLoad } from './live';
 
-export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[]; production?: boolean } | { type: 'TAB_RUN_STOP' };
+export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[]; production?: boolean; profile?: object } | { type: 'TAB_RUN_STOP' };
 
 const STEP_TIMEOUT = 12_000;
 let stopRequested = false;
@@ -41,11 +41,20 @@ async function update(runId: string, patch: Partial<RunRecord>): Promise<void> {
 const urlOf = async (tabId: number): Promise<string> => (await chrome.tabs.get(tabId)).url ?? '';
 const pathOf = (u: string): string => {
   try {
-    return new URL(u).pathname;
+    return new URL(u).pathname.replace(/\/+$/, '') || '/';
   } catch {
     return '';
   }
 };
+/** A site path under the run's base path ("/cart" on https://x.com/store/ → https://x.com/store/cart). */
+const siteUrl = (path: string, base: string): string => {
+  if (/^https?:/i.test(path)) return path;
+  const b = pathOf(base) === '/' ? '' : pathOf(base);
+  const p = path.startsWith('/') ? path : `/${path}`;
+  return new URL(b && !(p === b || p.startsWith(`${b}/`)) ? `${b}${p}` : p, base).href;
+};
+
+const okOr = (r: { ok: boolean; message: string }): string | null => (r.ok ? null : r.message);
 
 async function rule(tabId: number, name: RuleName, args: unknown[] = [], timeoutMs = STEP_TIMEOUT): Promise<{ ok: boolean; message: string }> {
   return toPlayer(tabId, { type: 'PLAY_RULE', rule: name, args, timeoutMs });
@@ -67,7 +76,7 @@ async function acceptCookies(tabId: number): Promise<void> {
 async function runStep(tabId: number, base: string, s: PlanStep, opened: { name: string; url: string }[] = []): Promise<string | null> {
   switch (s.do) {
     case 'open': {
-      await chrome.tabs.update(tabId, { url: new URL(s.path, base).href });
+      await chrome.tabs.update(tabId, { url: siteUrl(s.path, base) });
       await waitForLoad(tabId, undefined, 30_000, 3000);
       await acceptCookies(tabId);
       return null;
@@ -103,15 +112,23 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
       return null;
     }
     case 'landsOnPath': {
+      const [p, route] = s.path.split('#');
+      const want = pathOf(siteUrl(p || '/', base)) + (route !== undefined ? `#${route}` : '');
+      const got = async (): Promise<string> => {
+        const u = await urlOf(tabId);
+        return pathOf(u) + (route !== undefined ? `#${(new URL(u).hash.slice(1) || '').split('?')[0]}` : '');
+      };
       const end = Date.now() + STEP_TIMEOUT;
       while (Date.now() < end) {
-        if (pathOf(await urlOf(tabId)) === s.path) return null;
+        if ((await got()) === want) return null;
         await sleep(200);
       }
-      return `should land on ${s.path}, but the page is ${pathOf(await urlOf(tabId))}`;
+      return `should land on ${want}, but the page is ${await got()}`;
     }
-    case 'visible':
-      return (await rule(tabId, 'visible', [s.text])).ok ? null : `"${s.text}" should be visible`;
+    case 'visible': {
+      const r = await rule(tabId, 'visible', [s.text, !!s.exact]);
+      return r.ok ? null : r.message;
+    }
     case 'pageKind':
     case 'headingContains':
     case 'categoryHasProducts':
@@ -140,9 +157,9 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
             c === 'landingMatches'
               ? await rule(tabId, 'landingMatches', [b], 8000)
               : c === 'categoryHasProducts'
-                ? (await rule(tabId, 'pageKind', ['category'], 2000)).ok
+                ? (await rule(tabId, 'pageKind', ['category'], 2000)).ok || (await rule(tabId, 'pageKind', ['search'], 500)).ok
                   ? await rule(tabId, 'categoryHasProducts', [], 8000)
-                  : { ok: true, message: '' }
+                  : { ok: true, message: '' } // not a listing: products not checked (said in the Playwright report)
                 : await rule(tabId, 'imagesLoad', [], 8000);
           if (!r.ok) problems.push(r.message);
         }
@@ -186,6 +203,43 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
       const r = await rule(tabId, 'sectionNoDuplicates', [s.section], 15_000);
       return r.ok ? null : r.message;
     }
+    // G4 general steps
+    case 'select':
+      return okOr(await rule(tabId, 'select', [s.field, s.option]));
+    case 'check':
+      return okOr(await rule(tabId, 'check', [s.field, s.on]));
+    case 'hover': {
+      const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'target', name: s.text, timeoutMs: STEP_TIMEOUT });
+      if (!r.found) return r.info ?? `"${s.text}" not found`;
+      await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: r.x, y: r.y });
+      await sleep(500);
+      return null;
+    }
+    case 'urlContains': {
+      const end = Date.now() + STEP_TIMEOUT;
+      while (Date.now() < end) {
+        if (decodeURIComponent(await urlOf(tabId)).includes(s.text)) return null;
+        await sleep(200);
+      }
+      return `the address should contain "${s.text}", it is ${await urlOf(tabId)}`;
+    }
+    case 'titleContains':
+      return okOr(await rule(tabId, 'titleContains', [s.text]));
+    case 'textIn':
+      return okOr(await rule(tabId, 'textIn', [s.region, s.text]));
+    case 'countAtLeast':
+      return okOr(await rule(tabId, 'countAtLeast', [s.text, s.n]));
+    case 'waitGone':
+      return okOr(await rule(tabId, 'waitGone', [s.text], 30_000));
+    case 'fieldError':
+      return okOr(await rule(tabId, 'fieldError', [s.field, s.text ?? '']));
+    case 'tableHas':
+      return okOr(await rule(tabId, 'tableHas', [s.cells]));
+    case 'clickNewTab':
+    case 'clickInFrame':
+    case 'fillInFrame':
+    case 'download':
+      return `"${s.do}" steps run with the runner on this PC or in GitHub, not in this Chrome`;
   }
 }
 
@@ -229,6 +283,7 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
 
 async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<void> {
   production = !!msg.production;
+  setPlayerProfile(msg.profile);
   // In front, so the tester sees the run (it used to open behind the current window and looked like nothing happened).
   const win = await chrome.windows.create({ url: 'about:blank', focused: true, state: 'normal', width: 1280, height: 900 });
   const tabId = win.tabs![0].id!;

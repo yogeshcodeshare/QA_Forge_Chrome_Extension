@@ -82,10 +82,12 @@ export function repoNameFor(projectName: string): string {
  */
 export async function createProjectRepo(
   gh: GitHubClient,
-  opts: { owner: string; name: string; projectName: string; baseUrl: string; homePath: string; private: boolean },
+  opts: { owner: string; name: string; projectName: string; baseUrl: string; homePath: string; private: boolean; template?: { owner: string; repo: string } },
   wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<{ owner: string; repo: string; defaultBranch: string; commitSha: string }> {
-  const created = await gh.generateFromTemplate(TEMPLATE.owner, TEMPLATE.repo, {
+  // G8: a team can use its own copy of the template (owner/name); the public QA Forge template otherwise
+  const T = opts.template ?? TEMPLATE;
+  const created = await gh.generateFromTemplate(T.owner, T.repo, {
     owner: opts.owner,
     name: opts.name,
     description: `QA Forge tests for ${opts.projectName}`,
@@ -112,7 +114,7 @@ export async function createProjectRepo(
     repo,
     branch,
     [{ path: 'qa-forge.project.json', content: JSON.stringify(manifest, null, 2) + '\n' }, ...deletions],
-    `Set up QA Forge project "${opts.projectName}"\n\nCreated from ${TEMPLATE.owner}/${TEMPLATE.repo} by the QA Forge extension.`,
+    `Set up QA Forge project "${opts.projectName}"\n\nCreated from ${T.owner}/${T.repo} by the QA Forge extension.`,
   );
   return { owner, repo, defaultBranch: branch, commitSha };
 }

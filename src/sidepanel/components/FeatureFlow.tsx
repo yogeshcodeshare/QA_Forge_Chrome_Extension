@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RiskPicker } from './RiskPicker';
 import { pickAi } from '../../ai/choose';
-import { emptyAiState, featureImages, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
+import { emptyAiState, featureImages, setSiteContext, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
 import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { saveFeature } from '../../ai/saveFeature';
 import type { Draft } from '../../core/steps';
@@ -19,6 +19,7 @@ type Cfg = AiConfig & { allowImages: boolean; saveFeatureDocs: boolean };
  */
 export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
   const app = useApp();
+  setSiteContext(app.data?.manifest?.siteProfile);
   const [cfg, setCfg] = useState<Cfg | null | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);

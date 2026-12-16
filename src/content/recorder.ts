@@ -143,7 +143,7 @@ declare global {
     }
     if (tag === 'INPUT' && (type === 'checkbox' || type === 'radio')) return; // handled in onChange
     // A label of a checkbox/radio/select is recorded through its control; a label of a text box is a real
-    // action of its own (e.g. LEGO's search icon is the search box's label and opens the search field).
+    // action of its own (e.g. a search icon that is the search box's label and opens the search field).
     const ctl = tag === 'LABEL' ? (el as HTMLLabelElement).control : null;
     if (ctl && (ctl instanceof HTMLSelectElement || (ctl instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(ctl.type)))) return;
     // Clicking plain content (text, an image that isn't a link) while reading a page is not an

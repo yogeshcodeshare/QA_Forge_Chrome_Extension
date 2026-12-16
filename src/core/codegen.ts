@@ -166,7 +166,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
   const tcPath = `testcases/${page}/${tc.id}.json`;
 
   // Manual cases (OTP, CAPTCHA, payment) are tracked as test cases only, per the template rules.
-  if (tc.automation !== 'automated') {
+  if (tc.automation === 'manual') {
     const json = { ...tc };
     delete json.spec;
     files.push({ path: tcPath, content: JSON.stringify(json, null, 2) + '\n', kind: 'testcase', isNew: !repo.paths?.has(tcPath) });
@@ -307,8 +307,9 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
   }
 
   for (const h of foreign) warnings.push(`Opens ${h}, which is not one of this project's sites: the test always goes there, whatever site a run picks. If it is your dev or QA site, add it in Settings → Environments first.`);
-  if (!draft.steps.some((s) => s.type === 'assert')) {
-    warnings.push('No check recorded: the test only clicks through. Add a check (Alt+C) so it can actually fail.');
+  const noCheck = !draft.steps.some((s) => s.type === 'assert');
+  if (noCheck) {
+    warnings.push('No check recorded: the test only clicks through, so it is saved as "planned" and skipped in runs. Add a check (Alt+C) so it can actually fail.');
   }
 
   const specPath = `tests/${page}/${tc.id.toLowerCase()}.spec.ts`;
@@ -330,6 +331,8 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
     ...(usesData ? [`const d = data.recorded[${str(tc.id)}];`, ``] : []),
     `test.describe(${str(cap(page))}, () => {`,
     `  test(${str(`${tc.id} ${tc.title}`)}, { tag: [${uniqTags.map(str).join(', ')}] }, async ({ page }) => {`,
+    // G2: a test with no check can never fail: it is kept as "planned" and skipped (not counted as passed)
+    ...(noCheck ? [`    test.fixme(true, 'No check recorded yet: add one (Alt+C while recording) so this test can fail.');`] : []),
     body.join('\n'),
     `  });`,
     `});`,

@@ -1,4 +1,6 @@
+import { TEMPLATE } from '../../core/project';
 import { AiSettings } from '../components/AiSettings';
+import { SiteProfileBox } from '../components/SiteProfileBox';
 import { checkSite, normaliseUrl, type SiteCheck } from '../../core/siteCheck';
 import { ScheduleBox } from '../components/ScheduleBox';
 import { useEffect, useRef, useState } from 'react';
@@ -44,12 +46,13 @@ export function SettingsScreen() {
         <button className="btn" onClick={() => app.go('setup')} disabled={!app.active}>Open setup</button>
       </div>
       {app.active && !app.active.local && app.data && <EnvironmentsBox />}
+      {app.active && !app.active.local && app.data && <SiteProfileBox />}
       {app.active && !app.active.local && app.data && <AlertsBox />}
       {app.active && !app.active.local && app.data && <ScheduleBox />}
       <AiSettings />
       <div className="box stack">
         <b>About</b>
-        <div className="muted">QA Forge v{chromeVersion()} · M2 (projects + library). Template: yogeshcodeshare/QA_Forge_Std_Template.</div>
+        <div className="muted">QA Forge v{chromeVersion()} · M2 (projects + library). Template: {TEMPLATE.owner}/{TEMPLATE.repo} (or your own, chosen when creating a project).</div>
         <button className="btn" onClick={() => app.go('projects')}>Manage projects</button>
       </div>
     </div>

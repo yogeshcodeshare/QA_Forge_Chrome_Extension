@@ -72,7 +72,7 @@ describe('plan 1C: the QA Forge rules inside the page', () => {
     };
     const ok = ruleLandingMatches(at('/saudi-en/lego-brick-friday', 'BRICK FRIDAY'), { pathname: '/saudi-en/lego-brick-friday', href: '' }, { linkText: 'Shop now', bannerText: 'Shop now', imageFiles: ['BrickFriday_Website_EN.jpg'] });
     expect(ok).toMatchObject({ ok: true, message: 'page page shares "brick, friday" with the banner' });
-    const bad = ruleLandingMatches(at('/saudi-en/lego-brick-friday', 'BRICK FRIDAY'), { pathname: '/saudi-en/lego-brick-friday', href: '' }, { linkText: 'Shop now', bannerText: 'Shop now LEGO KSA CERTIFIED STORE', imageFiles: ['HB-Super-Summer-Sale_Desktop.jpg'] });
+    const bad = ruleLandingMatches(at('/saudi-en/lego-brick-friday', 'BRICK FRIDAY'), { pathname: '/saudi-en/lego-brick-friday', href: 'https://lego.saudiblocks.com/saudi-en/lego-brick-friday' }, { linkText: 'Shop now', bannerText: 'Shop now LEGO KSA CERTIFIED STORE', imageFiles: ['HB-Super-Summer-Sale_Desktop.jpg'] });
     expect(bad.ok).toBe(false);
     expect(bad.message).toContain("doesn't match the banner");
   });

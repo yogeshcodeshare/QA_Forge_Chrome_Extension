@@ -28,10 +28,11 @@ describe('G10: trends', () => {
     run('sanity', { A: 'p' }, { status: 'in_progress', results: undefined }),
   ];
 
-  it('pass rate: passed on retry counts, skipped does not', () => {
-    expect(passRate({ total: 4, passed: 2, flaky: 1, failed: 0, skipped: 1 })).toBe(100);
+  it('pass rate: G7 honest: passed on retry and known bugs are not passes, skipped does not count', () => {
+    expect(passRate({ total: 4, passed: 2, flaky: 1, failed: 0, skipped: 1 })).toBe(67);
     expect(passRate({ total: 4, passed: 1, flaky: 0, failed: 3, skipped: 0 })).toBe(25);
     expect(passRate({ total: 0, passed: 0, flaky: 0, failed: 0, skipped: 0 })).toBe(0);
+    expect(passRate({ total: 4, passed: 4, flaky: 0, failed: 0, skipped: 0, knownBug: 1 })).toBe(75);
   });
 
   it('filters by suite and environment (name, else the website), oldest first, finished only', () => {
@@ -44,8 +45,8 @@ describe('G10: trends', () => {
 
   it('pass rate over time and the change against earlier runs', () => {
     const pts = trendPoints(finishedRuns(runs, { suite: 'sanity' }, BASE));
-    expect(pts.map((p) => p.rate)).toEqual([100, 75, 67, 50]);
-    expect(trendSummary(pts)).toEqual({ runs: 4, latest: 50, average: 73, change: -31 });
+    expect(pts.map((p) => p.rate)).toEqual([100, 50, 67, 50]);
+    expect(trendSummary(pts)).toEqual({ runs: 4, latest: 50, average: 67, change: -22 });
     expect(trendSummary([])).toEqual({ runs: 0, latest: null, average: null, change: null });
   });
 

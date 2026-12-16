@@ -32,10 +32,13 @@ export function finishedRuns(runs: RunRecord[], f: TrendFilter, defaultBaseUrl: 
     .sort((a, b) => a.startedAt - b.startedAt);
 }
 
-/** Share of tests that passed (passed on retry counts as passed; skipped tests don't count). 0–100. */
+/**
+ * G7 honest pass rate: share of the tests that ran which really passed, first time. Passed only on a retry
+ * (flaky) and known bugs still failing are NOT passes; skipped tests did not run, so they don't count. 0–100.
+ */
 export function passRate(t: Totals): number {
   const ran = t.total - t.skipped;
-  return ran > 0 ? Math.round(((t.passed + t.flaky) / ran) * 100) : 0;
+  return ran > 0 ? Math.round(((t.passed - (t.knownBug ?? 0)) / ran) * 100) : 0;
 }
 
 export interface TrendPoint {

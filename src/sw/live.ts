@@ -83,7 +83,14 @@ export async function waitComplete(tabId: number, timeoutMs = 20000): Promise<vo
 
 const urlOf = async (tabId: number): Promise<string | undefined> => (await chrome.tabs.get(tabId)).url;
 
-export async function toPlayer<T>(tabId: number, msg: PlayerMsg): Promise<T> {
+/** G3: the site profile of the project being run, sent along with every player message. */
+let playerProfile: object | undefined;
+export function setPlayerProfile(p: object | undefined): void {
+  playerProfile = p;
+}
+
+export async function toPlayer<T>(tabId: number, msg0: PlayerMsg): Promise<T> {
+  const msg = (playerProfile ? { ...msg0, profile: playerProfile } : msg0) as PlayerMsg;
   // (Re)inject after page loads: a new document has no player yet.
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
