@@ -330,7 +330,9 @@ declare global {
   const escapeHtml = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
   // ---- wiring ----
-  const opts = { capture: true };
+  // Phase 2.10: one switch removes every listener on Stop (some were left behind and kept recording typing)
+  const off = new AbortController();
+  const opts = { capture: true, signal: off.signal };
   addEventListener('click', onClick, opts);
   addEventListener('input', onInput, opts);
   addEventListener('change', onChange, opts);
@@ -362,11 +364,7 @@ declare global {
   chrome.runtime.onMessage.addListener(onMessage);
 
   function stop(): void {
-    removeEventListener('click', onClick, opts);
-    removeEventListener('input', onInput, opts);
-    removeEventListener('change', onChange, opts);
-    removeEventListener('keydown', onKeyDown, opts);
-    removeEventListener('mousemove', onMove, opts);
+    off.abort();
     chrome.runtime.onMessage.removeListener(onMessage);
     host.remove();
     delete window.__qaForgeRecorder;

@@ -193,6 +193,10 @@ export function aiReady(c: { provider: ProviderId; key: string } | null | undefi
   return !!c && (!!c.key || !!PROVIDERS[c.provider]?.local);
 }
 
+/** Phase 2.5: an AI answer that takes longer than 2 minutes fails with a clear message (no endless spinner). */
+export const AI_TIMEOUT_MS = 120_000;
+const aiTimeout = (): AbortSignal | undefined => (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(AI_TIMEOUT_MS) : undefined);
+
 export async function callAi(cfg: AiConfig, req0: AiRequest, fetchImpl: FetchLike = (...a) => fetch(...a)): Promise<AiResponse> {
   // Phase 1.5: everything sent to any AI (tester answers, feedback, notes, page text, repair requests) is cleaned
   // here, at the one place all requests leave: e-mails, phone / card numbers, tokens and secret URL parameters.
@@ -232,6 +236,7 @@ export async function callAi(cfg: AiConfig, req0: AiRequest, fetchImpl: FetchLik
         ...(req.webSearch ? { tools: [{ google_search: {} }] } : {}),
       };
       res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`, {
+        signal: aiTimeout(),
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key },
         body: JSON.stringify(body),
@@ -264,6 +269,7 @@ export async function callAi(cfg: AiConfig, req0: AiRequest, fetchImpl: FetchLik
         ...(req.webSearch ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] } : {}),
       };
       res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+        signal: aiTimeout(),
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -289,6 +295,7 @@ export async function callAi(cfg: AiConfig, req0: AiRequest, fetchImpl: FetchLik
       ? [{ type: 'text', text: req.user }, ...images.map((u) => ({ type: 'image_url', image_url: { url: u } }))]
       : req.user;
     res = await fetchImpl(url, {
+        signal: aiTimeout(),
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}`, ...(cfg.provider === 'openrouter' ? { 'X-Title': 'QA Forge' } : {}) },
       body: JSON.stringify({
@@ -309,6 +316,7 @@ export async function callAi(cfg: AiConfig, req0: AiRequest, fetchImpl: FetchLik
     return { text };
   } catch (e) {
     if (e instanceof AiError) throw e;
+    if ((e as Error).name === 'TimeoutError') throw new AiError(`${info.name} did not answer within ${AI_TIMEOUT_MS / 60_000} minutes. Try again, or send less (fewer screenshots).`, 'network');
     throw new AiError(`${info.name}: network error (${(e as Error).message}).`, 'network');
   }
 }

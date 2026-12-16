@@ -5,7 +5,7 @@
  * Every check returns { ok, message } so the caller can retry until a timeout, like Playwright's expect.
  */
 
-import { DEFAULT_PROFILE, effectiveProfile, pageKindBy, type SiteProfile } from './siteProfile';
+import { DEFAULT_PROFILE, effectiveProfile, pageKindBy, safeRegExp, type SiteProfile } from './siteProfile';
 
 export interface RuleResult {
   ok: boolean;
@@ -22,16 +22,20 @@ export function setProfile(p: SiteProfile | null | undefined): void {
   P = effectiveProfile(p);
 }
 export const profile = (): ReturnType<typeof effectiveProfile> => P;
-const addRe = (): RegExp => {
-  try {
-    return new RegExp(P.addToCart, 'i');
-  } catch {
-    return new RegExp(DEFAULT_PROFILE.addToCart, 'i');
-  }
-};
+const addRe = (): RegExp => safeRegExp(P.addToCart, DEFAULT_PROFILE.addToCart);
 
+/** Lower case without accents ("Café Crème" → "cafe creme"); the same on both sides of every comparison. */
+const plain = (s: string): string => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 export function words(s: string): string[] {
-  return [...new Set(norm(s).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[®™©]/g, '').split(/[^a-z0-9؀-ۿ]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)))];
+  // Phase 2.2: letters of every language (café, größe, товар, उत्पाद, 商品); accents ignored on both sides;
+  // Chinese / Japanese / Korean have no spaces, so they are compared in pairs of characters.
+  const out: string[] = [];
+  for (const w of plain(norm(s).replace(/([a-z])([A-Z])/g, '$1 $2')).replace(/[®™©]/g, '').split(/[^\p{L}\p{N}]+/u)) {
+    if (CJK.test(w)) for (let i = 0; i < Math.max(1, w.length - 1); i++) out.push(w.slice(i, i + 2));
+    else if (w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)) out.push(w);
+  }
+  return [...new Set(out)];
 }
 const stem = (a: string, b: string): number => {
   let i = 0;
@@ -71,11 +75,12 @@ export function accName(el: Element): string {
 const CLICKABLE = 'a[href],button,[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="option"],[role="combobox"],[role="textbox"],[role="searchbox"],input:not([type="hidden"]),textarea,summary';
 const FIELDS = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="checkbox"]):not([type="radio"]),textarea,select,[role="combobox"],[role="textbox"],[role="searchbox"]';
 
-const flat = (s: string): string => s.toLowerCase().replace(/[^a-z0-9؀-ۿ]/g, '');
+const flat = (s: string): string => plain(s).replace(/[^\p{L}\p{N}]/gu, '');
 
 /** The smallest elements that show `within` (as text, image alt or image file name): where a banner is. */
 function anchors(doc: Document, within: string): Element[] {
   const want = flat(within);
+  if (!want) return []; // nothing to look for: never "found everywhere"
   const imgs = [...doc.querySelectorAll('img')].filter((i) => flat(`${i.alt} ${decodeURIComponent((i.currentSrc || i.src).split('/').pop() ?? '')}`).includes(want));
   const texts = [...doc.querySelectorAll('body *')].filter((e) => flat(text(e)).includes(want) && ![...e.children].some((c) => flat(text(c)).includes(want)));
   return [...imgs, ...texts];
@@ -85,6 +90,51 @@ function anchors(doc: Document, within: string): Element[] {
  * A visible link / button / text box whose name is `name` (exact first, then ignoring case). With `within`:
  * the one nearest to where `within` is shown (e.g. "Shop now" on the Brick Friday banner, not the first "Shop now").
  */
+/**
+ * Phase 2.11: cookie banners. Only buttons INSIDE a cookie / consent banner are pressed (a plain "OK" or "Agree"
+ * elsewhere could accept terms on a checkout page); the most privacy-friendly choice first, in several languages.
+ */
+export const CONSENT_BOX = '[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="gdpr" i],[class*="gdpr" i],[id*="onetrust" i],[class*="onetrust" i],[id*="didomi" i],[class*="cmp" i],[id*="usercentrics" i],[aria-label*="cookie" i],[aria-label*="consent" i],[aria-describedby*="cookie" i]';
+export const COOKIE_CHOICES = [
+  /^(accept )?(only )?(strictly )?necessary( cookies)?( only)?$|^reject( all)?$|^decline( all)?$|^deny$|^only essential/i,
+  /^(alle )?ablehnen$|^nur notwendige|^tout refuser$|^refuser$|^rechazar( todo)?$|^solo necesarias|^rejeitar( tudo)?$|^رفض|^الضرورية فقط/i,
+  /^(accept|accept all|accept cookies|allow all|agree|i agree|got it|ok|okay|alle akzeptieren|akzeptieren|tout accepter|accepter|aceptar( todo)?|aceitar( tudo)?|موافق|قبول|قبول الكل|स्वीकार करें)$/i,
+];
+
+/**
+ * Marketing pop-ups ("Spin & Win!", newsletter, discount offers) that cover the page. Same rule as the template's
+ * src/fixtures/popups.ts: a dialog with promo words, a close button and NO password field (a sign-in window or a
+ * dialog the test opened itself is left alone).
+ */
+export const PROMO_WORDS =
+  /\b(spin|wheel|win|winner|prize|newsletter|coupon|discount|promo code|exclusive offer)\b|\d+ ?% ?off\b|خصم|جائزة|اربح|النشرة|كوبون|remise|réduction|gagne[rz]?\b|descuento|cupón|gana[r]?\b|rabatt|gutschein|gewinn|छूट|इनाम/i;
+export const CLOSE_WORDS =
+  /^\s*(close|close dialog|close popup|close modal|dismiss|no thanks|no, thanks|not now|maybe later|skip|×|✕|✖|x|إغلاق|لا شكرا|fermer|non merci|cerrar|no gracias|schließen|nein danke|बंद करें)\s*$/i;
+export function findPopupClose(doc: Document): Element | null {
+  // the dialog element itself may have no size (pop-up widgets): its close button must be visible
+  for (const d of doc.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')) {
+    if (d.querySelector('input[type="password"]') || !PROMO_WORDS.test(text(d))) continue;
+    const btn = [...d.querySelectorAll('button, [role="button"]')].find((b) => visible(b) && CLOSE_WORDS.test(accName(b)));
+    if (btn) return btn;
+  }
+  return null;
+}
+
+/** The cookie-banner button to press, or null (the site profile's own button may be anywhere on the page). */
+export function findCookieButton(doc: Document, own?: string): Element | null {
+  const buttons = (scope: ParentNode): Element[] => [...scope.querySelectorAll('button, [role="button"], a[href="#"], input[type="button"], input[type="submit"]')].filter(visible);
+  if (own) {
+    const hit = buttons(doc).find((b) => norm(accName(b)).toLowerCase() === norm(own).toLowerCase());
+    if (hit) return hit;
+  }
+  const inBanner = [...doc.querySelectorAll(CONSENT_BOX)].filter(visible).flatMap((box) => buttons(box));
+  for (const re of COOKIE_CHOICES) {
+    const hit = inBanner.find((b) => re.test(norm(accName(b) || (b as HTMLInputElement).value || '')));
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export function findTarget(doc: Document, name: string, within?: string): Element | null {
   const n = norm(name);
   const all = [...doc.querySelectorAll(CLICKABLE)].filter(visible);
@@ -161,7 +211,8 @@ export function ruleCategoryHasProducts(doc: Document): RuleResult {
 export function ruleCategoryContainsProduct(doc: Document, name: string): RuleResult {
   const names = productNames(doc);
   const want = words(name);
-  const hit = names.find((n) => overlap(want, words(n)).length >= Math.min(2, want.length));
+  // Phase 2.2: a name with no comparable words is compared as a whole (never an automatic pass)
+  const hit = want.length ? names.find((n) => overlap(want, words(n)).length >= Math.min(2, want.length)) : flat(name) ? names.find((n) => flat(n).includes(flat(name)) || flat(name).includes(flat(n))) : undefined;
   return hit ? ok(hit) : fail(`listing should include a product like "${name}" (first products: ${names.slice(0, 5).join(' | ')})`);
 }
 
@@ -174,12 +225,7 @@ export function ruleProductTitleMatches(doc: Document, loc: { pathname: string }
 
 export function ruleProductBuyable(doc: Document): RuleResult {
   const main = doc.querySelector('main') ?? doc.body;
-  let priceRe: RegExp;
-  try {
-    priceRe = new RegExp(P.price);
-  } catch {
-    priceRe = new RegExp(DEFAULT_PROFILE.price);
-  }
+  const priceRe = safeRegExp(P.price, DEFAULT_PROFILE.price, '');
   const price = priceRe.test(text(main));
   const add = [...main.querySelectorAll('button,[role="button"]')].some((b) => visible(b) && addRe().test(accName(b)));
   return price && add ? ok() : fail(!price ? 'product should show a price' : 'product should be buyable');
@@ -355,11 +401,15 @@ export function ruleWaitGone(doc: Document, t: string): RuleResult {
 export function ruleFieldError(doc: Document, name: string, t = ''): RuleResult {
   const f = fieldByName(doc, name) as HTMLInputElement | undefined;
   if (!f) return fail(`no field named "${name}"`);
-  const want = norm(t).toLowerCase();
-  const desc = `${f.validationMessage ?? ''} ${doc.getElementById(f.getAttribute('aria-describedby') ?? '')?.textContent ?? ''}`.toLowerCase();
-  if (f.getAttribute('aria-invalid') === 'true' || (typeof f.checkValidity === 'function' && !f.checkValidity())) if (!want || desc.includes(want) || !desc.trim()) return ok();
+  // Phase 2.3: same rule as the Playwright library. Without an expected text: the field is invalid or shows an
+  // error box. With one: that text must be shown (in the browser's message, the described-by text or the box);
+  // an empty message never counts as a match.
+  const want = plain(norm(t));
+  const desc = plain(`${f.validationMessage ?? ''} ${doc.getElementById(f.getAttribute('aria-describedby') ?? '')?.textContent ?? ''}`);
+  const invalid = f.getAttribute('aria-invalid') === 'true' || (typeof f.checkValidity === 'function' && !f.checkValidity());
   const err = f.closest('.field, .form-group, label, div')?.querySelector('[role="alert"], .error, [class*="error"], .invalid-feedback, .mage-error');
-  return err && (!want || norm(err.textContent).toLowerCase().includes(want)) ? ok() : fail(`"${name}" should show an error${t ? ` "${t}"` : ''}`);
+  const pass = want ? desc.includes(want) || plain(err?.textContent ?? '').includes(want) : invalid || !!err;
+  return pass ? ok() : fail(`"${name}" should show an error${t ? ` "${t}"` : ''}`);
 }
 export function ruleTableHas(doc: Document, cells: string[]): RuleResult {
   const res = cells.map(wordsRe);

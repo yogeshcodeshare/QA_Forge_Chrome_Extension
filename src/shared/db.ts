@@ -72,4 +72,5 @@ export const db = {
     return all.slice(0, 50);
   },
   deleteRun: (id: string) => tx('runs', 'readwrite', (s) => void s.delete(id)),
+  allRuns: () => tx<RunRecord[]>('runs', 'readonly', (s) => s.getAll()),
 };

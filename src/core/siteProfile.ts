@@ -122,7 +122,8 @@ export function detectProfile(doc: Document, url: string): { profile: SiteProfil
   const cur = /(SAR|AED|USD|EUR|GBP|INR|QAR|KWD|BHD|OMR|EGP|\$|€|£|₹|﷼|ر\.س)\s?\d|\d[\d.,]*\s?(SAR|AED|USD|EUR|GBP|INR|€|£|₹|﷼|ر\.س)/.exec(body);
   if (cur) seen.push(`prices like "${cur[0]}"`);
   // what kind of site
-  const shop = !!card || add.length > 0 || !!cur;
+  // Phase 2.11: product cards or an add-to-cart button make a shop; prices alone don't (blogs, SaaS pricing pages)
+  const shop = !!card || add.length > 0;
   const forms = doc.querySelectorAll('form input:not([type=hidden]), form select, form textarea').length >= 6;
   const saas = /dashboard|workspace|sign in|log in|settings/i.test(buttons.join(' ')) && !shop;
   profile.kind = shop ? 'shop' : saas ? 'saas' : forms ? 'forms' : 'content';
@@ -144,6 +145,18 @@ export function detectProfile(doc: Document, url: string): { profile: SiteProfil
   return { profile, seen };
 }
 
+/** Phase 2.11: longer profile patterns are ignored (a run-away pattern could freeze the page). */
+export const MAX_PATTERN = 300;
+/** A profile pattern, or the default when it is invalid or too long. */
+export function safeRegExp(src: string, fallback: string, flags = 'i'): RegExp {
+  try {
+    if (src.length > MAX_PATTERN) throw new Error('too long');
+    return new RegExp(src, flags);
+  } catch {
+    return new RegExp(fallback, flags);
+  }
+}
+
 /** Which kind of page this is, by the profile (the defaults catch common shop platforms). */
 export function pageKindBy(p: ReturnType<typeof effectiveProfile>, doc: Document, pathname: string): 'product' | 'category' | 'search' | 'home' | 'page' {
   const ld = [...doc.querySelectorAll('script[type="application/ld+json"]')].map((s) => s.textContent ?? '').join(' ');
@@ -156,7 +169,7 @@ export function pageKindBy(p: ReturnType<typeof effectiveProfile>, doc: Document
       /* bad selector */
     }
     try {
-      if (r.url && new RegExp(r.url, 'i').test(pathname)) return true;
+      if (r.url && r.url.length <= MAX_PATTERN && new RegExp(r.url, 'i').test(pathname)) return true;
     } catch {
       /* bad regex */
     }

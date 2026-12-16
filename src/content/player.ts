@@ -24,6 +24,8 @@ export type PlayerMsg =
   | { type: 'PLAY_BADGE'; text: string; state: 'run' | 'ok' | 'fail' | 'pause' }
   /** Tab-group runs (plan steps): find a link/button/field by its visible name. */
   | { type: 'PLAY_FIND'; kind: 'target' | 'field'; name: string; within?: string; timeoutMs: number }
+  | { type: 'PLAY_COOKIES'; own?: string; timeoutMs: number }
+  | { type: 'PLAY_POPUP' }
   /** Tab-group runs: a rule check from the QA Forge rules, retried until it passes or times out. */
   | { type: 'PLAY_RULE'; rule: RuleName; args: unknown[]; timeoutMs: number }
   /** Tab-group runs: every banner button on the page (scrolls through the page first). */
@@ -196,6 +198,19 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
           await sleep(150);
         }
         return res;
+      }
+      case 'PLAY_POPUP': {
+        const el = rules.findPopupClose(document);
+        return el ? { found: true, ...(await center(el)) } : { found: false, x: 0, y: 0 };
+      }
+      case 'PLAY_COOKIES': {
+        const end = Date.now() + msg.timeoutMs;
+        do {
+          const el = rules.findCookieButton(document, msg.own);
+          if (el) return { found: true, ...(await center(el)) };
+          await sleep(150);
+        } while (Date.now() < end);
+        return { found: false, x: 0, y: 0 };
       }
       case 'PLAY_FIND': {
         const end = Date.now() + msg.timeoutMs;

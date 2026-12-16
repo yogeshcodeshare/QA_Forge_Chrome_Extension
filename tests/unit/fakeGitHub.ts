@@ -109,6 +109,11 @@ export function fakeFetch(state: FakeState): typeof fetch {
       const h = branchHead(refGet[1]);
       return h ? json(200, { object: { sha: h } }) : json(404, { message: 'Not Found' });
     }
+    const matching = rest.match(/^\/git\/matching-refs\/heads\/(.*)$/);
+    if (matching && method === 'GET') {
+      const pre = decodeURIComponent(matching[1]);
+      return json(200, Object.keys(repo.branches ?? {}).filter((b) => b.startsWith(pre)).map((b) => ({ ref: `refs/heads/${b}`, object: { sha: repo.branches![b] } })));
+    }
     if (rest === '/git/refs' && method === 'POST') {
       const b = String(body.ref).replace('refs/heads/', '');
       if (branchHead(b)) return json(422, { message: 'Reference already exists' });

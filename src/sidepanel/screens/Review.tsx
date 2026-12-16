@@ -2,7 +2,7 @@ import { aiReady as hasAi } from '../../ai/providers';
 import { RiskPicker } from '../components/RiskPicker';
 import { suggestRisk } from '../../core/risk';
 import { pickAi } from '../../ai/choose';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
 import { environmentsOf } from '../../core/environments';
 import { overviewOf, stepTexts } from '../../core/narration';
@@ -231,11 +231,25 @@ function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: ()
   const app = useApp();
   const [meta, setMeta] = useState<CaseMeta>(() => metaOf(draft));
   // Persist edits with the draft (title also becomes the draft title shown on Home).
+  // Phase 2.6: an edit made just before leaving this tab is saved too (it used to be lost with the timer).
+  const pending = useRef<Draft | null>(null);
   useEffect(() => {
-    const t = setTimeout(() => void save({ ...draft, meta, title: meta.title, page: meta.page, feature: meta.feature }), 300);
+    const d = { ...draft, meta, title: meta.title, page: meta.page, feature: meta.feature };
+    pending.current = d;
+    const t = setTimeout(() => {
+      pending.current = null;
+      void save(d);
+    }, 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta]);
+  useEffect(
+    () => () => {
+      if (pending.current) void save(pending.current);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const existingIds = app.data?.testCases.map((t) => t.id) ?? [];
   const id = draft.saved?.id ?? nextCaseId(meta.page, existingIds, meta.feature);

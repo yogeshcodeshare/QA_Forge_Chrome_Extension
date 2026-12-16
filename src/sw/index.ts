@@ -3,8 +3,8 @@
  * recording session (src/sw/recording.ts). Run orchestration (M5/M6) will join later.
  */
 import type { ContentToSw, PanelToSw } from '../shared/messages';
-import { handleLive, type LivePanelMsg } from './live';
-import { handleTabRun, type TabRunMsg } from './tabRun';
+import { handleLive, recoverLiveState, type LivePanelMsg } from './live';
+import { handleTabRun, recoverInterruptedRuns, type TabRunMsg } from './tabRun';
 import { handleContent, handlePanel, toggleCheckFromCommand, watchNavigation } from './recording';
 
 const openOnClick = (): void => {
@@ -37,3 +37,6 @@ chrome.commands.onCommand.addListener((cmd) => {
 });
 
 watchNavigation();
+// Phase 2.8: this file runs again whenever Chrome restarts the background worker
+void recoverInterruptedRuns().catch(() => undefined);
+void recoverLiveState().catch(() => undefined);

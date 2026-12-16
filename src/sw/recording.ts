@@ -229,12 +229,7 @@ export async function handleContent(msg: ContentToSw, sender: chrome.runtime.Mes
         const facts = msg.page.facts;
         await updateDraft(st.draftId, (dd) => ({ ...dd, pageFacts: [...(dd.pageFacts ?? []).filter((p) => p.url !== facts.url), facts].slice(-40) }));
       }
-      const d = await db.getDraft(st.draftId);
-      const last = d?.steps.filter((x) => x.type !== 'note').at(-1);
-      const strip = (u: string): string => u.split('#')[0];
-      if (last && ['click', 'press'].includes(last.type) && strip(msg.url) !== strip(last.url)) {
-        await addStep(st, { type: 'landed', url: msg.url, value: msg.page?.heading || undefined, pageKind: msg.page?.kind }, true);
-      }
+      await recordLanded(st, msg.url, msg.page);
       return null;
     }
     case 'REC_CHECK_EXIT':
@@ -243,8 +238,31 @@ export async function handleContent(msg: ContentToSw, sender: chrome.runtime.Mes
   }
 }
 
+/** A click or Enter that opened another page: "Lands on <kind> page '<heading>'" (with a screenshot). */
+async function recordLanded(st: RecState, url: string, page?: { kind?: string; heading?: string }): Promise<void> {
+  const d = await db.getDraft(st.draftId);
+  const last = d?.steps.filter((x) => x.type !== 'note').at(-1);
+  const strip = (u: string): string => u.split('#')[0];
+  if (last && ['click', 'press'].includes(last.type) && strip(url) !== strip(last.url)) {
+    await addStep(st, { type: 'landed', url, value: page?.heading || undefined, pageKind: page?.kind as Step['pageKind'] }, true);
+  }
+}
+
 /** Keep recording across page loads: re-inject after each top-level navigation. */
 export function watchNavigation(): void {
+  // Phase 2.10: single-page sites change the address without loading a page (React / Vue / Angular shops):
+  // record where the click landed there too, once the new view has drawn.
+  chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
+    if (d.frameId !== 0) return;
+    const st = await getState();
+    if (!st || d.tabId !== st.tabId) return;
+    await new Promise((r) => setTimeout(r, 700));
+    const facts = (await toTab(st.tabId, { type: 'REC_FACTS' })) as PageFacts | undefined;
+    if (facts) await updateDraft(st.draftId, (dd) => ({ ...dd, pageFacts: [...(dd.pageFacts ?? []).filter((p) => p.url !== facts.url), facts].slice(-40) }));
+    const now = await getState();
+    if (now && now.tabId === d.tabId) await recordLanded(now, d.url, facts ? { kind: facts.kind, heading: facts.heading } : undefined);
+  });
+
   chrome.webNavigation.onCompleted.addListener(async (d) => {
     if (d.frameId !== 0) return;
     const st = await getState();

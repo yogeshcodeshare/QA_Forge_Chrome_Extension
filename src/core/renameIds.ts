@@ -54,6 +54,11 @@ export async function renameChanges(gh: GitHubClient, p: Project): Promise<{ cha
   const changes: FileChange[] = [];
   if (!map.size) return { changes, map };
   const moved = new Set<string>();
+  // Phase 2.7: never overwrite a file that is already there (a new name that is taken stops the rename)
+  const exists = new Set(tree.map((t) => t.path));
+  const target = (oldPath: string, newPath: string): void => {
+    if (newPath !== oldPath && exists.has(newPath)) throw new Error(`Rename stopped: ${newPath} already exists in the repository. Nothing was changed.`);
+  };
   for (const c of cases) {
     const nid = map.get(c.id);
     if (!nid) continue;
@@ -61,11 +66,13 @@ export async function renameChanges(gh: GitHubClient, p: Project): Promise<{ cha
     const spec = tc.spec ? replaceIds(tc.spec, map) : undefined;
     const next: TestCase = { ...(JSON.parse(replaceIds(JSON.stringify(tc), map)) as TestCase), id: nid, legacyId: c.id, ...(spec ? { spec } : {}) };
     const np = path.replace(/[^/]+\.json$/, `${nid}.json`);
+    target(path, np);
     changes.push({ path: path, content: null }, { path: np, content: `${JSON.stringify(next, null, 2)}\n` });
     moved.add(path);
     if (tc.spec && spec && spec !== tc.spec) {
       const s = tree.find((t) => t.path === tc.spec);
       if (s) {
+        target(tc.spec, spec);
         changes.push({ path: tc.spec, content: null }, { path: spec, content: replaceIds(await read(s.sha), map) });
         moved.add(tc.spec);
       }
@@ -74,7 +81,8 @@ export async function renameChanges(gh: GitHubClient, p: Project): Promise<{ cha
   // every other text file that mentions an old id: plans, test data, the project file, other cases, specs
   for (const t of tree) {
     if (moved.has(t.path) || !TEXT.test(t.path) || /^(node_modules|\.git|test-results|playwright-report)\//.test(t.path)) continue;
-    if (!/^(tests|specs|test-data|testcases|docs|recordings)\/|^qa-forge\.project\.json$/.test(t.path)) continue;
+    // Phase 2.7: suites.json too (the run lists name tests by id)
+    if (!/^(tests|specs|test-data|testcases|docs|recordings)\/|^qa-forge\.project\.json$|^suites\.json$/.test(t.path)) continue;
     const text = await read(t.sha);
     const out = replaceIds(text, map);
     if (out !== text) changes.push({ path: t.path, content: out });

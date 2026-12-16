@@ -116,7 +116,9 @@ function RunHome({ onRun, onOpen, onTrends }: { onRun: (s: string) => void; onOp
 function StatusPill({ r }: { r: RunRecord }) {
   if (r.status === 'completed' && r.results) {
     const t = r.results.totals;
-    return <span className={`pill ${t.failed ? 'bad' : t.flaky ? 'warn' : 'ok'}`}>{t.passed}/{t.total} passed</span>;
+    // Phase 2.1: clean passes of the tests that ran (known bugs and flaky shown apart, as in every report)
+    const clean = t.passed - (t.knownBug ?? 0);
+    return <span className={`pill ${t.failed ? 'bad' : t.flaky || t.knownBug ? 'warn' : 'ok'}`}>{clean}/{t.total - t.skipped} passed{t.knownBug ? ` · 🐞${t.knownBug}` : ''}{t.flaky ? ` · ${t.flaky} flaky` : ''}</span>;
   }
   if (r.status === 'completed') return <span className={`pill ${r.conclusion === 'success' ? 'ok' : 'bad'}`}>{r.conclusion}</span>;
   if (r.status === 'error') return <span className="pill bad">error</span>;

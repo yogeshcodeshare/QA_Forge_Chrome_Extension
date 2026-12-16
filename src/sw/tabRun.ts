@@ -19,11 +19,18 @@ export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string;
 
 const STEP_TIMEOUT = 12_000;
 let stopRequested = false;
+/** Phase 2.8: why the browser control ended on its own (debugging bar closed, tab closed), or null. */
+let detached: string | null = null;
+/** The run this worker is doing (Phase 2.8 recovery leaves it alone). */
+let currentRunId: string | null = null;
+const DETACHED = 'Not run: the run stopped because Chrome\'s debugging bar (or the test window) was closed.';
 let running = false;
 /** G1: the run's site is production (from the panel's environments). */
 let production = false;
 /** Phase 0.4: the tester ticked "Also run the tests tagged @destructive" for this production run. */
 let allowDestructive = false;
+/** The site profile's own cookie button text (Settings → Site profile). */
+let cookieButton: string | undefined;
 const ASK_STOP = (what: string): string => `Stopped before ${what}: on the live site it changes real data (production guard). Tick "Also run the tests tagged @destructive" if you mean it, or run on a test environment.`;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -64,15 +71,22 @@ async function rule(tabId: number, name: RuleName, args: unknown[] = [], timeout
   return toPlayer(tabId, { type: 'PLAY_RULE', rule: name, args, timeoutMs });
 }
 
+/** A marketing pop-up covering the page (spin-to-win, newsletter) is closed before a click or typing. */
+async function closePopup(tabId: number): Promise<void> {
+  for (let i = 0; i < 2; i++) {
+    const r = await toPlayer<{ found: boolean; x: number; y: number }>(tabId, { type: 'PLAY_POPUP' }).catch(() => ({ found: false, x: 0, y: 0 }));
+    if (!r.found) return;
+    await mouseClick(tabId, r.x, r.y);
+    await sleep(400);
+  }
+}
+
 async function acceptCookies(tabId: number): Promise<void> {
-  // The first name waits a moment for the banner to appear; the others are checked at once.
-  for (const [i, name] of ['Accept Necessary Cookies', 'Reject All', 'Necessary only', 'Accept All Cookies', 'Accept', 'Accept all', 'Agree', 'Got it', 'OK'].entries()) {
-    const r = await toPlayer<{ found: boolean; x: number; y: number }>(tabId, { type: 'PLAY_FIND', kind: 'target', name, timeoutMs: i === 0 ? 1000 : 50 }).catch(() => ({ found: false, x: 0, y: 0 }));
-    if (r.found) {
-      await mouseClick(tabId, r.x, r.y);
-      await sleep(400);
-      return;
-    }
+  // Phase 2.11: the site profile's own button, else a privacy-friendly choice inside a cookie banner (any language)
+  const r = await toPlayer<{ found: boolean; x: number; y: number }>(tabId, { type: 'PLAY_COOKIES', own: cookieButton, timeoutMs: 1200 }).catch(() => ({ found: false, x: 0, y: 0 }));
+  if (r.found) {
+    await mouseClick(tabId, r.x, r.y);
+    await sleep(400);
   }
 }
 
@@ -90,6 +104,7 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
       const g = production ? stepGuard(`Click "${s.text}"`) : null;
       if (g === 'block') return `Stopped before "${s.text}": on the live site it would pay or place a real order (production guard). Run this test on a test environment.`;
       if (g === 'ask' && !allowDestructive) return ASK_STOP(`"${s.text}"`);
+      await closePopup(tabId);
       const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'target', name: s.text, within: s.within, timeoutMs: STEP_TIMEOUT });
       if (!r.found) return r.info ?? `"${s.text}" not found`;
       const before = await urlOf(tabId);
@@ -98,6 +113,7 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
       return null;
     }
     case 'fill': {
+      await closePopup(tabId);
       const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'field', name: s.field, timeoutMs: STEP_TIMEOUT });
       if (!r.found) return r.info ?? `field "${s.field}" not found`;
       await mouseClick(tabId, r.x, r.y);
@@ -281,6 +297,7 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
   // Known bug (test.fail): failing as expected counts as passed; passing means it may be fixed (Playwright semantics).
   // A production-guard stop is neither a pass nor a failure (the test could not run here), known bug or not.
   const guarded = /production guard/.test(error ?? '');
+  if (detached) return { id: c.id, title: `${c.id} ${c.title}`, project: 'this Chrome', tags: c.tags, status: 'skipped', skipReason: DETACHED, durationMs: Date.now() - started, steps };
   const status: CaseResult['status'] = guarded ? 'skipped' : stopRequested && !failed && steps.length < c.plan.length ? 'skipped' : c.knownBug ? (failed ? 'passed' : 'failed') : failed ? 'failed' : 'passed';
   return {
     id: c.id,
@@ -296,16 +313,31 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
   };
 }
 
+/** Phase 2.1: the same counting as GitHub / PC runs (a known bug failing as expected is counted apart). */
+function totalsOf(cases: CaseResult[], total: number): NonNullable<RunRecord['results']>['totals'] {
+  const n = (s: CaseResult['status']): number => cases.filter((x) => x.status === s).length;
+  return { total, passed: n('passed'), failed: n('failed'), flaky: 0, skipped: n('skipped'), knownBug: cases.filter((x) => x.status === 'passed' && x.knownBug).length };
+}
+
 async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<void> {
   production = !!msg.production;
   allowDestructive = !!msg.allowDestructive;
   setPlayerProfile(msg.profile);
+  cookieButton = (msg.profile as { cookieButton?: string } | undefined)?.cookieButton || undefined;
   // In front, so the tester sees the run (it used to open behind the current window and looked like nothing happened).
   const win = await chrome.windows.create({ url: 'about:blank', focused: true, state: 'normal', width: 1280, height: 900 });
   const tabId = win.tabs![0].id!;
   const group = await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: win.id } });
   await chrome.tabGroups.update(group, { title: 'QA Forge', color: 'purple' });
   const cases: CaseResult[] = [];
+  detached = null;
+  // Phase 2.8: closing the "debugging" bar (or the window) is a Stop, not a pile of failures
+  const onDetach = (src: chrome.debugger.Debuggee, reason: string): void => {
+    if (src.tabId !== tabId) return;
+    detached = reason || 'detached';
+    stopRequested = true;
+  };
+  chrome.debugger.onDetach.addListener(onDetach);
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     if (production) {
@@ -316,18 +348,36 @@ async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<
       if (stopRequested) break;
       await update(msg.runId, { status: 'in_progress', phase: `Running ${c.id} ${c.title}`.slice(0, 80) });
       cases.push(await runCase(tabId, msg.baseUrl, c));
-      const totals = { total: msg.cases.length, passed: cases.filter((x) => x.status === 'passed').length, failed: cases.filter((x) => x.status === 'failed').length, flaky: 0, skipped: cases.filter((x) => x.status === 'skipped').length };
+      const totals = totalsOf(cases, msg.cases.length);
       await update(msg.runId, { results: { totals, cases: [...cases] } });
     }
   } finally {
+    chrome.debugger.onDetach.removeListener(onDetach);
     stopNetGuard();
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
-    const totals = { total: cases.length, passed: cases.filter((x) => x.status === 'passed').length, failed: cases.filter((x) => x.status === 'failed').length, flaky: 0, skipped: cases.filter((x) => x.status === 'skipped').length };
-    await update(msg.runId, { status: 'completed', conclusion: totals.failed ? 'failure' : 'success', phase: '', finishedAt: Date.now(), results: { totals, cases }, ...(stopRequested ? { error: 'Stopped.' } : {}) });
+    // Phase 2.8: tests a Stop left out are listed as skipped (the total still says how many were chosen)
+    for (const c of msg.cases.slice(cases.length)) cases.push({ id: c.id, title: `${c.id} ${c.title}`, project: 'this Chrome', tags: c.tags, status: 'skipped', skipReason: detached ? DETACHED : 'Not run: the run was stopped.', durationMs: 0, steps: [] });
+    const totals = totalsOf(cases, cases.length);
+    await update(msg.runId, { status: 'completed', conclusion: stopRequested ? 'cancelled' : totals.failed ? 'failure' : 'success', phase: '', finishedAt: Date.now(), results: { totals, cases }, ...(stopRequested ? { error: detached ? 'Stopped: Chrome\'s debugging bar (or the test window) was closed.' : 'Stopped.' } : {}) });
     await chrome.windows.remove(win.id!).catch(() => undefined);
     running = false;
     stopRequested = false;
   }
+}
+
+/**
+ * Phase 2.8: Chrome may restart the extension's background worker (update, crash, long idle). A run that was
+ * going on then can never finish: mark it stopped instead of showing "running" forever.
+ */
+export async function recoverInterruptedRuns(): Promise<number> {
+  await new Promise((r) => setTimeout(r, 1500)); // let a start message that woke the worker be handled first
+  const stale = (await db.allRuns()).filter((r) => r.mode === 'tab' && (r.status === 'in_progress' || r.status === 'queued'));
+  for (const r of stale) {
+    // the worker may have woken up FOR a new run: never touch the run this worker is doing
+    if (r.id === currentRunId) continue;
+    await db.putRun({ ...r, status: 'completed', conclusion: 'cancelled', phase: '', finishedAt: Date.now(), error: 'Stopped: QA Forge was restarted by Chrome while this ran. Run it again.' });
+  }
+  return stale.length;
 }
 
 export async function handleTabRun(msg: TabRunMsg): Promise<unknown> {
@@ -337,6 +387,7 @@ export async function handleTabRun(msg: TabRunMsg): Promise<unknown> {
   }
   if (running) return { error: 'A tab-group run is already in progress.' };
   running = true;
+  currentRunId = msg.runId;
   stopRequested = false;
   run(msg).catch(async (e: Error) => {
     running = false;

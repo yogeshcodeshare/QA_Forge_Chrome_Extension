@@ -18,11 +18,17 @@ const isCase = isCasePath;
  * Read the repo as it is NOW and generate the files for this recording:
  * next free id, current locator file and data.json, so the preview equals what gets committed.
  */
-export async function prepareSave(gh: GitHubClient, project: Project, draft: Draft, meta: CaseInput, branch = project.defaultBranch): Promise<Prepared> {
+export async function prepareSave(gh: GitHubClient, project: Project, draft: Draft, meta: CaseInput, branch = project.defaultBranch, ownBranch?: string): Promise<Prepared> {
   const headSha = await gh.getHeadSha(project.owner, project.repo, branch);
   const tree = await gh.getTree(project.owner, project.repo, headSha);
   const blobs = new Map(tree.filter((t) => t.type === 'blob').map((t) => [t.path, t.sha]));
   const ids = [...blobs.keys()].filter(isCase).map((p) => p.split('/').pop()!.replace('.json', ''));
+  // Phase 2.6: ids taken by saves still waiting in a pull request count too (two testers no longer get the same id)
+  for (const b of await gh.branchNames(project.owner, project.repo, 'qa-forge/')) {
+    if (b === ownBranch) continue; // this save's own branch (a retry)
+    const m = /^qa-forge\/(tc-[a-z0-9]+(?:-[a-z0-9]+)*?-\d{3,})(?:-|$)/i.exec(b);
+    if (m) ids.push(m[1].toUpperCase());
+  }
   const probe = draftToTestCase(draft, meta, 'TC-X-000');
   const id = nextCaseId(probe.page, ids, probe.feature);
   const tc = draftToTestCase(draft, meta, id);
@@ -57,8 +63,9 @@ export interface SaveResult {
  * If someone pushed meanwhile (ref moved), regenerate against the new head and retry once.
  */
 export async function saveToGitHub(gh: GitHubClient, project: Project, draft: Draft, meta: CaseInput, mode: 'commit' | 'pr'): Promise<SaveResult> {
+  let madeBranch: string | undefined; // Phase 2.6: a retry reuses the branch it already made (no stray branches)
   for (let attempt = 0; ; attempt++) {
-    const prep = await prepareSave(gh, project, draft, meta);
+    const prep = await prepareSave(gh, project, draft, meta, project.defaultBranch, madeBranch);
     const title = `${prep.id} ${meta.title.trim()}`;
     const message = `Add ${title}\n\nRecorded with QA Forge (page: ${meta.page}, feature: ${meta.feature}).\nFiles: ${prep.files.map((f) => f.path).join(', ')}`;
     const changes = prep.files.map((f) => ({ path: f.path, content: f.content }));
@@ -67,8 +74,11 @@ export async function saveToGitHub(gh: GitHubClient, project: Project, draft: Dr
         const commitSha = await gh.commitFiles(project.owner, project.repo, project.defaultBranch, changes, message);
         return { id: prep.id, mode, commitSha, files: changes.map((c) => c.path) };
       }
-      const branch = `qa-forge/${prep.id.toLowerCase()}-${Date.now().toString(36)}`;
-      await gh.createBranch(project.owner, project.repo, branch, prep.headSha);
+      const branch = madeBranch ?? `qa-forge/${prep.id.toLowerCase()}-${Date.now().toString(36)}`;
+      if (!madeBranch) {
+        await gh.createBranch(project.owner, project.repo, branch, prep.headSha);
+        madeBranch = branch;
+      }
       const commitSha = await gh.commitFiles(project.owner, project.repo, branch, changes, message);
       const pr = await gh.createPull(project.owner, project.repo, {
         title,
@@ -93,7 +103,9 @@ export async function saveToGitHub(gh: GitHubClient, project: Project, draft: Dr
       });
       return { id: prep.id, mode, commitSha, prUrl: pr.html_url, files: changes.map((c) => c.path) };
     } catch (e) {
-      if (attempt === 0 && e instanceof GitHubError && e.code === 'GH_CONFLICT' && mode === 'commit') continue;
+      if (attempt === 0 && e instanceof GitHubError && (e.code === 'GH_CONFLICT' || e.code === 'GH_NETWORK') && !(mode === 'pr' && /pull request already exists/i.test(e.message))) continue;
+      if (e instanceof GitHubError && e.code === 'GH_CONFLICT')
+        throw new GitHubError(e.status, `Someone else changed the repository while this was saving, twice in a row. Nothing was lost: press Save again. (${e.message})`, e.code);
       throw e;
     }
   }

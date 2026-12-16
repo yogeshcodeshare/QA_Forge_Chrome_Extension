@@ -31,6 +31,7 @@ describe('test case ids: TC-<PAGE>-<FEATURE>-<NNN>, old ids still read', () => {
       'specs/banner.plan.md': '#### 1.1 TC-HOME-001 Banner',
       'test-data/data.json': '{"ai":{"TC-HOME-001":{"k":"v"}}}',
       'qa-forge.project.json': '{"excluded":["TC-HOME-001"]}',
+      'suites.json': '{"release-sanity":["TC-HOME-001"]}',
       'testcases/testcase.schema.json': JSON.stringify({ properties: { id: { type: 'string', pattern: '^TC-[A-Z]+-\\d{3}$' } } }),
     };
     const state = newState(files);
@@ -46,6 +47,17 @@ describe('test case ids: TC-<PAGE>-<FEATURE>-<NNN>, old ids still read', () => {
     expect(by['specs/banner.plan.md']).toContain('TC-HOME-BANNER-001');
     expect(by['test-data/data.json']).toContain('"TC-HOME-BANNER-001"');
     expect(by['qa-forge.project.json']).toContain('TC-HOME-BANNER-001');
+    expect(by['suites.json']).toContain('TC-HOME-BANNER-001'); // Phase 2.7
     expect(JSON.parse(by['testcases/testcase.schema.json']!).properties.legacyId).toBeTruthy();
+  });
+  it('stops (changes nothing) when a new name is already taken', async () => {
+    const state = newState({
+      'testcases/home/TC-HOME-001.json': JSON.stringify({ id: 'TC-HOME-001', title: 'Banner', page: 'home', feature: 'banner' }),
+      // a stray file with the new name, not a valid case (so the plan still picks 001)
+      'testcases/home/TC-HOME-BANNER-001.json': 'not json',
+    });
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    const project: Project = { id: 'tester/Lego_QA_Forge', owner: 'tester', repo: 'Lego_QA_Forge', name: 'X', baseUrl: 'https://x.test', defaultBranch: 'main', addedAt: 0 };
+    await expect(renameChanges(gh, project)).rejects.toThrow(/already exists/);
   });
 });

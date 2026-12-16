@@ -16,6 +16,25 @@ export class GitHubError extends Error {
 
 export type FetchLike = typeof fetch;
 
+/** Phase 2.5: a GitHub call that takes longer than this fails with a clear message instead of spinning forever. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** A branch name in an address: each part encoded, the slashes kept ("qa-forge/heal-1"). */
+const branchPath = (b: string): string => b.split('/').map(encodeURIComponent).join('/');
+/** Run `fn` over the items, at most `limit` at a time; results in the same order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
 export interface GhUser {
   login: string;
   name: string | null;
@@ -62,10 +81,15 @@ export class GitHubClient {
     private readonly fetchImpl: FetchLike = (...a) => fetch(...a),
   ) {}
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /**
+   * Phase 2.5: every call has a time limit (a stalled network no longer spins forever), and GitHub's "slow down"
+   * answers (429, or 403 with Retry-After / rate limit left) are waited out and retried a few times.
+   */
+  private async request<T>(method: string, path: string, body?: unknown, attempt = 0): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchImpl(`${API}${path}`, {
+        signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined,
         method,
         headers: {
           Accept: 'application/vnd.github+json',
@@ -79,9 +103,21 @@ export class GitHubClient {
         cache: 'no-cache',
       });
     } catch (e) {
-      throw new GitHubError(0, `Network error: ${(e as Error).message}`, 'GH_NETWORK');
+      const err = e as Error;
+      if (err.name === 'TimeoutError' || err.name === 'AbortError') throw new GitHubError(0, `GitHub did not answer within ${REQUEST_TIMEOUT_MS / 1000} s (${method} ${path.split('?')[0]}). Check the internet connection and try again.`, 'GH_NETWORK');
+      throw new GitHubError(0, `Network error: ${err.message}`, 'GH_NETWORK');
     }
     if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T;
+    const retryAfter = Number(res.headers.get('retry-after') ?? '');
+    const limited = res.status === 429 || (res.status === 403 && (retryAfter > 0 || res.headers.get('x-ratelimit-remaining') === '0'));
+    if (limited && attempt < 3) {
+      const reset = Number(res.headers.get('x-ratelimit-reset') ?? '') * 1000 - Date.now();
+      const wait = retryAfter > 0 ? retryAfter * 1000 : reset > 0 ? reset : 2 ** attempt * 2000;
+      if (wait <= 60_000) {
+        await new Promise((r) => setTimeout(r, wait));
+        return this.request<T>(method, path, body, attempt + 1);
+      }
+    }
 
     let msg = res.statusText;
     try {
@@ -108,7 +144,18 @@ export class GitHubClient {
 
   /** Repos this token can use (a fine-grained token with "Only select repositories" returns just those). */
   listMyRepos(): Promise<GhRepo[]> {
-    return this.request('GET', '/user/repos?per_page=100&sort=updated');
+    return this.paged<GhRepo>('/user/repos?per_page=100&sort=updated');
+  }
+
+  /** Phase 2.5: every page of a list (GitHub gives 100 at most per page), up to `max` pages. */
+  private async paged<T>(path: string, max = 10): Promise<T[]> {
+    const out: T[] = [];
+    for (let page = 1; page <= max; page++) {
+      const items = await this.request<T[]>('GET', `${path}${path.includes('?') ? '&' : '?'}page=${page}`);
+      out.push(...items);
+      if (items.length < 100) break;
+    }
+    return out;
   }
 
   getRepo(owner: string, repo: string): Promise<GhRepo> {
@@ -116,13 +163,25 @@ export class GitHubClient {
   }
 
   async getHeadSha(owner: string, repo: string, branch: string): Promise<string> {
-    const ref = await this.request<{ object: { sha: string } }>('GET', `/repos/${owner}/${repo}/git/ref/heads/${branch}`);
+    const ref = await this.request<{ object: { sha: string } }>('GET', `/repos/${owner}/${repo}/git/ref/heads/${branchPath(branch)}`);
     return ref.object.sha;
   }
 
   async getTree(owner: string, repo: string, sha: string): Promise<TreeEntry[]> {
     const t = await this.request<{ tree: TreeEntry[]; truncated: boolean }>('GET', `/repos/${owner}/${repo}/git/trees/${sha}?recursive=1`);
-    return t.tree;
+    if (!t.truncated) return t.tree;
+    // Phase 2.5: a very large repo: GitHub cut the list short. Read it folder by folder instead of missing files.
+    const walk = async (treeSha: string, prefix: string): Promise<TreeEntry[]> => {
+      const part = await this.request<{ tree: TreeEntry[] }>('GET', `/repos/${owner}/${repo}/git/trees/${treeSha}`);
+      const out: TreeEntry[] = [];
+      for (const e of part.tree) {
+        const full = { ...e, path: prefix + e.path };
+        out.push(full);
+        if (e.type === 'tree' && !/^(node_modules|\.git|test-results|playwright-report|blob-report)$/.test(e.path)) out.push(...(await walk(e.sha, `${full.path}/`)));
+      }
+      return out;
+    };
+    return walk(sha, '');
   }
 
   async getBlobText(owner: string, repo: string, sha: string): Promise<string> {
@@ -198,7 +257,7 @@ export class GitHubClient {
 
   listIssues(owner: string, repo: string, q: { labels?: string; state?: 'open' | 'closed' | 'all' }): Promise<GhIssue[]> {
     const qs = new URLSearchParams({ per_page: '100', state: q.state ?? 'open', ...(q.labels ? { labels: q.labels } : {}) });
-    return this.request('GET', `/repos/${owner}/${repo}/issues?${qs}`);
+    return this.paged<GhIssue>(`/repos/${owner}/${repo}/issues?${qs}`, 5);
   }
 
   createIssue(owner: string, repo: string, opts: { title: string; body: string; labels?: string[] }): Promise<GhIssue> {
@@ -240,6 +299,16 @@ export class GitHubClient {
     }
   }
 
+  /** Phase 2.6: names of the branches that start with `prefix` ("qa-forge/"): saves waiting in a pull request. */
+  async branchNames(owner: string, repo: string, prefix: string): Promise<string[]> {
+    try {
+      const refs = await this.request<{ ref: string }[]>('GET', `/repos/${owner}/${repo}/git/matching-refs/heads/${branchPath(prefix)}`);
+      return refs.map((r) => r.ref.replace(/^refs\/heads\//, ''));
+    } catch {
+      return []; // older token / no access: the ids in the repo are still used
+    }
+  }
+
   async createBranch(owner: string, repo: string, branch: string, fromSha: string): Promise<void> {
     await this.request('POST', `/repos/${owner}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: fromSha });
   }
@@ -257,8 +326,8 @@ export class GitHubClient {
     const headSha = await this.getHeadSha(owner, repo, branch);
     const headCommit = await this.request<{ tree: { sha: string } }>('GET', `${base}/git/commits/${headSha}`);
 
-    const tree = await Promise.all(
-      changes.map(async (c) =>
+    // Phase 2.5: 6 uploads at a time (a big save no longer trips GitHub's abuse limit)
+    const tree = await mapLimit(changes, 6, async (c) =>
         c.content === null
           ? { path: c.path, mode: '100644', type: 'blob', sha: null }
           : {
@@ -267,11 +336,10 @@ export class GitHubClient {
               type: 'blob',
               sha: (await this.request<{ sha: string }>('POST', `${base}/git/blobs`, { content: c.content, encoding: c.encoding ?? 'utf-8' })).sha,
             },
-      ),
     );
     const newTree = await this.request<{ sha: string }>('POST', `${base}/git/trees`, { base_tree: headCommit.tree.sha, tree });
     const commit = await this.request<{ sha: string }>('POST', `${base}/git/commits`, { message, tree: newTree.sha, parents: [headSha] });
-    await this.request('PATCH', `${base}/git/refs/heads/${branch}`, { sha: commit.sha, force: false });
+    await this.request('PATCH', `${base}/git/refs/heads/${branchPath(branch)}`, { sha: commit.sha, force: false });
     return commit.sha;
   }
 }

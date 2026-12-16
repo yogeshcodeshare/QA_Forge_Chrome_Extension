@@ -44,6 +44,11 @@ async function setState(s: LiveState | null): Promise<void> {
   else await chrome.storage.session.remove(KEY);
   chrome.runtime.sendMessage({ type: 'LIVE_STATE', state: s }).catch(() => undefined);
 }
+/** Phase 2.8: after a background restart, a replay that was running or paused can't go on: show it stopped. */
+export async function recoverLiveState(): Promise<void> {
+  const s = await getState();
+  if (s && (s.status === 'running' || s.status === 'paused')) await setState({ ...s, status: 'stopped', finishedAt: Date.now() });
+}
 async function getState(): Promise<LiveState | null> {
   return ((await chrome.storage.session.get(KEY))[KEY] as LiveState | undefined) ?? null;
 }

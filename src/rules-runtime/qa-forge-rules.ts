@@ -1,4 +1,4 @@
-// qa-forge-rules v5
+// qa-forge-rules v6
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
@@ -46,8 +46,11 @@ export function siteProfile(): Profile {
   loaded = { ...DEFAULTS, ...sp, pages: { ...DEFAULTS.pages, ...(sp.pages ?? {}) }, brandWords: sp.brandWords ?? [] };
   return loaded;
 }
+const MAX_PATTERN = 300;
+/** A pattern from the site profile; an invalid or very long one (could freeze the page) uses the default. */
 const re = (src: string, fallback: string, flags = 'i'): RegExp => {
   try {
+    if (src.length > MAX_PATTERN) throw new Error('too long');
     return new RegExp(src, flags);
   } catch {
     return new RegExp(fallback, flags);
@@ -57,9 +60,19 @@ const re = (src: string, fallback: string, flags = 'i'): RegExp => {
 const norm = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
 // Filler words only; the site's own name comes from the site profile (brandWords).
 const STOP = new Set(['the', 'and', 'for', 'with', 'your', 'our', 'now', 'shop', 'all', 'buy', 'set', 'sets', 'cart', 'add', 'sale', 'sales', 'offer', 'offers', 'deal', 'deals', 'view', 'more', 'see', 'get', 'store', 'official', 'desktop', 'mobile', 'banner', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'website', 'main', 'new']);
+/** Lower case without accents ("Café Crème" → "cafe creme"); the same on both sides of every comparison. */
+const unaccent = (s: string): string => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase();
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 /** Meaningful words (3+ letters, not filler), lower-case. "HB-Super-Summer-Sale" → super, summer, sale. */
 export function words(s: string): string[] {
-  return [...new Set(norm(s).replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[®™©]/g, '').split(/[^a-z0-9؀-ۿ]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)))];
+  // Phase 2.2: letters of every language (café, größe, товар, उत्पाद, 商品); accents ignored on both sides;
+  // Chinese / Japanese / Korean have no spaces, so they are compared in pairs of characters.
+  const out: string[] = [];
+  for (const w of unaccent(norm(s).replace(/([a-z])([A-Z])/g, '$1 $2')).replace(/[®™©]/g, '').split(/[^\p{L}\p{N}]+/u)) {
+    if (CJK.test(w)) for (let i = 0; i < Math.max(1, w.length - 1); i++) out.push(w.slice(i, i + 2));
+    else if (w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)) out.push(w);
+  }
+  return [...new Set(out)];
 }
 /** Length of the common start of two words. */
 const stem = (a: string, b: string): number => {
@@ -93,10 +106,34 @@ export function sitePath(path: string): string {
 
 export async function open(page: Page, path: string): Promise<void> {
   await page.goto(sitePath(path), { waitUntil: 'domcontentloaded' });
+  await acceptCookies(page);
+}
+
+/**
+ * Cookie banners: only buttons INSIDE a cookie / consent banner are pressed (a plain "OK" or "Agree" elsewhere
+ * could accept terms on a checkout page); the site profile's own button first, then the most privacy-friendly
+ * choice, in several languages. Same rule as QA Forge's "In this Chrome" runs.
+ */
+const CONSENT_BOX = '[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="gdpr" i],[class*="gdpr" i],[id*="onetrust" i],[class*="onetrust" i],[id*="didomi" i],[class*="cmp" i],[id*="usercentrics" i],[aria-label*="cookie" i],[aria-label*="consent" i],[aria-describedby*="cookie" i]';
+const COOKIE_CHOICES = [
+  /^(accept )?(only )?(strictly )?necessary( cookies)?( only)?$|^reject( all)?$|^decline( all)?$|^deny$|^only essential/i,
+  /^(alle )?ablehnen$|^nur notwendige|^tout refuser$|^refuser$|^rechazar( todo)?$|^solo necesarias|^rejeitar( tudo)?$|^رفض|^الضرورية فقط/i,
+  /^(accept|accept all|accept cookies|allow all|agree|i agree|got it|ok|okay|alle akzeptieren|akzeptieren|tout accepter|accepter|aceptar( todo)?|aceitar( tudo)?|موافق|قبول|قبول الكل|स्वीकार करें)$/i,
+];
+export async function acceptCookies(page: Page): Promise<void> {
   const own = siteProfile().cookieButton;
-  for (const name of [...(own ? [new RegExp(`^\\s*${own.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i')] : []), /accept necessary|reject all|necessary only/i, /^(accept|accept all|agree|got it|ok)$/i]) {
-    const b = page.getByRole('button', { name }).first();
-    if (await b.isVisible().catch(() => false)) await b.click({ timeout: 3000 }).catch(() => undefined);
+  const tries: Locator[] = [
+    ...(own ? [page.getByRole('button', { name: own, exact: true })] : []),
+    ...COOKIE_CHOICES.map((name) => page.locator(CONSENT_BOX).getByRole('button', { name })),
+  ];
+  for (const [i, b] of tries.entries()) {
+    const first = b.filter({ visible: true }).first();
+    // the first try waits a moment for the banner to appear; the others are checked at once
+    const shown = i === 0 ? await first.waitFor({ state: 'visible', timeout: 1500 }).then(() => true, () => false) : await first.isVisible().catch(() => false);
+    if (shown) {
+      await first.click({ timeout: 3000 }).catch(() => undefined);
+      return;
+    }
   }
 }
 
@@ -120,8 +157,9 @@ export async function target(page: Page, text: string, within?: string): Promise
   // this text around it: "Shop now" on the Retired banner, not simply the first "Shop now" of the page.
   await page.evaluate(
     ({ text, within }) => {
-      const flat = (s: string): string => s.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, '');
+      const flat = (s: string): string => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
       const want = flat(within);
+      if (!want) return;
       document.querySelectorAll('[data-qa-forge-target]').forEach((e) => e.removeAttribute('data-qa-forge-target'));
       const buttons = [...document.querySelectorAll('a, button, [role="button"], [role="link"]')].filter((a) => (a as HTMLElement).innerText.trim() === text && a.getBoundingClientRect().width > 0);
       const imgs = [...document.querySelectorAll('img')].filter((i) => flat(`${i.alt} ${decodeURIComponent((i.currentSrc || i.src).split('/').pop() ?? '')}`).includes(want));
@@ -195,7 +233,7 @@ export async function pageKind(page: Page): Promise<'product' | 'category' | 'se
         /* bad selector */
       }
       try {
-        if (r.url && new RegExp(r.url, 'i').test(location.pathname)) return true;
+        if (r.url && r.url.length <= MAX_PATTERN && new RegExp(r.url, 'i').test(location.pathname)) return true;
       } catch {
         /* bad regex */
       }
@@ -255,7 +293,9 @@ export async function categoryHasProducts(page: Page): Promise<number> {
 export async function categoryContainsProduct(page: Page, name: string): Promise<void> {
   const names = await productNames(page);
   const want = words(name);
-  const hit = names.find((n) => overlap(want, words(n)).length >= Math.min(2, want.length));
+  // a name with no comparable words is compared as a whole (never an automatic pass)
+  const flat = (s: string): string => unaccent(s).replace(/[^\p{L}\p{N}]/gu, '');
+  const hit = want.length ? names.find((n) => overlap(want, words(n)).length >= Math.min(2, want.length)) : flat(name) ? names.find((n) => flat(n).includes(flat(name)) || flat(name).includes(flat(n))) : undefined;
   expect(hit, `listing should include a product like "${name}" (first products: ${names.slice(0, 5).join(' | ')})`).toBeTruthy();
 }
 
@@ -477,7 +517,7 @@ export async function openAnyProduct(page: Page, within?: string): Promise<strin
   if (page.url() === before) await page.goto(pick.href, { waitUntil: 'domcontentloaded' });
   await expectPageKind(page, 'product');
   await page.waitForLoadState('load').catch(() => undefined);
-  await page.waitForTimeout(1500); // the shop saves "recently viewed" after the page loads
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined); // the shop saves "recently viewed" after the page loads
   const name = (await heading(page)) || pick.name;
   openedByPage.set(page, [...(openedByPage.get(page) ?? []), { name, url: page.url() }]);
   return name;
@@ -529,7 +569,7 @@ export async function reopenProduct(page: Page, n = 1): Promise<void> {
   if (!o) throw new Error(`reopenProduct(${n}): only ${openedProducts(page).length} products were opened in this test`);
   await page.goto(o.url, { waitUntil: 'load' });
   await expectPageKind(page, 'product');
-  await page.waitForTimeout(1500);
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined);
   openedByPage.set(page, [...(openedByPage.get(page) ?? []), o]);
 }
 
@@ -637,13 +677,15 @@ export async function fieldError(page: Page, name: string, text?: string): Promi
   await expect
     .poll(
       async () =>
-        f.evaluate((el, want) => {
+        f.evaluate((el, want0) => {
+          // Without an expected text: invalid or an error box. With one: that text is shown (never an empty message).
+          const low = (s: string): string => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+          const want = low(want0);
           const e = el as HTMLInputElement;
-          const msg = `${e.validationMessage ?? ''} ${document.getElementById(e.getAttribute('aria-describedby') ?? '')?.textContent ?? ''}`.toLowerCase();
-          if (e.getAttribute('aria-invalid') === 'true' || (typeof e.checkValidity === 'function' && !e.checkValidity())) return !want || msg.includes(want.toLowerCase()) || !msg.trim();
-          const box = e.closest('.field, .form-group, label, div');
-          const err = box?.querySelector('[role="alert"], .error, [class*="error"], .invalid-feedback, .mage-error');
-          return !!err && (!want || (err.textContent ?? '').toLowerCase().includes(want.toLowerCase()));
+          const msg = low(`${e.validationMessage ?? ''} ${document.getElementById(e.getAttribute('aria-describedby') ?? '')?.textContent ?? ''}`);
+          const invalid = e.getAttribute('aria-invalid') === 'true' || (typeof e.checkValidity === 'function' && !e.checkValidity());
+          const err = e.closest('.field, .form-group, label, div')?.querySelector('[role="alert"], .error, [class*="error"], .invalid-feedback, .mage-error');
+          return want ? msg.includes(want) || low(err?.textContent ?? '').includes(want) : invalid || !!err;
         }, text ?? ''),
       { message: `"${name}" should show an error${text ? ` "${text}"` : ''}` },
     )

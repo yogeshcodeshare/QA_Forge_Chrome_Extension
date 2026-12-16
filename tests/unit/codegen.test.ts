@@ -131,6 +131,15 @@ describe('code generator', () => {
 describe('save to GitHub', () => {
   const project: Project = { id: 'tester/Lego_QA_Forge', owner: 'tester', repo: 'Lego_QA_Forge', name: 'LEGO KSA', baseUrl: BASE, defaultBranch: 'main', addedAt: 0 };
 
+  it('an id waiting in an open pull request is not given out again (Phase 2.6)', async () => {
+    const state = newState(lego as Record<string, string>);
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    const r1 = await saveToGitHub(gh, project, legoSearchDraft, legoMeta, 'pr');
+    expect(r1.id).toBe('TC-SEARCH-GEN-001');
+    // not merged yet: the next save (by anyone) must take 002
+    expect((await prepareSave(gh, project, legoSearchDraft, legoMeta)).id).toBe('TC-SEARCH-GEN-002');
+  });
+
   it('picks the next free id from the repo and commits everything in one commit', async () => {
     const state = newState(lego as Record<string, string>);
     const gh = new GitHubClient(state.token, fakeFetch(state));
