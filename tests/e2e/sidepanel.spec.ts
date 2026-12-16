@@ -93,8 +93,10 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await sites.getByRole('button', { name: /Your sites/ }).click();
   await sites.getByRole('button', { name: '+ QA' }).click();
   await expect(sites.getByLabel('Environment name')).toHaveValue('qa');
+  // The address is checked before saving: a fake QA site answers here.
+  await panel.context().route('https://qa.lego.example/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html><title>LEGO QA</title></html>' }));
   await sites.getByLabel('Environment address').fill('https://qa.lego.example');
-  await sites.getByRole('button', { name: 'Save environment to GitHub' }).click();
+  await sites.getByRole('button', { name: 'Check and save to GitHub' }).click();
   await expect(sites.getByRole('status')).toContainText('Saved "qa"');
   await expect(sites.locator('.setuphead')).toContainText(/· qa$|· qa\b/);
   await expect(sites.locator('.setupnum')).toHaveText('✓');
@@ -410,8 +412,12 @@ test('Environments (G9): add staging in Settings, then choose it when running; p
   const box = panel.getByLabel('Environments', { exact: true });
   await expect(box).toContainText('🛡 production');
   await box.getByLabel('Environment name').fill('staging');
+  // Not reachable (no such site in the test): the check says so, and a second press saves it anyway.
+  await panel.context().route('https://uat.saudiblocks.com/**', (r) => r.abort('namenotresolved'));
   await box.getByLabel('Environment address').fill('https://uat.saudiblocks.com');
-  await box.getByRole('button', { name: 'Save environment to GitHub' }).click();
+  await box.getByRole('button', { name: 'Check and save to GitHub' }).click();
+  await expect(box.getByLabel('Address check')).toContainText('Could not open uat.saudiblocks.com');
+  await box.getByRole('button', { name: 'Check and save to GitHub' }).click();
   await expect(box.getByRole('status')).toContainText('Saved "staging"');
   await expect(box).toContainText('https://uat.saudiblocks.com');
   const saved = JSON.parse(gh.repos['tester/Lego_QA_Forge'].files['qa-forge.project.json']);
@@ -657,24 +663,28 @@ test('AI with your subscription (G15): Settings → AI → On this PC uses Claud
   });
   await panel.getByRole('button', { name: /Settings/ }).last().click();
   const ai = panel.getByLabel('AI settings');
-  await ai.getByRole('button', { name: 'On this PC (subscription)' }).click();
-  await expect(ai).toContainText('no API key, nothing extra to pay');
-  await expect(ai.getByRole('textbox', { name: /API key/ })).toHaveCount(0);
-  // Codex not signed in: a clear message.
-  await ai.getByRole('button', { name: 'Codex', exact: true }).click();
-  await ai.getByRole('button', { name: 'Save & test' }).click();
-  await expect(ai.getByRole('status')).toContainText('run "codex" once and sign in');
-  // Claude Code: connected.
-  await ai.getByRole('button', { name: 'Claude Code', exact: true }).click();
-  await ai.getByRole('button', { name: 'Save & test' }).click();
-  await expect(ai.getByRole('status')).toContainText(/Connected to Claude Code on this PC in \d+ s\. Answer: "OK"/);
+  // ① subscription first, ② API key below it as the fallback
+  const sub = ai.getByLabel('Your AI subscription');
+  await expect(sub).toContainText('used first');
+  await expect(ai.getByLabel('Fallback AI')).toContainText('used when the subscription is not available');
+  // Codex not signed in: the check says so and what to run.
+  await sub.getByRole('button', { name: 'Codex', exact: true }).click();
+  await sub.getByRole('button', { name: 'Check sign-in' }).click();
+  await expect(sub.getByLabel('Subscription check')).toContainText('run "codex" once and sign in');
+  await expect(sub.getByLabel('Subscription check')).toContainText('codex login');
+  // Claude Code: signed in.
+  await sub.getByRole('button', { name: 'Claude Code', exact: true }).click();
+  await sub.getByRole('button', { name: 'Check sign-in' }).click();
+  await expect(sub.getByLabel('Subscription check')).toContainText(/Signed in: Claude Code answered in \d+ s \("OK"\)/);
   await panel.screenshot({ path: 'test-results/shots/ai-subscription.png', fullPage: true });
   const asks = await panel.evaluate(() => (window as unknown as { __sent: Record<string, unknown>[] }).__sent.filter((m) => m.type === 'ask'));
   expect(asks.map((m) => m.cli)).toEqual(['codex', 'claude']);
   expect(asks[1]).toMatchObject({ system: 'You are a connection test.', user: 'Reply with the single word OK.' });
   // Saved: no key stored, and the setup checklist counts the AI as ready.
-  const saved = await panel.evaluate(() => chrome.storage.local.get(['aiCfg', 'aiKey']));
-  expect(saved).toMatchObject({ aiCfg: { provider: 'claude-code' }, aiKey: '' });
+  // Auto (default): the subscription is kept apart from the API key, which stays the fallback.
+  const saved = await panel.evaluate(() => chrome.storage.local.get(['aiLocal', 'aiKey']));
+  expect(saved).toMatchObject({ aiLocal: { provider: 'claude-code' } });
+  expect(saved.aiKey).toBeFalsy();
   await panel.reload();
   await panel.getByRole('button', { name: /Settings/ }).last().click();
   await expect(panel.getByLabel('AI settings')).toContainText('Connected: Claude Code on this PC.');

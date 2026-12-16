@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { pickAi } from '../../ai/choose';
 import { aiReady, callAi, parseJson, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { DECISION_LABEL, readTriage, ruleTriage, triageChanges, triageOrder, TRIAGE_SYSTEM, triagePrompt, type Decision, type Triage } from '../../core/automate';
-import { storage } from '../../shared/storage';
 import { useApp } from '../state';
 
 const BATCH = 40;
@@ -18,7 +18,7 @@ export function SortPlanned({ onBack }: { onBack: () => void }) {
   const [done, setDone] = useState('');
 
   useEffect(() => {
-    void storage.getAi().then((c) => setAi(aiReady(c) ? c : null));
+    void pickAi().then((c) => setAi(aiReady(c) ? c : null));
   }, []);
 
   async function sort(): Promise<void> {

@@ -105,6 +105,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (async () => {
       const [token, s, list, act] = await Promise.all([storage.getToken(), storage.getSettings(), storage.getProjects(), storage.getActiveProjectId()]);
       setSettings(s);
+      // Tokens saved before "stay signed in" became the default lived only until Chrome closed: keep them now.
+      if (token && !s.forgetToken) await storage.setToken(token, true);
       setProjects(list);
       setActiveId(act);
       const p = list.find((x) => x.id === act);

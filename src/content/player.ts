@@ -4,7 +4,7 @@
  * it finds elements, highlights them, checks assertions and shows the step badge.
  */
 import { evaluateCheck } from '../core/checks';
-import { resolve } from '../core/locator';
+import { buildLocators, candidates, resolve } from '../core/locator';
 import * as rules from '../core/rulesDom';
 import type { CheckKind, Locator } from '../core/steps';
 
@@ -29,7 +29,10 @@ export type PlayerMsg =
   | { type: 'PLAY_BANNERS' }
   /** Tab-group runs: scroll down (lazy blocks), then pick a product this test has not opened. */
   | { type: 'PLAY_PICK_PRODUCT'; within?: string; done: string[] }
-  | { type: 'PLAY_CLEAR' };
+  | { type: 'PLAY_CLEAR' }
+  /** Replay "fix with AI": the interactive elements on the page, numbered; then adopt the one the AI chose. */
+  | { type: 'PLAY_CANDIDATES' }
+  | { type: 'PLAY_ADOPT'; i: number };
 
 export type RuleName = 'visible' | 'headingContains' | 'pageKind' | 'categoryHasProducts' | 'categoryContainsProduct' | 'productTitleMatches' | 'productBuyable' | 'landingMatches' | 'imagesHaveAlt' | 'imagesLoad' | 'sectionShows' | 'sectionNoDuplicates';
 
@@ -219,6 +222,14 @@ function runRule(rule: RuleName, a: unknown[]): rules.RuleResult {
           await sleep(120);
         }
         return rules.pickProduct(document, msg.within, msg.done);
+      }
+      case 'PLAY_CANDIDATES':
+        return candidates(document);
+      case 'PLAY_ADOPT': {
+        const el = document.querySelector(`[data-qa-forge-cand="${Number(msg.i)}"]`);
+        if (!el) return { error: 'that element is gone' };
+        outline(el);
+        return buildLocators(el);
       }
       case 'PLAY_BADGE':
         badge.textContent = msg.text;

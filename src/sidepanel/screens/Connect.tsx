@@ -14,7 +14,7 @@ export function ConnectScreen() {
   const app = useApp();
   const [mode, setMode] = useState<'token' | 'device'>(app.settings.oauthClientId ? 'device' : 'token');
   const [clientId, setClientId] = useState(app.settings.oauthClientId);
-  const [remember, setRemember] = useState(app.settings.rememberToken);
+  const [remember, setRemember] = useState(!app.settings.forgetToken);
   const [code, setCode] = useState<DeviceCode | null>(null);
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,7 +27,7 @@ export function ConnectScreen() {
     setErr(null);
     setBusy(true);
     try {
-      await app.saveSettings({ ...app.settings, oauthClientId: clientId.trim(), rememberToken: remember });
+      await app.saveSettings({ ...app.settings, oauthClientId: clientId.trim(), forgetToken: !remember });
       const c = await requestDeviceCode(clientId.trim());
       setCode(c);
       abort.current = new AbortController();
@@ -45,7 +45,7 @@ export function ConnectScreen() {
     setErr(null);
     setBusy(true);
     try {
-      await app.saveSettings({ ...app.settings, rememberToken: remember });
+      await app.saveSettings({ ...app.settings, forgetToken: !remember });
       await app.signIn(token.trim(), remember);
     } catch (e) {
       setErr(`That token did not work: ${(e as Error).message}`);
@@ -111,8 +111,8 @@ export function ConnectScreen() {
       )}
 
       <label className="chk">
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-        Stay signed in after Chrome closes
+        <input type="checkbox" checked={!remember} onChange={(e) => setRemember(!e.target.checked)} />
+        Sign me out when Chrome closes (only on a shared computer)
       </label>
 
       {err && <div className="alert bad" role="alert">{err}</div>}

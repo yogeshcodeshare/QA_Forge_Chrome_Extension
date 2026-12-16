@@ -42,7 +42,7 @@ describe('G15: the panel side', () => {
     expect(aiReady(null)).toBe(false);
   });
 
-  it('goes through the runner, never the network; screenshots are not sent', async () => {
+  it('goes through the runner, never the network; screenshots go along (runner 0.14.2 saves them as files)', async () => {
     const seen: unknown[] = [];
     setLocalAi(async (cli, r, model) => {
       seen.push([cli, r.images, model]);
@@ -53,7 +53,7 @@ describe('G15: the panel side', () => {
     };
     expect(await callAi({ provider: 'claude-code', model: 'sonnet', key: '' }, req, fetchSpy)).toEqual({ text: '{"ok":true}' });
     expect(await callAi({ provider: 'codex', model: '', key: '' }, req, fetchSpy)).toEqual({ text: '{"ok":true}' });
-    expect(seen).toEqual([['claude', [], 'sonnet'], ['codex', [], '']]);
+    expect(seen).toEqual([['claude', req.images, 'sonnet'], ['codex', req.images, '']]);
   });
 
   it('runner errors become AI errors with a kind', async () => {

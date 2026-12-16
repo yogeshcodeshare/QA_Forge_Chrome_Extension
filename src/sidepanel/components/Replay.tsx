@@ -1,13 +1,19 @@
-import { useEffect, useState } from 'react';
-import { describeStep, type Draft } from '../../core/steps';
+import { useEffect, useRef, useState } from 'react';
+import { describeStep, describeTarget, type Draft, type Locator } from '../../core/steps';
+import type { Candidate } from '../../core/locator';
+import { pickAi } from '../../ai/choose';
+import { aiReady } from '../../ai/providers';
 import type { LiveState } from '../../sw/live';
 
 const send = <T,>(m: unknown): Promise<T> => chrome.runtime.sendMessage(m) as Promise<T>;
 
 /** Replay a recording in a tab (Live mode): the user watches each step happen. */
-export function ReplayBox({ draft }: { draft: Draft }) {
+export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) => Promise<void> }) {
   const [live, setLive] = useState<LiveState | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [fix, setFix] = useState<{ busy: boolean; text: string; ok?: boolean } | null>(null);
+  const fixes = useRef(0); // AI fixes in this replay session (stops a loop on a page that changed a lot)
+  const tried = useRef(''); // the failure already handled
 
   useEffect(() => {
     void send<LiveState | null>({ type: 'LIVE_STATUS' }).then((s) => setLive(s?.draftId === draft.id ? s : null));
@@ -18,6 +24,50 @@ export function ReplayBox({ draft }: { draft: Draft }) {
     chrome.runtime.onMessage.addListener(on);
     return () => chrome.runtime.onMessage.removeListener(on);
   }, [draft.id]);
+
+  /**
+   * A step could not find its element: the AI (subscription first, API key second) picks the element on the page
+   * now; when it is sure, the step's locator is updated in the recording and the replay starts again.
+   */
+  async function fixWithAi(stepIdx: number, error: string): Promise<void> {
+    const i = draft.steps.findIndex((x) => x.idx === stepIdx);
+    const s = draft.steps[i];
+    if (!s?.locator || !live?.tabId || !onFix) return;
+    const cfg = await pickAi();
+    if (!aiReady(cfg)) return setFix({ busy: false, text: 'Set up an AI (Settings → AI) and QA Forge can repair steps like this one for you.' });
+    setFix({ busy: true, text: `Asking the AI which element step ${stepIdx} meant…` });
+    try {
+      const cands = (await chrome.tabs.sendMessage(live.tabId, { type: 'PLAY_CANDIDATES' })) as Candidate[];
+      const near = (d: number): string | undefined => {
+        const x = draft.steps.slice(i + d).find((y, k) => (d > 0 ? k > 0 : true) && y.type !== 'note');
+        return x ? describeStep(x) : undefined;
+      };
+      const { chooseElement } = await import('../../ai/repair');
+      const r = await chooseElement(cfg!, { step: describeStep(s), recorded: describeTarget(s.locator), error, said: s.note, before: i > 0 ? describeStep(draft.steps[i - 1]) : undefined, after: near(1), url: (await chrome.tabs.get(live.tabId)).url ?? '' }, cands);
+      if (r.i === null || !r.sure) return setFix({ busy: false, text: `The AI was not sure which element step ${stepIdx} meant${r.why ? `: ${r.why}` : ''}. Record this step again, or edit it.${r.note ? ` (${r.note})` : ''}` });
+      const loc = (await chrome.tabs.sendMessage(live.tabId, { type: 'PLAY_ADOPT', i: r.i })) as { primary: Locator; fallbacks: Locator[] } | { error: string };
+      if ('error' in loc) throw new Error(loc.error);
+      const steps = draft.steps.map((x, k) => (k === i ? { ...x, locator: loc.primary, fallbacks: loc.fallbacks, note: x.note } : x));
+      await onFix({ ...draft, steps });
+      fixes.current++;
+      setFix({ busy: false, ok: true, text: `Step ${stepIdx} fixed by the AI → ${describeTarget(loc.primary)} (${r.why}). Replaying again…${r.note ? ` (${r.note})` : ''}` });
+      setTimeout(() => void start(), 600);
+    } catch (e) {
+      setFix({ busy: false, text: `The AI could not repair step ${stepIdx}: ${(e as Error).message}` });
+    }
+  }
+
+  // Automatic: when a step fails because its element can't be found (or is ambiguous), try the AI once.
+  useEffect(() => {
+    if (live?.status !== 'failed' || !onFix) return;
+    const f = live.steps.find((x) => x.status === 'failed');
+    const key = `${live.startedAt}:${f?.idx}`;
+    if (!f || tried.current === key || fixes.current >= 6) return;
+    if (!/not found|ambiguous|no element|not visible/i.test(f.message ?? '')) return;
+    tried.current = key;
+    void fixWithAi(f.idx, f.message ?? '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live?.status, live?.startedAt]);
 
   async function start(): Promise<void> {
     setErr(null);
@@ -47,6 +97,7 @@ export function ReplayBox({ draft }: { draft: Draft }) {
       </div>
       {!live && !err && <div className="muted">Watch the recording run in a tab with real clicks and typing. Chrome shows a “debugging” bar while it runs.</div>}
       {err && <div className="alert bad" role="alert">{err}</div>}
+      {fix && <div className={`alert ${fix.ok ? 'ok' : fix.busy ? '' : 'warn'}`} role="status">{fix.busy && <span className="spin" />} {fix.text}</div>}
       {live && (
         <>
           <div className="row">

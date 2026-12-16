@@ -31,15 +31,15 @@
  *   → {type:'stash-changes', projectPath, message}     git stash push -u (a backup, nothing is lost) ← {type:'stashed', ok, error?}
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, AGENT_CLIS, TARGET, agentArgs, agentLine, codexAgentArgs, codexAgentInput, codexLine, findClaude } from './agents.mjs';
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
-import { askArgs, askCommand, askInput, askProblem, claudeAnswer } from './ask.mjs';
+import { askArgs, askCommand, askInput, askProblem, claudeAnswer, imageFiles } from './ask.mjs';
 
-export const VERSION = '0.14.1';
+export const VERSION = '0.14.2';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -484,9 +484,12 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     if (!how) return send({ type: 'error', message: `${name} is not installed on this PC (the "${msg.cli}" command). Install it and sign in once, then try again.` });
     const dir = mkdtempSync(path.join(tmpdir(), 'qa-forge-ask-'));
     const outFile = path.join(dir, 'answer.txt');
+    const shots = imageFiles(msg.images);
+    for (const f of shots) writeFileSync(path.join(dir, f.name), f.data);
+    const names = shots.map((f) => f.name);
     let out = '';
     let err = '';
-    asking = spawn(how.cmd, [...how.pre, ...askArgs(msg, outFile)], { cwd: dir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    asking = spawn(how.cmd, [...how.pre, ...askArgs(msg, outFile, names)], { cwd: dir, env: process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => asking?.kill(), 10 * 60_000);
     asking.stdout.on('data', (d) => (out += d.toString('utf8')));
     asking.stderr.on('data', (d) => (err += d.toString('utf8')));
@@ -507,7 +510,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       if (r.error || !r.text?.trim()) return send({ type: 'error', message: r.error ?? `${name} returned an empty answer.` });
       send({ type: 'answer', text: r.text });
     });
-    asking.stdin.end(askInput(msg));
+    asking.stdin.end(askInput(msg, names));
   }
 
   function installTools(msg) {

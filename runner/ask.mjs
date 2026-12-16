@@ -42,31 +42,46 @@ export function askProblem(msg) {
   if (typeof msg.system !== 'string' || typeof msg.user !== 'string') return 'Invalid question.';
   if (msg.system.length + msg.user.length > 400_000) return 'The question is too long.';
   if (msg.model && !MODEL.test(String(msg.model))) return 'Invalid model name.';
+  if (msg.images !== undefined) {
+    if (!Array.isArray(msg.images) || msg.images.length > 16) return 'Too many screenshots (16 at most).';
+    if (msg.images.some((u) => typeof u !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(u) || u.length > 4_000_000)) return 'Invalid screenshot.';
+  }
   return null;
 }
 
+/** Screenshots (data URLs) → files in the question's folder: shot-1.jpg … Returns the file names. */
+export function imageFiles(images = []) {
+  return images.map((u, i) => {
+    const ext = /^data:image\/png/.test(u) ? 'png' : /^data:image\/webp/.test(u) ? 'webp' : 'jpg';
+    return { name: `shot-${i + 1}.${ext}`, data: Buffer.from(u.slice(u.indexOf(',') + 1), 'base64') };
+  });
+}
+
 /** The prompt sent on stdin. */
-export function askInput(msg) {
+export function askInput(msg, shots = []) {
   const json = msg.json ? '\n\nAnswer with JSON only: no prose, no code fences.' : '';
+  // Claude Code reads the screenshots with its Read tool (only this folder); Codex gets them attached (-i).
+  const look = shots.length && msg.cli === 'claude' ? `\n\nScreenshots of the steps, in order, are in the current folder: ${shots.join(', ')}. Read each of them before answering.` : '';
+  msg = { ...msg, user: msg.user + look };
   // Codex has no separate system prompt: the instructions go first.
   return msg.cli === 'codex' ? `${msg.system}${json}\n\n---\n\n${msg.user}` : `${msg.user}${json}`;
 }
 
 /** Program arguments (fixed flags; text only through stdin, the system prompt and the model name). */
-export function askArgs(msg, outFile) {
+export function askArgs(msg, outFile, shots = []) {
   if (msg.cli === 'claude') {
     return [
       '-p',
       '--system-prompt', msg.system,
-      // No file or shell tools; web search only when the step asks for it ("suggested extra checks").
-      '--tools', msg.webSearch ? 'WebSearch' : '',
+      // No shell or edit tools: Read only to look at the screenshots in its empty folder; web search only when asked.
+      '--tools', [shots.length ? 'Read' : '', msg.webSearch ? 'WebSearch' : ''].filter(Boolean).join(','),
       '--strict-mcp-config',
       '--no-session-persistence',
       '--output-format', 'json',
       ...(msg.model ? ['--model', String(msg.model)] : []),
     ];
   }
-  return ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--output-last-message', outFile, ...(msg.model ? ['--model', String(msg.model)] : []), '-'];
+  return ['exec', '--skip-git-repo-check', '--ephemeral', '--sandbox', 'read-only', '--output-last-message', outFile, ...(msg.model ? ['--model', String(msg.model)] : []), ...shots.flatMap((f) => ['-i', f]), '-'];
 }
 
 /** Claude Code's JSON result → the answer text (or an error). */

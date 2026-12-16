@@ -77,7 +77,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     defaultModel: '',
     models: ['sonnet', 'opus', 'haiku'],
     free: 'your Claude subscription, no API key',
-    images: false,
+    images: true, // screenshots are saved as files the program reads (runner 0.14.2+)
     webSearch: true,
     keyUrl: 'https://docs.claude.com/en/docs/claude-code/setup',
     keyHint: 'Install Claude Code, run "claude" once in a terminal and sign in',
@@ -90,7 +90,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     defaultModel: '',
     models: [],
     free: 'your ChatGPT subscription, no API key',
-    images: false,
+    images: true,
     webSearch: false,
     keyUrl: 'https://developers.openai.com/codex/cli',
     keyHint: 'Install the Codex CLI, run "codex" once in a terminal and sign in',
@@ -114,6 +114,8 @@ export interface AiConfig {
   provider: ProviderId;
   model: string;
   key: string;
+  /** Asked when this one fails (auth, limit, not installed): the API key behind a subscription on this PC. */
+  fallback?: AiConfig;
 }
 
 export interface AiRequest {
@@ -131,6 +133,8 @@ export interface AiRequest {
 export interface AiResponse {
   text: string;
   sources?: { title: string; url: string }[];
+  /** Shown to the tester, e.g. "Claude Code did not answer; Gemini answered instead." */
+  note?: string;
 }
 
 export class AiError extends Error {
@@ -166,8 +170,21 @@ async function readError(res: Response, provider: string): Promise<never> {
 /** G15: how the panel asks Claude Code / Codex on this PC (set by the side panel: the QA Forge Runner). */
 export type LocalAsk = (cli: 'claude' | 'codex', req: AiRequest, model: string) => Promise<string>;
 let localAsk: LocalAsk | null = null;
-export function setLocalAi(fn: LocalAsk | null): void {
+export function setLocalAi(fn: LocalAsk | null, probe?: LocalProbe): void {
   localAsk = fn;
+  if (probe) localProbe = probe;
+}
+
+/** Which AI programs the runner found on this PC (null: no runner). */
+export type LocalProbe = () => Promise<{ claude?: boolean; codex?: boolean } | null>;
+let localProbe: LocalProbe | null = null;
+let probed: { at: number; v: { claude?: boolean; codex?: boolean } | null } | null = null;
+export async function localAis(): Promise<{ claude?: boolean; codex?: boolean } | null> {
+  if (!localAsk || !localProbe) return null;
+  if (probed && Date.now() - probed.at < 60_000) return probed.v;
+  const v = await localProbe().catch(() => null);
+  probed = { at: Date.now(), v };
+  return v;
 }
 
 /** An AI is set up: a key, or Claude Code / Codex on this PC (no key). */
@@ -176,11 +193,21 @@ export function aiReady(c: { provider: ProviderId; key: string } | null | undefi
 }
 
 export async function callAi(cfg: AiConfig, req: AiRequest, fetchImpl: FetchLike = (...a) => fetch(...a)): Promise<AiResponse> {
+  if (cfg.fallback) {
+    const { fallback, ...first } = cfg;
+    try {
+      return await callAi(first, req, fetchImpl);
+    } catch (e) {
+      // The subscription on this PC failed (not signed in, limit, runner closed): ask the API key instead, and say so.
+      const r = await callAi(fallback, req, fetchImpl);
+      return { ...r, note: `${PROVIDERS[first.provider].name} did not answer (${(e as Error).message.slice(0, 160)}); ${PROVIDERS[fallback.provider].name} answered instead.` };
+    }
+  }
   const info = PROVIDERS[cfg.provider];
   if (info.local) {
     if (!localAsk) throw new AiError(`${info.name} needs the QA Forge Runner (Settings → Setup checklist).`, 'other');
     try {
-      const text = await localAsk(info.local, { ...req, images: [] }, cfg.model);
+      const text = await localAsk(info.local, req, cfg.model);
       if (!text.trim()) throw new AiError(`${info.name} returned an empty answer.`, 'bad-response');
       return { text };
     } catch (e) {

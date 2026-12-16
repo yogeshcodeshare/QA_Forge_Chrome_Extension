@@ -17,7 +17,12 @@ import { useApp } from '../state';
  */
 export const runner = new LocalRunner();
 // G15: the AI features can use Claude Code / Codex on this PC through the runner (no API key).
-setLocalAi((cli, req, model) => runner.askAi({ cli, system: req.system, user: req.user, json: req.json, webSearch: req.webSearch, model: model || undefined }));
+setLocalAi((cli, req, model) => runner.askAi({ cli, system: req.system, user: req.user, json: req.json, webSearch: req.webSearch, model: model || undefined, ...(req.images?.length ? { images: req.images.slice(0, 16) } : {}) }),
+  async () => {
+    const h = (await runner.hello()) as { claude?: boolean; codex?: boolean };
+    return { claude: !!h.claude, codex: !!h.codex };
+  },
+);
 
 interface Session {
   runId: string;

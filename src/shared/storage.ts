@@ -40,12 +40,15 @@ async function remove(area: 'local' | 'session', key: string): Promise<void> {
 
 export interface Settings {
   oauthClientId: string;
-  rememberToken: boolean;
+  /** Old setting ("stay signed in", off by default: testers had to sign in again after every Chrome restart). Ignored. */
+  rememberToken?: boolean;
+  /** Sign out when Chrome closes (for a shared computer). Off: the tester stays signed in on their own PC. */
+  forgetToken?: boolean;
   /** Use QA Forge without GitHub (record + document only). */
   localOnly: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { oauthClientId: '', rememberToken: false, localOnly: false };
+export const DEFAULT_SETTINGS: Settings = { oauthClientId: '', forgetToken: false, localOnly: false };
 
 export const storage = {
   async getToken(): Promise<string | undefined> {
@@ -119,6 +122,21 @@ export const storage = {
   async setLocalPath(projectId: string, p: string): Promise<void> {
     const all = (await get<Record<string, string>>('local', 'localPaths')) ?? {};
     await set('local', 'localPaths', { ...all, [projectId]: p });
+  },
+
+  /** Which AI answers: 'auto' (default) = Claude Code / Codex subscription on this PC first, API key as fallback. */
+  async getAiMode(): Promise<'auto' | 'fixed'> {
+    return (await get<string>('local', 'aiMode')) === 'fixed' ? 'fixed' : 'auto';
+  },
+  async setAiMode(m: 'auto' | 'fixed'): Promise<void> {
+    await set('local', 'aiMode', m);
+  },
+  /** The subscription program on this PC the tester tested/picked (kept apart from the API key, which stays the fallback). */
+  async getAiLocal(): Promise<{ provider: ProviderId; model: string } | null> {
+    return (await get<{ provider: ProviderId; model: string }>('local', 'aiLocal')) ?? null;
+  },
+  async setAiLocal(v: { provider: ProviderId; model: string }): Promise<void> {
+    await set('local', 'aiLocal', v);
   },
 
   /** The AI coding agent that runs the Playwright healer / planner / generator on this PC (tester's choice). */

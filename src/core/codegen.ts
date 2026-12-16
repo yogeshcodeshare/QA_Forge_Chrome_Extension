@@ -69,15 +69,34 @@ export function dataEntries(draft: Draft): { stepId: string; key: string; value:
 
 /** Playwright expression for a recorded locator (without the leading `page.`). */
 export function locatorExpr(l: Locator): string {
+  const base = baseExpr(l);
+  if (l.unique || (l.within === undefined && l.nth === undefined)) return base;
+  // The name matches several elements: the one in the nearest block with this text (or image), as recorded.
+  if (l.within) {
+    const near = l.withinAlt ? `has: page.locator(${str(`img[alt*="${l.within.replace(/"/g, '\\"')}" i]`)})` : `hasText: ${str(l.within)}`;
+    // visible only: carousels keep hidden copies of each slide with the same text
+    return `locator('*').filter({ ${near} }).filter({ has: page.${base}.filter({ visible: true }) }).last().${base}.filter({ visible: true }).${l.nthIn ? `nth(${l.nthIn})` : 'first()'}`;
+  }
+  return `${base}.filter({ visible: true }).nth(${l.nth})`;
+}
+
+/** The exact name as a regex that also allows icon-font glyphs (and spaces) around and between the words. */
+export function iconSafe(name: string): string {
+  const g = '[\\s\\uE000-\\uF8FF]';
+  const words = name.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+  return `/^${g}*${words.join(`${g}+`)}${g}*$/`;
+}
+
+function baseExpr(l: Locator): string {
   switch (l.kind) {
     case 'role':
-      return `getByRole(${str(l.role!)}, { name: ${str(l.name!)}, exact: true })`;
+      return l.icons ? `getByRole(${str(l.role!)}, { name: ${iconSafe(l.name!)} })` : `getByRole(${str(l.role!)}, { name: ${str(l.name!)}, exact: true })`;
     case 'label':
       return `getByLabel(${str(l.name!)}, { exact: true })`;
     case 'placeholder':
       return `getByPlaceholder(${str(l.name!)}, { exact: true })`;
     case 'text':
-      return `getByText(${str(l.text!)}, { exact: true })`;
+      return l.icons ? `getByText(${iconSafe(l.text!)})` : `getByText(${str(l.text!)}, { exact: true })`;
     case 'testid':
       return `locator(${str(`[data-testid="${l.testId}"], [data-test="${l.testId}"], [data-qa="${l.testId}"]`)})`;
     case 'css':
@@ -279,7 +298,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
   for (const s of draft.steps) {
     const code = action(s);
     if (!code) continue;
-    if (s.locator && (!s.locator.unique || s.locator.kind === 'css')) {
+    if (s.locator && ((!s.locator.unique && !s.locator.within) || s.locator.kind === 'css')) {
       warnings.push(`Step ${s.idx} (${describeStep(s)}): ${s.locator.unique ? 'uses a CSS path, which breaks easily' : 'locator matched more than one element'}. Review it in ${locPath}.`);
     }
     const note = s.note ? `    // ${s.note.replace(/\n/g, ' ')}\n` : '';

@@ -12,6 +12,17 @@ export interface Locator {
   css?: string;
   /** Matches exactly one element when recorded. */
   unique: boolean;
+  /** The name carries icon-font glyphs on the page (generated code matches it with or without them). */
+  icons?: boolean;
+  /**
+   * When the name is not unique (e.g. 24 "Shop now" buttons): a text near the clicked one that tells them apart
+   * (banner heading, or an image's alt text when withinAlt), and its position among the matches when recorded.
+   */
+  within?: string;
+  withinAlt?: boolean;
+  /** Position among the visible matches inside that block (when the block holds several). */
+  nthIn?: number;
+  nth?: number;
 }
 
 export type CheckKind = 'visible' | 'hasText' | 'containsText' | 'hasValue' | 'urlContains' | 'count';
@@ -95,6 +106,12 @@ const q = (s: string | undefined, max = 60): string => {
 /** Short readable target, e.g. `button "Shop now"`. */
 export function describeTarget(l?: Locator): string {
   if (!l) return 'element';
+  const base = targetBase(l);
+  // the same name several times: say which one ("button "Add to Cart" near "Retro Camera"")
+  return l.within && !l.unique ? `${base} near ${q(l.within)}${l.nthIn ? ` (${l.nthIn + 1}.)` : ''}` : base;
+}
+
+function targetBase(l: Locator): string {
   switch (l.kind) {
     case 'role':
       return `${l.role} ${q(l.name)}`;
@@ -164,7 +181,7 @@ export function pathOf(url: string): string {
 
 /** Steps that should be reviewed: no unique, stable locator. */
 export function needsReview(s: Step): boolean {
-  return !!s.locator && (!s.locator.unique || s.locator.kind === 'css');
+  return !!s.locator && ((!s.locator.unique && !s.locator.within) || s.locator.kind === 'css');
 }
 
 /**

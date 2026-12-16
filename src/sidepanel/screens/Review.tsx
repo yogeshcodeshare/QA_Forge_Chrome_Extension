@@ -1,9 +1,9 @@
 import { aiReady as hasAi } from '../../ai/providers';
+import { pickAi } from '../../ai/choose';
 import { Fragment, useEffect, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
 import { environmentsOf } from '../../core/environments';
 import { overviewOf, stepTexts } from '../../core/narration';
-import { storage } from '../../shared/storage';
 import { prepareSave, saveToGitHub, type Prepared } from '../../core/save';
 import { describeStep, renumber, type Draft } from '../../core/steps';
 import { defaultMeta, draftToTestCase, nextCaseId, suggestMeta, type CaseMeta } from '../../core/testcase';
@@ -100,7 +100,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
   const [aiReady, setAiReady] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState('');
-  useEffect(() => void storage.getAi().then((c) => setAiReady(hasAi(c))), []);
+  useEffect(() => void pickAi().then((c) => setAiReady(hasAi(c))), []);
   const ov = overviewOf(draft);
   const said = stepTexts(draft);
 
@@ -108,7 +108,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
     setAiBusy(true);
     setAiErr('');
     try {
-      const cfg = await storage.getAi();
+      const cfg = await pickAi();
       if (!cfg || !hasAi(cfg)) throw new Error('Set up an AI in Settings → AI first.');
       const { aiWriteUp } = await import('../../ai/writeup');
       await save({ ...draft, writeUp: await aiWriteUp(cfg, draft) });
@@ -169,7 +169,7 @@ function DocumentTab({ draft, save }: { draft: Draft; save: Save }) {
         <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => void save({ ...draft, title })} />
       </label>
       <div className="muted">{draft.steps.length} steps · {draft.page} → {draft.feature} · {new Date(draft.createdAt).toLocaleString()}</div>
-      <ReplayBox draft={draft} />
+      <ReplayBox draft={draft} onFix={save} />
 
       <section className="box stack" aria-label="Summary">
         <div className="row">

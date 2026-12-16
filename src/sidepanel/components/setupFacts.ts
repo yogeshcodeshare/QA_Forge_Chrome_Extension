@@ -1,4 +1,5 @@
 import { aiReady } from '../../ai/providers';
+import { pickAi } from '../../ai/choose';
 import { useCallback, useEffect, useState } from 'react';
 import { missingRequired, setupSteps, type SetupFacts } from '../../core/setup';
 import { hasSiteAccess, storage, type AgentCli } from '../../shared/storage';
@@ -30,7 +31,7 @@ export function useSetupFacts() {
     if (!p) return;
     const allSites = typeof chrome !== 'undefined' && chrome.permissions ? await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false) : false;
     setSite({ project: allSites || (await hasSiteAccess(p.baseUrl)), allSites });
-    setAi(aiReady(await storage.getAi()));
+    setAi(aiReady(await pickAi()));
     setAgentCli(await storage.getAgentCli());
   }, [p]);
 

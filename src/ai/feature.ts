@@ -128,7 +128,9 @@ Return JSON: {"summary": "2-3 sentences: what the feature is and how it should b
 "rules": [{"id":"R1","text":"a verifiable rule the tester described or clearly implied","quote":"the tester's words it comes from (short)"}],
 "questions": [{"id":"Q1","text":"a question where the intent is unclear or a decision is needed","why":"why it matters for the tests"}]}
 Rules must be checkable (e.g. "After clicking a banner button, the landing page heading contains the button text").
-Ask at most 5 questions, only important ones.`;
+Testers often show a flow without saying what to verify: also add the rules a senior QA would check for what was shown (where each action must land, what must appear or change, what must NOT happen), marked with "quote": "(implied)".
+Where an item they clicked looks like just an example ("any item", a product from a list), write the rule for ANY such item, not that one.
+Ask questions instead of guessing when the expected result is unclear (at most 5, most important first).`;
 }
 
 function researchPrompt(bundle: string, u: Understanding): string {
@@ -146,6 +148,8 @@ function planRules(): string {
   return `Use "manual" automation only for things a program cannot verify (e.g. whether a picture matches a campaign).
 For every automated case also give a "plan": the same test as machine steps, using ONLY these actions and exact texts/paths seen in the input.
 Element names in click/fill MUST be names that appear in the STEPS (e.g. combobox "Enter Keyword or Item") or PAGE FACTS links/products; never describe an element in words ("the search icon at the top right").
+Every automated case MUST verify its outcome with check steps after the actions (where it lands, what is shown, counts, blocks such as "Recently Viewed"), including checks the tester did not say but a senior QA would add. A case whose plan has no check is not saved as automated.
+Do not depend on today's content: when a clicked item was an example, use run-time steps (openAnyProduct, forEachBannerButton) instead of its name.
 Checks MUST assert the EXPECTED behaviour from the tester's rules and answers, never the current behaviour when the tester says it is wrong. If the site does not behave as expected today, still assert the expected behaviour and set "knownBug" to a short description of the current wrong behaviour.
 Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
 ${PLAN_VOCAB}

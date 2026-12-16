@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { pickAi } from '../../ai/choose';
 import { emptyAiState, featureImages, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
 import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { saveFeature } from '../../ai/saveFeature';
@@ -29,7 +30,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
   draftRef.current = draft;
 
   useEffect(() => {
-    void storage.getAi().then((c) => {
+    void pickAi().then((c) => {
       setCfg(aiReady(c) ? c : null);
       setWithImages(!!c?.allowImages);
     });
@@ -86,7 +87,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
     <div className="stack" aria-label="AI feature flow">
       <div className="row">
         <span className="pill brand">AI: {info.name}</span>
-        <span className="muted grow">{cfg.model}</span>
+        <span className="muted grow">{cfg.fallback ? `your subscription · ${PROVIDERS[cfg.fallback.provider].name} if it fails` : cfg.model}</span>
       </div>
       <AiSteps ai={ai} />
       {err && <div className="alert bad" role="alert">{err}</div>}

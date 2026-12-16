@@ -179,11 +179,10 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   await expect(steps.filter({ hasText: 'Select "Makkah Mall" in combobox "Store"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Type the password into' })).toHaveCount(1);
   await expect(panel.getByText('secret-123')).toHaveCount(0); // password never stored
-  // Two identical 'Add to Cart' buttons: no unique role/text, so a CSS path to the 2nd item is used.
-  const cart = steps.filter({ hasText: 'li:nth-of-type(2)' });
+  // Two identical 'Add to Cart' buttons: the name + the product next to it tells them apart (not a fragile CSS path).
+  const cart = steps.filter({ hasText: 'button "Add to Cart" near "Retro Camera"' });
   await expect(cart).toContainText('second product, ambiguous button');
-  // Two 'Add to Cart' buttons: the role locator is ambiguous, so the step is flagged for review.
-  await expect(cart).toContainText('No unique, stable locator');
+  await expect(cart).not.toContainText('No unique, stable locator');
   await expect(steps.filter({ hasText: 'Manual: Enter the OTP' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Click link "Shop now"' })).toHaveCount(1);
   await expect(steps.filter({ hasText: 'Lands on page "Brick Friday offers"' })).toHaveCount(1);
@@ -469,8 +468,8 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await expect(panel.getByRole('heading', { name: 'Demo Shop' })).toBeVisible();
   await panel.getByRole('button', { name: 'Settings' }).click();
   await panel.getByLabel('API key').fill('test-gemini-key-123');
-  await panel.getByRole('button', { name: 'Save & test key' }).click();
-  await expect(panel.getByRole('status')).toContainText('Connected to Google Gemini');
+  await panel.getByRole('button', { name: 'Check & save key' }).click();
+  await expect(panel.getByLabel('API key check')).toContainText('Key works: Google Gemini');
 
   // Record a whole feature.
   await panel.getByRole('button', { name: 'Record' }).click();
