@@ -12,15 +12,19 @@ import type { CaseResult, RunRecord } from '../core/runs';
 import type { SpecCase } from '../core/specPlan';
 import type { RuleName } from '../content/player';
 import { db } from '../shared/db';
-import { cdp, mouseClick, pressKey, setPlayerProfile, toPlayer, waitComplete, waitForLoad } from './live';
+import { startNetGuard, stopNetGuard, takeBlocked } from './netWatch';
+import { cdp, keyGuard, mouseClick, pressKey, setPlayerProfile, toPlayer, waitComplete, waitForLoad } from './live';
 
-export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[]; production?: boolean; profile?: object } | { type: 'TAB_RUN_STOP' };
+export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[]; production?: boolean; allowDestructive?: boolean; profile?: object } | { type: 'TAB_RUN_STOP' };
 
 const STEP_TIMEOUT = 12_000;
 let stopRequested = false;
 let running = false;
 /** G1: the run's site is production (from the panel's environments). */
 let production = false;
+/** Phase 0.4: the tester ticked "Also run the tests tagged @destructive" for this production run. */
+let allowDestructive = false;
+const ASK_STOP = (what: string): string => `Stopped before ${what}: on the live site it changes real data (production guard). Tick "Also run the tests tagged @destructive" if you mean it, or run on a test environment.`;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -83,7 +87,9 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
     }
     case 'click': {
       // G1: never press a pay / order button on the live site (even when a case was not tagged)
-      if (production && stepGuard(`Click "${s.text}"`) === 'block') return `Stopped before "${s.text}": on the live site it would pay or place a real order (production guard). Run this test on a test environment.`;
+      const g = production ? stepGuard(`Click "${s.text}"`) : null;
+      if (g === 'block') return `Stopped before "${s.text}": on the live site it would pay or place a real order (production guard). Run this test on a test environment.`;
+      if (g === 'ask' && !allowDestructive) return ASK_STOP(`"${s.text}"`);
       const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'target', name: s.text, within: s.within, timeoutMs: STEP_TIMEOUT });
       if (!r.found) return r.info ?? `"${s.text}" not found`;
       const before = await urlOf(tabId);
@@ -101,6 +107,11 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
       return null;
     }
     case 'press': {
+      if (production) {
+        const k = await keyGuard(tabId, s.key);
+        if (k.verdict === 'block') return `Stopped before pressing ${s.key}: on the live site ${k.why}, which would pay or place a real order (production guard). Run this test on a test environment.`;
+        if (k.verdict === 'ask' && !allowDestructive) return ASK_STOP(`pressing ${s.key} (${k.why})`);
+      }
       const before = await urlOf(tabId);
       await pressKey(tabId, s.key);
       await waitForLoad(tabId, before, 20_000);
@@ -257,6 +268,8 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
     } catch (e) {
       r = (e as Error).message;
     }
+    const stopped = takeBlocked();
+    if (stopped) r = stopped;
     steps.push({ title: s.say, ok: !r, shot: await shot(tabId) });
     if (r) {
       error = `Step ${i + 1} "${s.say}" failed: ${r}`;
@@ -266,7 +279,9 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
   }
   const failed = !!error;
   // Known bug (test.fail): failing as expected counts as passed; passing means it may be fixed (Playwright semantics).
-  const status: CaseResult['status'] = stopRequested && !failed && steps.length < c.plan.length ? 'skipped' : c.knownBug ? (failed ? 'passed' : 'failed') : failed ? 'failed' : 'passed';
+  // A production-guard stop is neither a pass nor a failure (the test could not run here), known bug or not.
+  const guarded = /production guard/.test(error ?? '');
+  const status: CaseResult['status'] = guarded ? 'skipped' : stopRequested && !failed && steps.length < c.plan.length ? 'skipped' : c.knownBug ? (failed ? 'passed' : 'failed') : failed ? 'failed' : 'passed';
   return {
     id: c.id,
     title: `${c.id} ${c.title}`,
@@ -274,15 +289,16 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
     tags: c.tags,
     status,
     durationMs: Date.now() - started,
-    error: c.knownBug ? (failed ? undefined : `Known bug "${c.knownBug}" seems fixed: the test passed. Remove test.fail() from the spec.`) : error,
+    error: guarded ? error : c.knownBug ? (failed ? undefined : `Known bug "${c.knownBug}" seems fixed: the test passed. Remove test.fail() from the spec.`) : error,
     ...(c.knownBug ? { knownBug: c.knownBug } : {}),
     steps,
-    failureShot: failed && !c.knownBug ? steps.at(-1)?.shot : undefined,
+    failureShot: failed && !c.knownBug && !guarded ? steps.at(-1)?.shot : undefined,
   };
 }
 
 async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<void> {
   production = !!msg.production;
+  allowDestructive = !!msg.allowDestructive;
   setPlayerProfile(msg.profile);
   // In front, so the tester sees the run (it used to open behind the current window and looked like nothing happened).
   const win = await chrome.windows.create({ url: 'about:blank', focused: true, state: 'normal', width: 1280, height: 900 });
@@ -292,6 +308,10 @@ async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<
   const cases: CaseResult[] = [];
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
+    if (production) {
+      // Phase 0.5: order / payment requests never leave the browser on the live site
+      await startNetGuard(tabId, msg.profile);
+    }
     for (const c of msg.cases) {
       if (stopRequested) break;
       await update(msg.runId, { status: 'in_progress', phase: `Running ${c.id} ${c.title}`.slice(0, 80) });
@@ -300,6 +320,7 @@ async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<
       await update(msg.runId, { results: { totals, cases: [...cases] } });
     }
   } finally {
+    stopNetGuard();
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
     const totals = { total: cases.length, passed: cases.filter((x) => x.status === 'passed').length, failed: cases.filter((x) => x.status === 'failed').length, flaky: 0, skipped: cases.filter((x) => x.status === 'skipped').length };
     await update(msg.runId, { status: 'completed', conclusion: totals.failed ? 'failure' : 'success', phase: '', finishedAt: Date.now(), results: { totals, cases }, ...(stopRequested ? { error: 'Stopped.' } : {}) });

@@ -7,6 +7,7 @@
  * its proposal, and the tester confirms it on the review screen. It is written as a tag (@payment / @destructive)
  * into the spec, so every run (panel, this PC, nightly, after a deployment) can leave it out.
  */
+import { environmentOf } from './runs';
 import type { TestCase } from './types';
 import { schemaUpdate, SCHEMA_PATH } from './schemaSync';
 
@@ -72,19 +73,17 @@ export const riskOf = (tc: Pick<TestCase, 'risk' | 'title' | 'steps' | 'expected
 export const riskTag = (r: Risk | null | undefined): string[] => (r ? [`@${r}`] : []);
 
 /**
- * Add the risk tag to a spec written before G1 (the case's `{ tag: [...] }`). Returns the same text when it is
- * already there or there is no tag list to add to.
+ * Add the risk tag to EVERY test in a spec (Phase 0.6: a file with two tests used to get it on the first only, and a
+ * file that mentioned the tag anywhere was skipped). Tests that already have it are left as they are.
  */
 export function tagSpec(src: string, risk: Risk): string {
-  if (src.includes(`'@${risk}'`) || src.includes(`"@${risk}"`)) return src;
-  let done = false;
-  const out = src.replace(/\{\s*tag:\s*\[/, (m) => {
-    done = true;
-    return `${m}'@${risk}', `;
-  });
-  if (done) return out;
-  // test('TC-… title', async ({ page }) => …  → add a tag list
-  return src.replace(/(\btest\(\s*(['"`])(?:(?!\2).)*\2\s*,)(\s*async\b)/, (_m, a, _q, b) => `${a} { tag: ['@${risk}'] },${b}`);
+  const tag = `'@${risk}'`;
+  const has = (list: string): boolean => list.includes(tag) || list.includes(`"@${risk}"`);
+  // test('…', { tag: [ … ] }, async …  → add to the list
+  let out = src.replace(/(\btest(?:\.\w+)?\(\s*(['"`])(?:(?!\2).)*\2\s*,\s*\{[^{}]*?\btag:\s*\[)([^\]]*)\]/g, (m, a, _q, list: string) => (has(list) ? m : `${a}${tag}, ${list}]`));
+  // test('…', async ({ page }) => …  → add a tag list
+  out = out.replace(/(\btest(?:\.only)?\(\s*(['"`])(?:(?!\2).)*\2\s*,)(\s*async\b)/g, (_m, a, _q, b) => `${a} { tag: [${tag}] },${b}`);
+  return out;
 }
 
 /** Cases whose risk the rules see but that were saved without one (before G1). */
@@ -129,14 +128,41 @@ export async function applyRiskTags(
 }
 
 // The final click that pays, orders or sends money (not "go to checkout", which only opens a page).
-const FINAL_PAY = /\b(place|confirm|complete|submit|finish) (the |my |your )?(order|purchase|payment|booking)\b|\bpay( now| securely| with|\s*$)|\bbuy now\b|\bbook now\b|\bsend money\b|\btransfer now\b|\bdonate\b|\btop[- ]?up now\b|اطلب الآن|ادفع|\bpasser la commande\b|\bpayer\b|\bjetzt kaufen\b|\bzahlungspflichtig\b|\brealizar pedido\b/i;
+// Phase 0.2: matched on the button's own name, so quotes around it ('Click button "Pay"') don't matter.
+const CUR = '(₹|\\$|€|£|¥|﷼|ر\\.س|rs\\.?|inr|usd|eur|gbp|sar|aed|qar|kwd|bhd|omr|egp)';
+const FINAL_PAY = new RegExp(
+  [
+    '\\b(place|confirm|complete|submit|finish|review and place) (the |my |your )?(order|purchase|payment|booking|checkout)\\b',
+    '^\\s*(confirm (and|&) )?pay(\\s*now|\\s*securely|\\s+with\\b.*|\\s*)$', // "Pay", "Pay now", "Confirm & Pay", "Pay with card"
+    `\\bpay\\s*${CUR}?\\s*[\\d.,]+`, // "Pay ₹499", "Pay 29.99"
+    `\\bpay\\s+${CUR}`, // "Pay SAR 199"
+    '\\b(make|proceed to|continue to) payment\\b',
+    '\\b(order|buy|book|subscribe|donate|checkout) now\\b',
+    '\\bcomplete (checkout|purchase|payment)\\b',
+    '\\b(authori[sz]e|confirm) (payment|transaction|transfer)\\b',
+    '\\bbuy with 1-click\\b',
+    '\\b(send money|transfer now|top[- ]?up now|donate)\\b',
+    // Arabic, French, German, Spanish, Portuguese, Hindi
+    'اطلب الآن', 'ادفع', 'إتمام الطلب', 'تأكيد الطلب', 'تأكيد الدفع',
+    '\\bpasser (la )?commande\\b', '\\bpayer\\b', '\\bcommander\\b',
+    '\\bjetzt (kaufen|bezahlen|bestellen)\\b', '\\bzahlungspflichtig\\b', '\\bbestellen\\b',
+    '\\b(realizar|finalizar|confirmar) (pedido|compra|pago)\\b', '\\bpagar( ahora| agora)?\\b', '\\bcomprar (ahora|agora)\\b',
+    'भुगतान करें', 'अभी खरीदें', 'ऑर्डर करें',
+  ].join('|'),
+  'i',
+);
+/** The button / link name inside a step text ('Click button "Pay ₹499"' → 'Pay ₹499'); the whole text otherwise. */
+const namesIn = (text: string): string[] => {
+  const quoted = [...text.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  return quoted.length ? [...quoted, text] : [text];
+};
 
 /**
  * What a live step on a PRODUCTION site may do: "block" = pays / orders (never pressed), "ask" = changes real data
  * (the tester confirms), null = fine. `text` = the step in words ("Click button "Place order"").
  */
 export function stepGuard(text: string): 'block' | 'ask' | null {
-  if (FINAL_PAY.test(text)) return 'block';
+  if (namesIn(text).some((n) => FINAL_PAY.test(n))) return 'block';
   if (!/^(click|press|submit)/i.test(text.trim())) return null;
   return DESTRUCTIVE.some((re) => re.test(text)) ? 'ask' : null;
 }
@@ -152,5 +178,5 @@ export function isProductionUrl(url: string, envs: { baseUrl: string; production
   };
   const e = envs.find((x) => host(x.baseUrl) === host(url));
   if (e) return !!e.production;
-  return !/(^|[.-])(staging|stage|stg|dev|develop|qa|test|testing|uat|preview|sandbox|demo|preprod)([.-]|$)|^localhost(:|$)|^127\.0\.0\.1(:|$)|\.(test|local|localhost)(:|$)/i.test(host(url));
+  return environmentOf(url) === 'production'; // one rule everywhere (core/runs.ts)
 }

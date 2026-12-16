@@ -31,7 +31,7 @@
  *   → {type:'stash-changes', projectPath, message}     git stash push -u (a backup, nothing is lost) ← {type:'stashed', ok, error?}
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +39,7 @@ import { AGENTS, AGENT_CLIS, TARGET, agentArgs, agentLine, codexAgentArgs, codex
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
 import { askArgs, askCommand, askInput, askProblem, claudeAnswer, imageFiles } from './ask.mjs';
 
-export const VERSION = '0.14.2';
+export const VERSION = '0.14.3';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -128,7 +128,18 @@ export function machineTools() {
  * For each failed test: its last two step screenshots (inline, from visualStep) and Playwright's failure
  * screenshot (a file). Each must fit in one native message.
  */
-export function failureShots(json, maxChars = 900_000) {
+/** True when `file` resolves inside `dir` (no reading files outside the project). */
+export function insideDir(dir, file) {
+  try {
+    const d = realpathSync(dir);
+    const f = realpathSync(path.resolve(dir, file));
+    return f === d || f.startsWith(d + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+export function failureShots(json, maxChars = 900_000, root = null) {
   const out = [];
   const walk = (suite) => {
     for (const spec of suite.specs ?? []) {
@@ -139,7 +150,7 @@ export function failureShots(json, maxChars = 900_000) {
         const steps = atts.filter((a) => a.name.startsWith('step: ') && a.body).slice(-2);
         const fail = atts.find((a) => a.name === 'screenshot' && a.contentType?.startsWith('image/') && a.path);
         for (const a of steps) out.push({ title: spec.title, project: t.projectName, name: a.name, contentType: a.contentType, data: a.body });
-        if (fail) {
+        if (fail && (!root || insideDir(root, fail.path))) {
           try {
             out.push({ title: spec.title, project: t.projectName, name: 'screenshot', contentType: fail.contentType, data: readFileSync(fail.path).toString('base64') });
           } catch {
@@ -175,13 +186,34 @@ export function changedFiles(cwd) {
  * all together under Chrome's 1 MB message limit. Deleted files have content null.
  */
 /** Folders tools write on their own (reports, Playwright MCP snapshots): never sent, not shown as changes. */
+/**
+ * Phase 0.8: the AI healer may only change tests and page objects. A change to CI, config, dependencies or
+ * the QA Forge rules library, or one that removes a @payment / @destructive tag, is refused (never sent to a PR):
+ * page text could have talked the AI into it.
+ */
+export const PROTECTED = /^(\.github\/|\.claude\/|\.mcp\.json$|playwright\.config\.|package(-lock)?\.json$|tsconfig|src\/rules\/|src\/fixtures\/|src\/config\/|scripts\/|qa-forge\.project\.json$|\.env)/;
+export function protectedChange(root, c) {
+  const f = c.file.replace(/\\/g, '/');
+  if (PROTECTED.test(f)) return 'protected file: the healer may only change tests and page objects';
+  if (!/\.(ts|js|mjs)$/.test(f)) return null;
+  try {
+    const before = execFileSync('git', ['show', `HEAD:${f}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const now = existsSync(path.join(root, f)) ? readFileSync(path.join(root, f), 'utf8') : '';
+    const count = (t, tag) => (t.match(new RegExp(`['"]${tag}['"]`, 'g')) ?? []).length;
+    for (const tag of ['@payment', '@destructive']) if (count(now, tag) < count(before, tag)) return `removes the ${tag} tag (production guard)`;
+  } catch {
+    /* new file */
+  }
+  return null;
+}
+
 export const SKIP_DIR = /^(node_modules|test-results|playwright-report|blob-report|results|\.git|\.playwright-mcp)\//;
 
 export function readChanges(root, maxTotal = 700_000) {
   const files = [];
   const skipped = [];
   let total = 0;
-  const SECRET = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|credentials.*\.json|\.npmrc)$/i;
+  const SECRET = /(^|\/)(\.env(\..*)?|.*\.pem|.*\.key|.*\.p12|.*\.pfx|id_(rsa|ed25519|ecdsa)(\.pub)?|credentials.*\.json|\.npmrc)$|(^|\/)playwright\/\.auth\//i;
   for (const c of changedFiles(root)) {
     if (c.from) files.push({ path: c.from, content: null });
     const rel = c.file.replace(/\\/g, '/');
@@ -189,6 +221,8 @@ export function readChanges(root, maxTotal = 700_000) {
     if (!abs.startsWith(path.resolve(root) + path.sep) || rel.includes('..')) { skipped.push({ path: rel, reason: 'outside the project' }); continue; }
     if (SECRET.test(rel)) { skipped.push({ path: rel, reason: 'looks like a secret' }); continue; }
     if (SKIP_DIR.test(rel)) { skipped.push({ path: rel, reason: 'generated folder' }); continue; }
+    const guard = protectedChange(root, c);
+    if (guard) { skipped.push({ path: rel, reason: guard }); continue; }
     if (c.status === 'D' || !existsSync(abs)) { files.push({ path: rel, content: null }); continue; }
     const buf = readFileSync(abs);
     if (buf.length > 400_000) { skipped.push({ path: rel, reason: 'larger than 400 KB' }); continue; }
@@ -282,19 +316,29 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       child.on('close', (code) => {
         child = null;
         if (code !== 0) return send({ type: 'error', message: `Couldn't download Playwright's ${download.join(' + ')} (exit ${code}). Check the internet connection and try again.` });
-        startTests(chk, args, env);
+        startTests(chk, args, env, stalePull);
+      });
+      child.on('error', (e) => {
+        child = null;
+        send({ type: 'error', message: `Couldn't start the download: ${e.message}` });
       });
       return;
     }
-    startTests(chk, args, env);
+    startTests(chk, args, env, stalePull);
   }
 
-  function startTests(chk, args, env) {
+  function startTests(chk, args, env, stalePull = false) {
     const jsonOut = env.PLAYWRIGHT_JSON_OUTPUT_NAME;
     const tmp = path.dirname(jsonOut);
 
     if (DEBUG) process.stderr.write(`[runner] spawn ${process.execPath} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(process.execPath, args, { cwd: chk.path, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: false });
+    // A failed start must not crash the runner (an unhandled 'error' event ends the process).
+    child.on('error', (e) => {
+      child = null;
+      rmSync(tmp, { recursive: true, force: true });
+      send({ type: 'error', message: `Couldn't start Playwright: ${e.message}` });
+    });
     if (DEBUG) child.stderr.on('data', (d) => process.stderr.write(`[child stderr] ${d}`));
     if (DEBUG) child.stdout.on('data', (d) => process.stderr.write(`[child stdout] ${d}`));
     let line = '';
@@ -320,7 +364,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         const full = JSON.parse(readFileSync(jsonOut, 'utf8'));
         // Failed tests' screenshots go to the panel one by one (Chrome allows 1 MB per message), so the
         // report shows the screen at the failure; then the results are sent without the image data.
-        for (const s of failureShots(full)) send({ type: 'shot', ...s });
+        for (const s of failureShots(full, undefined, chk.path)) send({ type: 'shot', ...s });
         results = slimResults(full);
       } catch {
         /* no results (e.g. stopped early) */
@@ -343,7 +387,8 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     }
     const cli = msg.cli == null ? 'claude' : msg.cli;
     if (!AGENT_CLIS.includes(cli)) return send({ type: 'error', message: 'Unknown AI coding agent.' });
-    const claude = cli === 'claude' ? findClaude() : null;
+    // npm installs give claude.cmd: run its cli.js with Node (no shell), like Ask does
+    const claude = cli === 'claude' ? findClaude() ?? askCommand('claude') : null;
     const codex = cli === 'codex' ? askCommand('codex') : null;
     if (cli === 'claude' && !claude) return send({ type: 'error', message: 'Claude Code is not installed on this PC (the "claude" command). Install it and sign in once, then try again.' });
     if (cli === 'codex' && !codex) return send({ type: 'error', message: 'Codex is not installed on this PC (the "codex" command). Install it (npm i -g @openai/codex) and sign in once, then try again.' });
@@ -358,10 +403,15 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     } catch {
       /* not a git checkout */
     }
-    const cmd = claude ?? codex.cmd;
-    const args = claude ? agentArgs(msg.agent, target) : [...codex.pre, ...codexAgentArgs()];
+    const cmd = claude ? (typeof claude === 'string' ? claude : claude.cmd) : codex.cmd;
+    const args = claude ? [...(typeof claude === 'string' ? [] : claude.pre), ...agentArgs(msg.agent, target)] : [...codex.pre, ...codexAgentArgs()];
     if (DEBUG) process.stderr.write(`[runner] spawn ${cmd} ${JSON.stringify(args)} cwd=${chk.path}\n`);
     child = spawn(cmd, args, { cwd: chk.path, env, stdio: [codex ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    child.on('error', (e) => {
+      child = null;
+      send({ type: 'error', message: `Couldn't start ${cli === 'claude' ? 'Claude Code' : 'Codex'}: ${e.message}` });
+    });
+    if (codex) child.stdin.on('error', () => undefined); // the program may exit before reading its input
     if (codex) child.stdin.end(codexAgentInput(readFileSync(path.join(chk.path, '.claude', 'agents', `playwright-test-${msg.agent}.md`), 'utf8'), msg.agent, target));
     let line = '';
     let summary = '';
@@ -395,7 +445,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         // before: the file already had uncommitted edits when the healer started (they would go in a PR too).
         changed = changedFiles(chk.path)
           .filter((c) => !SKIP_DIR.test(c.file.replace(/\\/g, '/')))
-          .map((c) => ({ status: c.status, file: c.file, ...(before.has(c.file) ? { before: true } : {}) }));
+          .map((c) => ({ status: c.status, file: c.file, ...(before.has(c.file) ? { before: true } : {}), ...(protectedChange(chk.path, c) ? { blocked: protectedChange(chk.path, c) } : {}) }));
       } catch {
         /* not a git checkout */
       }
@@ -510,6 +560,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
       if (r.error || !r.text?.trim()) return send({ type: 'error', message: r.error ?? `${name} returned an empty answer.` });
       send({ type: 'answer', text: r.text });
     });
+    asking.stdin.on('error', () => undefined); // the program may exit before reading its input
     asking.stdin.end(askInput(msg, names));
   }
 

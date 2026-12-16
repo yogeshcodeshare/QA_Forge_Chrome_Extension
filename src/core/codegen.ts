@@ -47,7 +47,16 @@ const ident = (s: string): string => {
   return safe || 'element';
 };
 
-const str = (s: string): string => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`;
+/**
+ * A TypeScript string literal for any text (Phase 0.7: page text and AI output are untrusted). Every line
+ * terminator is escaped, so a name can never end the string or the line and become code.
+ */
+export const str = (s: string): string =>
+  `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}'`;
+/** Text for a `// comment`: one line, whatever it contains (\r, \u2028 and \u2029 also end a line in JavaScript). */
+export const oneLine = (s: string): string => s.replace(/[\r\n\u2028\u2029]+/g, ' ');
+/** Text inside a CSS attribute value in double quotes. */
+const cssq = (s: string): string => oneLine(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
@@ -74,7 +83,7 @@ export function locatorExpr(l: Locator): string {
   if (l.unique || (l.within === undefined && l.nth === undefined)) return base;
   // The name matches several elements: the one in the nearest block with this text (or image), as recorded.
   if (l.within) {
-    const near = l.withinAlt ? `has: page.locator(${str(`img[alt*="${l.within.replace(/"/g, '\\"')}" i]`)})` : `hasText: ${str(l.within)}`;
+    const near = l.withinAlt ? `has: page.locator(${str(`img[alt*="${cssq(l.within)}" i]`)})` : `hasText: ${str(l.within)}`;
     // visible only: carousels keep hidden copies of each slide with the same text
     return `locator('*').filter({ ${near} }).filter({ has: page.${base}.filter({ visible: true }) }).last().${base}.filter({ visible: true }).${l.nthIn ? `nth(${l.nthIn})` : 'first()'}`;
   }
@@ -84,7 +93,7 @@ export function locatorExpr(l: Locator): string {
 /** The exact name as a regex that also allows icon-font glyphs (and spaces) around and between the words. */
 export function iconSafe(name: string): string {
   const g = '[\\s\\uE000-\\uF8FF]';
-  const words = name.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+  const words = oneLine(name).split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
   return `/^${g}*${words.join(`${g}+`)}${g}*$/`;
 }
 
@@ -99,7 +108,7 @@ function baseExpr(l: Locator): string {
     case 'text':
       return l.icons ? `getByText(${iconSafe(l.text!)})` : `getByText(${str(l.text!)}, { exact: true })`;
     case 'testid':
-      return `locator(${str(`[data-testid="${l.testId}"], [data-test="${l.testId}"], [data-qa="${l.testId}"]`)})`;
+      return `locator(${str(`[data-testid="${cssq(l.testId!)}"], [data-test="${cssq(l.testId!)}"], [data-qa="${cssq(l.testId!)}"]`)})`;
     case 'css':
       return `locator(${str(l.css!)})`;
   }
@@ -302,7 +311,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
     if (s.locator && ((!s.locator.unique && !s.locator.within) || s.locator.kind === 'css')) {
       warnings.push(`Step ${s.idx} (${describeStep(s)}): ${s.locator.unique ? 'uses a CSS path, which breaks easily' : 'locator matched more than one element'}. Review it in ${locPath}.`);
     }
-    const note = s.note ? `    // ${s.note.replace(/\n/g, ' ')}\n` : '';
+    const note = s.note ? `    // ${oneLine(s.note)}\n` : '';
     body.push(`${note}    await visualStep(page, ${str(describeStep(s))}, async () => {\n      ${code}\n    });`);
   }
 

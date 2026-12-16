@@ -1,5 +1,6 @@
 import { describeStep, type Draft, type Step } from '../core/steps';
 import { stepGuard } from '../core/risk';
+import { startNetGuard, stopNetGuard, takeBlocked } from './netWatch';
 import { db } from '../shared/db';
 import type { PlayerMsg } from '../content/player';
 
@@ -26,7 +27,7 @@ export interface LiveState {
 }
 
 export type LivePanelMsg =
-  | { type: 'LIVE_START'; draftId: string; tabId: number; production?: boolean }
+  | { type: 'LIVE_START'; draftId: string; tabId: number; production?: boolean; profile?: object }
   | { type: 'LIVE_CONTINUE' }
   | { type: 'LIVE_SKIP' }
   | { type: 'LIVE_STOP' }
@@ -122,6 +123,41 @@ export async function pressKey(tabId: number, key: string): Promise<void> {
   await cdp(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', key, code: k.code, windowsVirtualKeyCode: k.keyCode });
 }
 
+/**
+ * Phase 0.4: what pressing `key` would do on the page right now, for the production guard. Enter in a form
+ * submits it, so the form's own submit button decides ("Pay ₹499" → block); a form with card / CVC / one-time-code
+ * fields, or one on a checkout / payment page, is blocked too. Space on a focused button presses that button.
+ */
+export async function keyGuard(tabId: number, key: string, at?: { x: number; y: number }): Promise<{ verdict: 'block' | 'ask' | null; why: string }> {
+  if (!/^(enter|space| )$/i.test(key)) return { verdict: null, why: '' };
+  const expr = `(() => {
+    const a = ${at ? `document.elementFromPoint(${Math.round(at.x)}, ${Math.round(at.y)})` : 'null'} || document.activeElement;
+    const form = a && a.closest ? a.closest('form') : null;
+    const scope = form || document;
+    const pay = !!scope.querySelector('input[autocomplete^="cc-"],input[autocomplete="one-time-code"],input[name*="card" i],input[name*="cvv" i],input[name*="cvc" i],input[id*="cardnumber" i],iframe[src*="pay" i],iframe[name*="card" i],iframe[title*="card" i]');
+    const btnOf = (b) => b ? (b.innerText || b.value || b.getAttribute('aria-label') || '').trim().slice(0, 80) : '';
+    const self = a && /^(button|a)$/i.test(a.tagName) ? btnOf(a) : '';
+    const submit = form ? btnOf(form.querySelector('button[type=submit],input[type=submit],button:not([type])')) : '';
+    return { pay, self, submit, inForm: !!form, path: location.pathname };
+  })()`;
+  try {
+    const r = await cdp<{ result: { value?: { pay: boolean; self: string; submit: string; inForm: boolean; path: string } } }>(tabId, 'Runtime.evaluate', { expression: expr, returnByValue: true });
+    const v = r.result.value;
+    if (!v) return { verdict: null, why: '' };
+    const enter = /^enter$/i.test(key);
+    const name = enter ? v.submit || v.self : v.self;
+    const byName = name ? stepGuard(`Click button "${name}"`) : null;
+    if (byName === 'block') return { verdict: 'block', why: `it would press "${name}"` };
+    if (enter && v.inForm && v.pay) return { verdict: 'block', why: 'it would submit a form with card / payment fields' };
+    if (enter && v.inForm && /checkout|payment|billing|place-?order|\/pay(\/|$)/i.test(v.path)) return { verdict: 'block', why: 'it would submit a form on a checkout / payment page' };
+    if (byName === 'ask') return { verdict: 'ask', why: `it would press "${name}" (changes real data)` };
+    return { verdict: null, why: '' };
+  } catch {
+    // Can't read the page: on the live site, don't guess that Enter is harmless.
+    return /^enter$/i.test(key) ? { verdict: 'ask', why: 'QA Forge could not check what Enter would submit' } : { verdict: null, why: '' };
+  }
+}
+
 type Located = { found: boolean; x: number; y: number; info: string; checked: boolean | null };
 
 async function locate(tabId: number, s: Step): Promise<Located> {
@@ -214,6 +250,7 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
   await chrome.tabs.update(tabId, { active: true });
   let failed = false;
   try {
+    if (production) await startNetGuard(tabId, playerProfile); // Phase 0.5: order / payment requests never leave the browser
     for (let i = 0; i < steps.length; i++) {
       if (stopRequested) break;
       const s = steps[i];
@@ -222,7 +259,13 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
       if (s.type !== 'navigate') await toPlayer(tabId, { type: 'PLAY_BADGE', text: label, state: 'run' }).catch(() => undefined);
       let r: string | null | 'pause';
       // G1: on the live site a step that pays / orders is never pressed; one that changes real data waits for the tester.
-      const guard = production && s.type !== 'navigate' && s.type !== 'assert' ? stepGuard(describeStep(s)) : null;
+      let guard = production && s.type !== 'navigate' && s.type !== 'assert' ? stepGuard(describeStep(s)) : null;
+      // Phase 0.4: Enter / Space are checked against what they would actually submit or press
+      if (production && s.type === 'press' && guard !== 'block') {
+        const l = s.locator ? await locate(tabId, s).catch(() => null) : null;
+        const k = await keyGuard(tabId, s.value ?? 'Enter', l?.found ? l : undefined);
+        if (k.verdict === 'block' || (k.verdict === 'ask' && !guard)) guard = k.verdict;
+      }
       if (guard === 'block') {
         const why = `Not pressed: on the live site "${describeStep(s)}" would pay or place a real order (production guard). Replay it on a test environment.`;
         await mark(i, { status: 'skipped', message: why }, 'stopped');
@@ -248,6 +291,8 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
       } catch (e) {
         r = (e as Error).message;
       }
+      const stopped = takeBlocked();
+      if (stopped) r = stopped;
       if (r === 'pause') {
         const what = s.type === 'manual' ? s.instruction ?? 'Do this step by hand' : 'Type the password (QA Forge never stores it)';
         await mark(i, { status: 'paused', message: what }, 'paused');
@@ -269,6 +314,7 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
     }
     if (!failed && !stopRequested) await toPlayer(tabId, { type: 'PLAY_BADGE', text: '✓ Replay passed', state: 'ok' }).catch(() => undefined);
   } finally {
+    stopNetGuard();
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
     state = { ...state, status: stopRequested ? 'stopped' : failed ? 'failed' : 'passed', finishedAt: Date.now() };
     await setState(state);
@@ -286,6 +332,7 @@ export async function handleLive(msg: LivePanelMsg): Promise<unknown> {
       const draft = await db.getDraft(msg.draftId);
       if (!draft) return { error: 'Recording not found.' };
       stopRequested = false;
+      setPlayerProfile(msg.profile);
       play(draft, msg.tabId, !!msg.production).catch(async (e: Error) => {
         await setState({ draftId: draft.id, tabId: msg.tabId, status: 'failed', steps: [], startedAt: Date.now(), finishedAt: Date.now() });
         chrome.runtime.sendMessage({ type: 'REC_ERROR', message: `Replay could not start: ${e.message}` }).catch(() => undefined);

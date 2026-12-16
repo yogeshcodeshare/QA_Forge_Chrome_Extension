@@ -15,7 +15,7 @@ describe('G9: environments', () => {
     const envs = environmentsOf(manifest([
       { name: 'live', baseUrl: 'https://lego.saudiblocks.com/', production: false, suites: ['sanity'] },
       { name: 'staging', baseUrl: 'https://uat.saudiblocks.com', production: false },
-      { name: 'preprod', baseUrl: 'https://preprod-shop.example.com' }, // no flag, URL looks live → production
+      { name: 'preprod', baseUrl: 'https://shop2.example.com' }, // no flag, URL looks live → production
       { name: 'bad name!', baseUrl: 'https://x.com' },
       { name: 'nourl', baseUrl: 'ftp://x' },
     ]), '');

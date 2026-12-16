@@ -30,9 +30,11 @@ export interface SiteProfile {
   cookieButton?: string;
   /** The site's own name words: ignored when comparing a banner with the page it opens. */
   brandWords?: string[];
+  /** Production network guard: addresses (regular expressions) that may be sent even though they look like paying / ordering. */
+  networkAllow?: string[];
 }
 
-export const DEFAULT_PROFILE: Required<Omit<SiteProfile, 'kind' | 'language' | 'pages' | 'cookieButton' | 'brandWords'>> & { pages: NonNullable<SiteProfile['pages']> } = {
+export const DEFAULT_PROFILE: Required<Omit<SiteProfile, 'kind' | 'language' | 'pages' | 'cookieButton' | 'brandWords' | 'networkAllow'>> & { pages: NonNullable<SiteProfile['pages']> } = {
   pages: {
     product: { selector: 'body.catalog-product-view, body.product-page, body.pdp, [itemtype*="schema.org/Product"]' },
     category: { selector: 'body.catalog-category-view, body.category-page, body.plp' },

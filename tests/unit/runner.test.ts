@@ -63,7 +63,7 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.14.2', git: true });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.14.3', git: true });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });
@@ -227,5 +227,71 @@ describe('Playwright agents through Codex (Setup → AI coding agent)', () => {
     expect(codexLine({ type: 'item.started', item: { type: 'mcp_tool_call', tool: 'test_run', arguments: { locations: ['home/home.spec.ts:15'] } } })).toBe('▸ test_run {"locations":["home/home.spec.ts:15"]}');
     expect(codexLine({ type: 'item.completed', item: { type: 'agent_message', text: 'TC-HOME-001 passed' } })).toBe('TC-HOME-001 passed');
     expect(codexLine({ type: 'turn.completed', usage: {} })).toBeNull();
+  });
+});
+
+describe('runner: a whole local run (Phase 0.1)', () => {
+  it('a finished run reports "done" with its results, and the runner keeps running (no crash in the close handler)', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaf-run-'));
+    fs.writeFileSync(path.join(dir, 'qa-forge.project.json'), '{"project":{"name":"T"}}');
+    const cliDir = path.join(dir, 'node_modules', '@playwright', 'test');
+    fs.mkdirSync(cliDir, { recursive: true });
+    // a fake Playwright: writes a results file and exits
+    fs.writeFileSync(path.join(cliDir, 'cli.js'), "require('fs').writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME, JSON.stringify({ suites: [], stats: { expected: 1 } })); console.log('1 passed');");
+    const s = session();
+    try {
+      s.send({ type: 'run', projectPath: dir, grep: '@sanity', headed: false, pull: true });
+      const done = await s.next((m) => m.type === 'done' || m.type === 'error', 30_000);
+      expect(done.type).toBe('done');
+      expect(done.code).toBe(0);
+      expect(done.stale).toBe(true); // not a git checkout: "could not pull" is reported, not a crash
+      s.send({ type: 'hello' });
+      expect((await s.next((m) => m.type === 'hello')).type).toBe('hello');
+    } finally {
+      s.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 40_000);
+
+  it('the healer may only change tests and page objects', async () => {
+    // @ts-expect-error plain JS module
+    const { PROTECTED } = await import('../../runner/host.mjs');
+    for (const f of ['.github/workflows/playwright.yml', 'playwright.config.ts', 'package.json', 'src/rules/qa-forge-rules.ts', 'src/fixtures/test-base.ts', '.env']) expect(PROTECTED.test(f), f).toBe(true);
+    for (const f of ['tests/home/tc-home-gen-001.spec.ts', 'src/pages/HomePage.ts', 'specs/home.plan.md']) expect(PROTECTED.test(f), f).toBe(false);
+  });
+
+  it('heal changes that touch CI / config or remove a @payment tag never reach a pull request', async () => {
+    // @ts-expect-error plain JS module
+    const { readChanges } = await import('../../runner/host.mjs');
+    const fs = await import('fs');
+    const os = await import('os');
+    const { execFileSync } = await import('child_process');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaf-heal-'));
+    const git = (...a: string[]): string => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+    try {
+      git('init', '-q');
+      git('config', 'user.email', 't@t');
+      git('config', 'user.name', 't');
+      fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+      fs.mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'tests', 'pay.spec.ts'), "test('TC-1 pay', { tag: ['@payment'] }, async () => {});\n");
+      fs.writeFileSync(path.join(dir, 'tests', 'home.spec.ts'), "test('TC-2 home', async () => {});\n");
+      fs.writeFileSync(path.join(dir, '.github', 'workflows', 'playwright.yml'), 'on: push\n');
+      git('add', '.');
+      git('commit', '-qm', 'base');
+      // what a prompt-injected healer might do, next to a normal fix
+      fs.writeFileSync(path.join(dir, 'tests', 'pay.spec.ts'), "test('TC-1 pay', { tag: [] }, async () => {});\n");
+      fs.writeFileSync(path.join(dir, '.github', 'workflows', 'playwright.yml'), 'on: push\n# changed\n');
+      fs.writeFileSync(path.join(dir, 'tests', 'home.spec.ts'), "test('TC-2 home', async () => { /* fixed */ });\n");
+      const r = readChanges(dir);
+      expect(r.files.map((f: { path: string }) => f.path)).toEqual(['tests/home.spec.ts']);
+      const why = Object.fromEntries(r.skipped.map((x: { path: string; reason: string }) => [x.path, x.reason]));
+      expect(why['tests/pay.spec.ts']).toMatch(/@payment/);
+      expect(why['.github/workflows/playwright.yml']).toMatch(/protected/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

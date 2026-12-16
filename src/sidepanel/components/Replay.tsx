@@ -86,7 +86,7 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
     if (!tab?.url?.includes(`//${host}`)) tab = (await chrome.tabs.query({})).find((t) => t.url?.includes(`//${host}`)) ?? null;
     tab ??= await chrome.tabs.create({ url: draft.startUrl, active: true });
     const production = isProductionUrl(draft.startUrl, environmentsOf(app.data?.manifest ?? null, app.active?.baseUrl ?? draft.startUrl));
-    const r = await send<{ ok?: boolean; error?: string }>({ type: 'LIVE_START', draftId: draft.id, tabId: tab.id, production });
+    const r = await send<{ ok?: boolean; error?: string }>({ type: 'LIVE_START', draftId: draft.id, tabId: tab.id, production, profile: app.data?.manifest?.siteProfile });
     if (r?.error) setErr(r.error);
   }
 

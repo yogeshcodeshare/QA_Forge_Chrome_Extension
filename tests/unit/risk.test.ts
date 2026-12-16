@@ -38,6 +38,10 @@ describe('G1: what a test does to a live site', () => {
     expect(tagSpec(`test('TC-1 a', async ({ page }) => {`, 'destructive')).toBe(`test('TC-1 a', { tag: ['@destructive'] }, async ({ page }) => {`);
     const once = tagSpec(`test('x', { tag: ['@p1'] }, async () => {`, 'payment');
     expect(tagSpec(once, 'payment')).toBe(once);
+    // Phase 0.6: every test in the file, not only the first; one already tagged is left alone
+    const two = `test('TC-1 a', { tag: ['@p1'] }, async ({ page }) => {});\ntest('TC-2 b', async ({ page }) => { await R.step(page, "x"); });\ntest('TC-3 c', { tag: ['@payment'] }, async () => {});`;
+    expect(tagSpec(two, 'payment')).toBe(`test('TC-1 a', { tag: ['@payment', '@p1'] }, async ({ page }) => {});\ntest('TC-2 b', { tag: ['@payment'] }, async ({ page }) => { await R.step(page, "x"); });\ntest('TC-3 c', { tag: ['@payment'] }, async () => {});`);
+    expect(tagSpec(tagSpec(two, 'payment'), 'payment')).toBe(tagSpec(two, 'payment'));
     expect(untaggedRisky([tc({ steps: ['Click "Pay now"'] }), tc({ steps: ['Click "Pay now"'], risk: 'none' })]).length).toBe(1);
   });
   it('live steps on production: pay/order never pressed, data changes asked', () => {

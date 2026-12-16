@@ -97,15 +97,30 @@ export interface Totals {
 
 // ---------- consent: what will run, where ----------
 
-const TEST_HOST = /(^|[.-])(staging|stage|stg|dev|develop|qa|test|testing|uat|preview|sandbox|demo)([.-]|$)|^localhost$|^127\.0\.0\.1$|\.(test|local|localhost)$/i;
+const TEST_WORD = /^(staging|stage|stg|dev|develop|qa|test|testing|uat|preview|sandbox|demo|preprod|pre-prod)$/i;
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$|\.(test|local|localhost|internal)$/i;
+// Two-part endings (example.com.sa, example.co.uk): the site's own name is the label before them.
+const SECOND_LEVEL = /^(com|co|org|net|gov|edu|ac|ltd|plc)$/i;
 
-/** Anything that doesn't look like a test environment is treated as production (safe default). */
+/**
+ * Phase 0.3: anything that doesn't CLEARLY look like a test environment is production (safe default).
+ * A test word only counts as a sub-domain in front of the site's own name: qa.shop.com, uat-shop.example.com,
+ * shop-staging.example.com. Never the site name or the ending: shop.qa (Qatar), dev.to, demo-shop.com and
+ * my-dev-store.example.com are production.
+ */
 export function environmentOf(url: string): 'production' | 'test' {
+  let host = '';
   try {
-    return TEST_HOST.test(new URL(url).hostname) ? 'test' : 'production';
+    host = new URL(url).hostname.toLowerCase();
   } catch {
     return 'production';
   }
+  if (LOCAL.test(host)) return 'test';
+  const labels = host.split('.');
+  const tld = labels.length >= 3 && SECOND_LEVEL.test(labels[labels.length - 2]) && labels[labels.length - 1].length === 2 ? 2 : 1;
+  const sub = labels.slice(0, Math.max(0, labels.length - tld - 1)); // labels before the site's own name
+  const isTest = sub.some((l) => TEST_WORD.test(l) || l.split('-').some((part, i, all) => (i === 0 || i === all.length - 1) && TEST_WORD.test(part)));
+  return isTest ? 'test' : 'production';
 }
 
 export interface RunPlan {
