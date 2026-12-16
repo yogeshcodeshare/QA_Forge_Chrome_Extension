@@ -1,6 +1,6 @@
 import type { FileChange, GitHubClient } from '../core/github';
 import { isCasePath } from '../core/caseId';
-import { findLogin } from '../core/login';
+import { findLogin, signedInDraft } from '../core/login';
 import { schemaUpdate, SCHEMA_PATH } from '../core/schemaSync';
 import { docOverview } from '../core/narration';
 import { describeStep, type Draft } from '../core/steps';
@@ -159,22 +159,24 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
   }
 
   if (input.saveDoc) {
+    // Phase 1.4: the documents never show the sign-in (typed e-mail, the sign-in page's screenshots)
+    const doc = signedInDraft(d).draft;
     const shotFiles: Record<string, string> = {};
     let n = 0;
-    for (const s of d.steps) {
+    for (const s of doc.steps) {
       const url = s.screenshotId ? input.shots[s.screenshotId] : undefined;
       if (!url) continue;
       const name = `screenshots/${String(++n).padStart(2, '0')}.jpg`;
       shotFiles[s.screenshotId!] = name;
       changes.push({ path: `${folder}/${name}`, content: url.replace(/^data:[^;]+;base64,/, ''), encoding: 'base64' });
     }
-    changes.push({ path: readmePath, content: redact(featureReadme(d, ai, cases, shotFiles)) });
+    changes.push({ path: readmePath, content: redact(featureReadme(doc, ai, cases, shotFiles)) });
     const json = {
       feature: d.feature,
       page: d.page,
       startUrl: d.startUrl,
       recordedAt: new Date(d.createdAt).toISOString(),
-      steps: d.steps.map((s) => ({ idx: s.idx, type: s.type, text: describeStep(s), url: s.url, note: s.note, context: s.context, screenshot: s.screenshotId ? shotFiles[s.screenshotId] : undefined })),
+      steps: doc.steps.map((s) => ({ idx: s.idx, type: s.type, text: describeStep(s), url: s.url, note: s.note, context: s.context, screenshot: s.screenshotId ? shotFiles[s.screenshotId] : undefined })),
       transcript: d.transcript ?? [],
       pageFacts: d.pageFacts ?? [],
       ai: { understanding: ai.understanding, answers: ai.answers, checks: ai.checks, chosenChecks: ai.chosenChecks, feedback: ai.feedback },

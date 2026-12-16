@@ -1,3 +1,4 @@
+import { redact } from '../core/redact';
 /**
  * AI providers used with the user's own API key. One small interface, plain fetch, no SDKs.
  * The key is sent only to the chosen provider's API.
@@ -192,7 +193,10 @@ export function aiReady(c: { provider: ProviderId; key: string } | null | undefi
   return !!c && (!!c.key || !!PROVIDERS[c.provider]?.local);
 }
 
-export async function callAi(cfg: AiConfig, req: AiRequest, fetchImpl: FetchLike = (...a) => fetch(...a)): Promise<AiResponse> {
+export async function callAi(cfg: AiConfig, req0: AiRequest, fetchImpl: FetchLike = (...a) => fetch(...a)): Promise<AiResponse> {
+  // Phase 1.5: everything sent to any AI (tester answers, feedback, notes, page text, repair requests) is cleaned
+  // here, at the one place all requests leave: e-mails, phone / card numbers, tokens and secret URL parameters.
+  const req: AiRequest = { ...req0, user: redact(req0.user) };
   if (cfg.fallback) {
     const { fallback, ...first } = cfg;
     try {

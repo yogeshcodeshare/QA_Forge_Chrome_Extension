@@ -92,7 +92,7 @@ export function ConnectScreen() {
           </div>
           <ol className="muted" style={{ margin: 0, paddingLeft: 18 }}>
             <li>Paste the code on the GitHub page and press <b>Continue</b>.</li>
-            <li>Press <b>Authorize</b>. QA Forge asks for <code>repo</code> and <code>workflow</code>.</li>
+            <li>Press <b>Authorize</b>. QA Forge asks for <code>repo</code> and <code>workflow</code>: GitHub has no narrower choice for this sign-in, so it covers <b>all</b> your repositories. For access to one project repo only, use an access token instead.</li>
             <li>Come back here: this screen moves on by itself.</li>
           </ol>
           <div className="muted"><span className="spin" /> Waiting for you to approve on GitHub…</div>
@@ -114,6 +114,11 @@ export function ConnectScreen() {
         <input type="checkbox" checked={!remember} onChange={(e) => setRemember(!e.target.checked)} />
         Sign me out when Chrome closes (only on a shared computer)
       </label>
+      <div className="muted">
+        {remember
+          ? 'The token is kept on this PC in Chrome’s storage for this extension (never sent anywhere except GitHub). Anyone who can use this Windows account and Chrome profile could use it: tick the box on a shared PC.'
+          : 'The token is kept only until Chrome closes; then you sign in again.'}
+      </div>
 
       {err && <div className="alert bad" role="alert">{err}</div>}
     </div>
@@ -157,7 +162,9 @@ function TokenGuide() {
             <span>Contents</span><b>Read and write</b>
             <span>Actions</span><b>Read and write</b>
             <span>Pull requests</span><b>Read and write</b>
+            <span>Issues (draft bug reports)</span><b>Read and write</b>
             <span>Workflows</span><b>Read and write</b>
+            <span>Secrets (optional: shows which alert / account secrets are set)</span><b>Read-only</b>
             <span>Administration (only for "New project")</span><b>Read and write</b>
             <span>Metadata</span><b>Read (automatic)</b>
           </div>

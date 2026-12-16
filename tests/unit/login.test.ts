@@ -122,3 +122,51 @@ describe('Environments: a recording on dev / QA runs on any site', () => {
     expect(old.warnings.join('\n')).toContain('Opens elegoqa.me-retail.com');
   });
 });
+
+describe('sign-in detection on any site (Phase 1.3)', () => {
+  const S = 'https://shop.example.de/';
+  const L1 = 'https://login.example.de/identifier';
+  const L2 = 'https://login.example.de/password';
+  const ACC = 'https://shop.example.de/konto';
+  it('a German two-step sign-in (e-mail → Weiter → password → Anmelden) is taken out', () => {
+    n = 0;
+    const steps: Step[] = [
+      st({ type: 'navigate', url: S }),
+      st({ type: 'click', url: S, locator: role('link', 'Anmelden') }),
+      st({ type: 'landed', url: L1 }),
+      st({ type: 'fill', url: L1, locator: role('textbox', 'E-Mail-Adresse'), value: 'qa@firma.example' }),
+      st({ type: 'click', url: L1, locator: role('button', 'Weiter') }),
+      st({ type: 'landed', url: L2 }),
+      st({ type: 'fill', url: L2, locator: { kind: 'label', name: 'Passwort', unique: true }, masked: true }),
+      st({ type: 'click', url: L2, locator: role('button', 'Anmelden') }),
+      st({ type: 'landed', url: ACC }),
+      st({ type: 'click', url: ACC, locator: role('link', 'Bestellungen') }),
+    ];
+    const d: Draft = { ...recording(), steps };
+    const { draft, login } = signedInDraft(d);
+    expect(login).toBe(true);
+    expect(JSON.stringify(draft.steps)).not.toContain('qa@firma.example');
+    expect(draft.steps.map((s) => s.type)).toEqual(['navigate', 'click']);
+    expect(draft.steps[0].url).toBe(ACC);
+  });
+  it('a sign-in button in any language counts when it leads to another page', () => {
+    n = 0;
+    const steps: Step[] = [
+      st({ type: 'navigate', url: L1 }),
+      st({ type: 'fill', url: L1, locator: role('textbox', 'メールアドレス'), value: 'qa@x.example' }),
+      st({ type: 'fill', url: L1, locator: { kind: 'label', name: 'パスワード', unique: true }, masked: true }),
+      st({ type: 'click', url: L1, locator: role('button', 'ログイン') }),
+      st({ type: 'landed', url: ACC }),
+    ];
+    expect(findLogin(steps)).not.toBeNull();
+  });
+  it('a card number is not a password: no sign-in found', () => {
+    n = 0;
+    const steps: Step[] = [
+      st({ type: 'fill', url: S, locator: role('textbox', 'Email'), value: 'qa@x.example' }),
+      st({ type: 'fill', url: S, locator: role('textbox', 'Card number'), masked: true, secret: 'card' }),
+      st({ type: 'click', url: S, locator: role('button', 'Continue') }),
+    ];
+    expect(findLogin(steps)).toBeNull();
+  });
+});

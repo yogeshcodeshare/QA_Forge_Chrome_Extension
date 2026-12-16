@@ -14,7 +14,7 @@ describe('G15: asking Claude Code / Codex on this PC (the runner side)', () => {
 
   it('Claude Code: QA Forge system prompt, no tools (web search only when asked), no MCP servers', () => {
     const a: string[] = askArgs({ cli: 'claude', system: 'SYS', user: 'U' }, 'out.txt');
-    expect(a).toEqual(['-p', '--system-prompt', 'SYS', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json']);
+    expect(a).toEqual(['-p', '--system-prompt', 'SYS', '--tools', '', '--strict-mcp-config', '--setting-sources', 'project', '--no-session-persistence', '--output-format', 'json']);
     expect(askArgs({ cli: 'claude', system: 'S', user: 'U', webSearch: true, model: 'opus' }, 'o')).toEqual(expect.arrayContaining(['--tools', 'WebSearch', '--model', 'opus']));
     expect(askInput({ cli: 'claude', system: 'SYS', user: 'U', json: true })).toBe('U\n\nAnswer with JSON only: no prose, no code fences.');
   });

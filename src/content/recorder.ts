@@ -5,7 +5,8 @@
  * Everything visible is drawn inside a closed shadow root so the site's CSS can't touch it.
  */
 import { clickContext, collectFacts, type PageFacts } from '../core/facts';
-import { buildLocators, interactiveTarget } from '../core/locator';
+import { accessibleName, buildLocators, interactiveTarget } from '../core/locator';
+import { secretKind, type SecretKind } from '../core/sensitive';
 import type { CheckKind, Step } from '../core/steps';
 import type { ContentToSw, Rect, SwToContent } from '../shared/messages';
 
@@ -93,9 +94,28 @@ declare global {
     box.classList.toggle('check', kind === 'check');
   }
 
-  /** Grey boxes over password fields and [data-qa-mask] while the screenshot is taken. */
+  /** Fields that were a password at some point: the "show password" eye makes them plain text, still secret. */
+  const wasPassword = new WeakSet<Element>();
+  /** Phase 1.1: password, card, CVC, expiry, one-time code, PIN or ID number field (any site, most languages). */
+  function secretOf(el: Element): SecretKind | null {
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return null;
+    if (el instanceof HTMLInputElement && el.type === 'password') wasPassword.add(el);
+    let label = '';
+    try {
+      label = accessibleName(el);
+    } catch {
+      /* no name */
+    }
+    return secretKind({ type: el instanceof HTMLInputElement ? el.type : 'textarea', autocomplete: el.getAttribute('autocomplete') ?? '', name: el.name, id: el.id, label, placeholder: el.placeholder, wasPassword: wasPassword.has(el) });
+  }
+
+  /** Grey boxes over secret fields, card-payment frames and [data-qa-mask] while the screenshot is taken. */
   function applyMasks(): void {
-    for (const el of document.querySelectorAll('input[type="password"],[data-qa-mask]')) {
+    clearMasks(); // never two sets of covers
+    const targets = [...document.querySelectorAll('input,textarea,[data-qa-mask],iframe[src*="pay" i],iframe[name*="card" i],iframe[title*="card" i],iframe[title*="payment" i]')].filter(
+      (el) => el.tagName === 'IFRAME' || el.hasAttribute('data-qa-mask') || !!secretOf(el),
+    );
+    for (const el of targets) {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       const m = document.createElement('div');
@@ -171,6 +191,7 @@ declare global {
     const el = e.target as HTMLInputElement | HTMLTextAreaElement;
     if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
     if (el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)) return;
+    if (el instanceof HTMLInputElement && el.type === 'password') wasPassword.add(el);
     if (!userEdited.has(el) || autofilled(el)) return; // password manager / autofill / script, not the user
     const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return; // hidden field (e.g. a closed login pop-up)
@@ -185,9 +206,10 @@ declare global {
     inputTimers.delete(el);
     if (!pending.has(el)) return;
     pending.delete(el);
-    const masked = el instanceof HTMLInputElement && el.type === 'password';
+    const secret = secretOf(el);
+    const masked = !!secret;
     const { primary, fallbacks } = buildLocators(el);
-    void record({ type: 'fill', ...base(), locator: primary, fallbacks, value: masked ? '' : el.value, masked, typingId: sessionOf(el) }, el);
+    void record({ type: 'fill', ...base(), locator: primary, fallbacks, value: masked ? '' : el.value, masked, ...(secret && secret !== 'password' ? { secret } : {}), typingId: sessionOf(el) }, el);
   }
 
   function onFocusOut(e: FocusEvent): void {
@@ -319,11 +341,23 @@ declare global {
   // Flush pending typing before the page unloads (e.g. a link click right after typing).
   addEventListener('pagehide', () => [...pending].forEach((el) => flushFill(el as HTMLInputElement)), opts);
 
-  const onMessage = (msg: SwToContent, _sender: chrome.runtime.MessageSender, reply: (r?: unknown) => void): void => {
+  const onMessage = (msg: SwToContent, _sender: chrome.runtime.MessageSender, reply: (r?: unknown) => void): true | undefined => {
     if (msg.type === 'REC_STOP') stop();
     else if (msg.type === 'REC_CHECK_MODE') setCheckMode(msg.on);
     else if (msg.type === 'REC_PING') reply({ alive: true, url: location.href });
     else if (msg.type === 'REC_FACTS') reply(describePage().facts);
+    else if (msg.type === 'REC_MASK') {
+      if (!msg.on) {
+        clearMasks();
+        reply({ ok: true });
+        return true;
+      }
+      applyMasks();
+      // answer once the covers are painted, so the screenshot shows them
+      requestAnimationFrame(() => requestAnimationFrame(() => reply({ ok: true })));
+      return true;
+    }
+    return undefined;
   };
   chrome.runtime.onMessage.addListener(onMessage);
 

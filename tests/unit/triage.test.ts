@@ -68,4 +68,12 @@ describe('plan 1G: draft bug issues', () => {
     expect(state.repos['tester/Lego_QA_Forge'].branches?.[EVIDENCE_BRANCH]).toBeUndefined();
     expect(state.issues![0].body).not.toContain('### Screenshots');
   });
+
+  it('Phase 1.7: the tester left the screenshots out (public repo): nothing is published', async () => {
+    const state = newState({ 'a.ts': 'a' });
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    await fileBug(gh, project, { c: gameBoy, tc, run, defaultBaseUrl: 'x' }, Date.now(), { shots: false });
+    expect(state.repos['tester/Lego_QA_Forge'].branches?.[EVIDENCE_BRANCH]).toBeUndefined();
+    expect(state.issues![0].body).not.toContain('?raw=true');
+  });
 });

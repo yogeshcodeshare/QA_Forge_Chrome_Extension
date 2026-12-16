@@ -1,5 +1,6 @@
 import { describeStep, type Draft, type Step } from '../core/steps';
 import { stepGuard } from '../core/risk';
+import { SECRET_WORDS } from '../core/sensitive';
 import { startNetGuard, stopNetGuard, takeBlocked } from './netWatch';
 import { db } from '../shared/db';
 import type { PlayerMsg } from '../content/player';
@@ -187,7 +188,7 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
       return null;
     }
     case 'fill': {
-      if (s.masked) return 'pause'; // passwords are never stored: the tester types it
+      if (s.masked) return 'pause'; // secrets (password, card, code) are never stored: the tester types it
       const l = await locate(tabId, s);
       if (!l.found) return l.info;
       await mouseClick(tabId, l.x, l.y);
@@ -294,7 +295,7 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
       const stopped = takeBlocked();
       if (stopped) r = stopped;
       if (r === 'pause') {
-        const what = s.type === 'manual' ? s.instruction ?? 'Do this step by hand' : 'Type the password (QA Forge never stores it)';
+        const what = s.type === 'manual' ? s.instruction ?? 'Do this step by hand' : `Type ${SECRET_WORDS[s.secret ?? 'password']} (QA Forge never stores it)`;
         await mark(i, { status: 'paused', message: what }, 'paused');
         await toPlayer(tabId, { type: 'PLAY_BADGE', text: `⏸ Your turn: ${what}. Then press Continue in QA Forge.`, state: 'pause' }).catch(() => undefined);
         const answer = await new Promise<'continue' | 'skip' | 'stop'>((res) => (resumeWaiter = res));

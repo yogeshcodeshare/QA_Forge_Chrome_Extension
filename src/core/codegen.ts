@@ -1,4 +1,5 @@
 import { signedInDraft } from './login';
+import { SECRET_VALUE } from './sensitive';
 import { riskOf, riskTag } from './risk';
 import { describeStep, describeTarget, pathOf, type Draft, type Locator, type Step } from './steps';
 import type { TestCase } from './types';
@@ -214,6 +215,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
   // ---- steps → code ----
   let usesData = false;
   let usesEnv = false;
+  let usesTestValue = false;
   // Every site of the project (production, QA, dev…) counts as "this site": its addresses become paths, so a
   // test recorded on QA runs on whichever site a run picks (BASE_URL).
   const origins = new Set(
@@ -247,6 +249,11 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
       case 'click':
         return `await ${loc}.click();`;
       case 'fill': {
+        if (s.masked && s.secret) {
+          // Phase 1.1: a card / code / PIN is never recorded; the test uses the site team's TEST_ value (skipped without it)
+          usesTestValue = true;
+          return `await ${loc}.fill(testValue(${str(SECRET_VALUE[s.secret])}));`;
+        }
         if (s.masked) {
           usesEnv = true;
           return `await ${loc}.fill(env.user.password);`;
@@ -339,7 +346,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
     ``,
     ...(usesData ? [`const d = data.recorded[${str(tc.id)}];`, ``] : []),
     `test.describe(${str(cap(page))}, () => {`,
-    `  test(${str(`${tc.id} ${tc.title}`)}, { tag: [${uniqTags.map(str).join(', ')}] }, async ({ page }) => {`,
+    `  test(${str(`${tc.id} ${tc.title}`)}, { tag: [${uniqTags.map(str).join(', ')}] }, async ({ page${usesTestValue ? ', testValue' : ''} }) => {`,
     // G2: a test with no check can never fail: it is kept as "planned" and skipped (not counted as passed)
     ...(noCheck ? [`    test.fixme(true, 'No check recorded yet: add one (Alt+C while recording) so this test can fail.');`] : []),
     body.join('\n'),

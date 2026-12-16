@@ -39,7 +39,7 @@ import { AGENTS, AGENT_CLIS, TARGET, agentArgs, agentLine, codexAgentArgs, codex
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
 import { askArgs, askCommand, askInput, askProblem, claudeAnswer, imageFiles } from './ask.mjs';
 
-export const VERSION = '0.14.3';
+export const VERSION = '0.14.4';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB

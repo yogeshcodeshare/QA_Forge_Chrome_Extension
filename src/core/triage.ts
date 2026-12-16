@@ -118,14 +118,16 @@ const dataUrlParts = (u: string): { ext: string; b64: string } | null => {
  * File the bug: screenshots go to the evidence branch (never main), then a new issue, or a comment on the test's
  * open one. Returns the issue and whether it was new.
  */
-export async function fileBug(gh: GitHubClient, p: Pick<Project, 'owner' | 'repo' | 'defaultBranch'>, i: Omit<BugInput, 'shots'>, now = Date.now()): Promise<{ number: number; url: string; created: boolean }> {
+export async function fileBug(gh: GitHubClient, p: Pick<Project, 'owner' | 'repo' | 'defaultBranch'>, i: Omit<BugInput, 'shots'>, now = Date.now(), opts: { shots?: boolean } = {}): Promise<{ number: number; url: string; created: boolean }> {
   const c = i.c;
+  // Phase 1.7: the tester can leave the screenshots out (a public repo shows them to anyone)
+  const withShots = opts.shots !== false;
   const failIdx = c.steps.findIndex((s) => !s.ok);
   const pics = [
     { data: c.failureShot ?? (failIdx >= 0 ? c.steps[failIdx].shot : undefined), caption: 'Screen at the failure', name: 'fail' },
     { data: failIdx > 0 ? c.steps[failIdx - 1].shot : undefined, caption: 'Step before it', name: 'before' },
   ].flatMap((x) => {
-    const d = x.data ? dataUrlParts(x.data) : null;
+    const d = withShots && x.data ? dataUrlParts(x.data) : null;
     return d ? [{ ...x, ...d, path: `bugs/${c.id}/${new Date(now).toISOString().replace(/[:.]/g, '-')}-${x.name}.${d.ext}` }] : [];
   });
   let shots: BugInput['shots'] = [];

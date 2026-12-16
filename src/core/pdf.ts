@@ -1,3 +1,5 @@
+import { signedInDraft } from './login';
+import { redact } from './redact';
 import { jsPDF } from 'jspdf';
 import { overviewOf, stepTexts } from './narration';
 import { describeStep, type Draft } from './steps';
@@ -16,7 +18,10 @@ export interface DocInput {
  * (number, sentence, note, screenshot). Pure function of its input → easy to test.
  */
 export function buildStepDocPdf(input: DocInput): jsPDF {
-  const { draft, title, projectName, shots } = input;
+  // Phase 1.4: the document never shows the sign-in (typed e-mail, the sign-in page's screenshots), and every
+  // text is redacted (e-mails, phones, tokens), like the README and recording.json.
+  const { title, projectName, shots } = input;
+  const draft = signedInDraft(input.draft).draft;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
@@ -34,7 +39,7 @@ export function buildStepDocPdf(input: DocInput): jsPDF {
     doc.setFont('helvetica', opts.bold ? 'bold' : 'normal');
     doc.setFontSize(size);
     doc.setTextColor(...(opts.color ?? [29, 36, 48]));
-    const lines = doc.splitTextToSize(ascii(s), W - 2 * M - (opts.indent ?? 0)) as string[];
+    const lines = doc.splitTextToSize(ascii(redact(s)), W - 2 * M - (opts.indent ?? 0)) as string[];
     for (const line of lines) {
       ensure(size * 1.35);
       doc.text(line, M + (opts.indent ?? 0), y + size);

@@ -511,6 +511,12 @@ function Results({ r }: { r: RunRecord }) {
   // Known bugs still failing are shown on their own, not as passes (G7).
   const knownBugs = cases.filter((c) => c.knownBug && c.status === 'passed').length;
   const canFile = !!app.gh && !!app.active && !app.active.local;
+  // Phase 1.7: bug screenshots in a public repo are visible to anyone: say so before filing
+  const [publicRepo, setPublicRepo] = useState(false);
+  useEffect(() => {
+    if (!canFile) return;
+    app.gh!.getRepo(app.active!.owner, app.active!.repo).then((x) => setPublicRepo(!x.private)).catch(() => undefined);
+  }, [canFile, app.gh, app.active]);
   useEffect(() => {
     if (!canFile || !res.cases.some((c) => c.status === 'failed' || c.knownBug)) return;
     openBugIssues(app.gh!, app.active!).then(setIssues).catch(() => undefined);
@@ -524,9 +530,9 @@ function Results({ r }: { r: RunRecord }) {
   function healerSaid(v: Verdict): void {
     void saveCases(cases.map((x) => (x.status === 'failed' && x.triage?.by !== 'tester' ? { ...x, triage: { ...x.triage, verdict: v, by: 'healer' } } : x)));
   }
-  async function draftBug(c: CaseResult): Promise<{ number: number; url: string; created: boolean }> {
+  async function draftBug(c: CaseResult, shots = true): Promise<{ number: number; url: string; created: boolean }> {
     const tc = app.data?.testCases.find((t) => t.id === c.id);
-    const b = await fileBug(app.gh!, app.active!, { c, tc, run: r, defaultBaseUrl: app.active!.baseUrl });
+    const b = await fileBug(app.gh!, app.active!, { c, tc, run: r, defaultBaseUrl: app.active!.baseUrl }, Date.now(), { shots });
     setIssues((m) => new Map(m).set(c.id, { number: b.number, url: b.url }));
     await setTriage(c, { verdict: 'site-bug', by: c.triage?.by === 'healer' ? 'healer' : 'tester', issue: { number: b.number, url: b.url } });
     return b;
@@ -565,7 +571,7 @@ function Results({ r }: { r: RunRecord }) {
       <div className="list" aria-label="Results">
         {cases.map((c) => (
           <CaseRow key={`${c.title}-${c.project}`} c={c} many={manyBrowsers} open={open === `${c.title}|${c.project}`} onToggle={() => setOpen(open === `${c.title}|${c.project}` ? null : `${c.title}|${c.project}`)}
-            issue={c.triage?.issue ?? issues.get(c.id)} canFile={canFile} onTriage={(t) => void setTriage(c, t)} onDraftBug={() => draftBug(c)} />
+            issue={c.triage?.issue ?? issues.get(c.id)} canFile={canFile} onTriage={(t) => void setTriage(c, t)} onDraftBug={(shots) => draftBug(c, shots)} publicRepo={publicRepo} />
         ))}
       </div>
 
@@ -604,10 +610,11 @@ interface CaseRowProps {
   issue?: { number: number; url: string };
   canFile?: boolean;
   onTriage?: (t: Triage) => void;
-  onDraftBug?: () => Promise<{ number: number; created: boolean }>;
+  onDraftBug?: (shots: boolean) => Promise<{ number: number; created: boolean }>;
+  publicRepo?: boolean;
 }
 
-function CaseRow({ c, many, open, onToggle, issue, canFile, onTriage, onDraftBug }: CaseRowProps) {
+function CaseRow({ c, many, open, onToggle, issue, canFile, onTriage, onDraftBug, publicRepo }: CaseRowProps) {
   const known = !!c.knownBug && c.status === 'passed';
   const icon = known ? '🐞' : { passed: '✓', failed: '✗', flaky: '≈', skipped: '⏭' }[c.status];
   const cls = known ? 'warn' : { passed: 'ok', failed: 'bad', flaky: 'warn', skipped: '' }[c.status];
@@ -633,7 +640,7 @@ function CaseRow({ c, many, open, onToggle, issue, canFile, onTriage, onDraftBug
               <div className="muted">Next: {why.next}</div>
             </div>
           )}
-          {c.status === 'failed' && onTriage && <TriageBox c={c} issue={issue} canFile={!!canFile} onTriage={onTriage} onDraftBug={onDraftBug} />}
+          {c.status === 'failed' && onTriage && <TriageBox c={c} issue={issue} canFile={!!canFile} onTriage={onTriage} onDraftBug={onDraftBug} publicRepo={publicRepo} />}
           {known && issue && (
             <div className="muted">Known bug, tracked in <a href={issue.url} target="_blank" rel="noreferrer">bug #{issue.number}</a>.</div>
           )}
@@ -730,17 +737,19 @@ function TabRunInfo({ plan, err, automatedIds }: { plan: { runnable: SpecCase[];
 }
 
 /** Plan 1G: what is this failure? A suggestion (from the error or the healer) the tester confirms; a site bug -> draft issue. */
-function TriageBox({ c, issue, canFile, onTriage, onDraftBug }: { c: CaseResult; issue?: { number: number; url: string }; canFile: boolean; onTriage: (t: Triage) => void; onDraftBug?: () => Promise<{ number: number; created: boolean }> }) {
+function TriageBox({ c, issue, canFile, onTriage, onDraftBug, publicRepo }: { c: CaseResult; issue?: { number: number; url: string }; canFile: boolean; onTriage: (t: Triage) => void; onDraftBug?: (shots: boolean) => Promise<{ number: number; created: boolean }>; publicRepo?: boolean }) {
   const suggested = suggestVerdict(c);
   const t: Triage | undefined = c.triage ?? (suggested ? { verdict: suggested, by: 'auto' } : undefined);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [shots, setShots] = useState<boolean | null>(null); // null = the default for this repo
+  const withShots = shots ?? !publicRepo;
   async function draft(): Promise<void> {
     setBusy(true);
     setErr('');
     try {
-      const b = await onDraftBug!();
+      const b = await onDraftBug!(withShots);
       setMsg(b.created ? `Draft bug #${b.number} created on GitHub (labels: qa-forge-bug, draft).` : `Added this run to bug #${b.number}.`);
     } catch (e) {
       setErr((e as Error).message);
@@ -772,7 +781,17 @@ function TriageBox({ c, issue, canFile, onTriage, onDraftBug }: { c: CaseResult;
               {busy ? <><span className="spin" /> Sending…</> : issue ? `🐞 Add this run to bug #${issue.number}` : '🐞 Draft a bug issue on GitHub'}
             </button>
           )}
-          {!issue && !msg && <div className="muted">Steps, expected vs actual and the screenshots, as a draft issue in the tests repo. Screenshots go to the branch {EVIDENCE_BRANCH}, not main.</div>}
+          {!msg && publicRepo && (
+            <div className="alert warn" role="note">
+              This tests repo is <b>public</b>: the issue and its screenshots can be seen by anyone. Leave the screenshots out if they show customer data, prices before launch or anything private.
+            </div>
+          )}
+          {!msg && (
+            <label className="row" style={{ gap: 6 }}>
+              <input type="checkbox" checked={withShots} onChange={(e) => setShots(e.target.checked)} /> Include the screenshots
+            </label>
+          )}
+          {!issue && !msg && <div className="muted">Steps, expected vs actual{withShots ? ' and the screenshots' : ''}, as a draft issue in the tests repo.{withShots ? ` Screenshots go to the branch ${EVIDENCE_BRANCH}, not main.` : ''}</div>}
           {err && <div className="alert bad" role="alert">Could not send: {err}</div>}
         </>
       )}

@@ -76,6 +76,8 @@ export function askArgs(msg, outFile, shots = []) {
       // No shell or edit tools: Read only to look at the screenshots in its empty folder; web search only when asked.
       '--tools', [shots.length ? 'Read' : '', msg.webSearch ? 'WebSearch' : ''].filter(Boolean).join(','),
       '--strict-mcp-config',
+      // Phase 1.6: no personal settings (their allow-rules could widen what it may read); its folder is empty
+      '--setting-sources', 'project',
       '--no-session-persistence',
       '--output-format', 'json',
       ...(msg.model ? ['--model', String(msg.model)] : []),

@@ -1,4 +1,5 @@
 import type { ClickContext, PageFacts } from './facts';
+import { SECRET_WORDS, type SecretKind } from './sensitive';
 /** Recorded steps: the shared shape between recorder, panel, document and (M4) code generator. */
 
 export type LocatorKind = 'role' | 'label' | 'placeholder' | 'text' | 'testid' | 'css';
@@ -38,8 +39,10 @@ export interface Step {
   fallbacks?: Locator[];
   /** Typed text, selected option, key name, or expected value for asserts. */
   value?: string;
-  /** Password fields: value is never stored. */
+  /** Secret fields (password, card, one-time code …): the value is never stored. */
   masked?: boolean;
+  /** Phase 1.1: which secret a masked field holds when it is not a password (card, cvc, expiry, otp, pin, id). */
+  secret?: Exclude<SecretKind, 'password'>;
   check?: CheckKind;
   /** Voice or typed note from the tester. */
   note?: string;
@@ -146,7 +149,7 @@ export function describeStep(s: Step): string {
     case 'click':
       return `Click ${t}`;
     case 'fill':
-      return s.masked ? `Type the password into ${t}` : `Type ${q(s.value)} into ${t}`;
+      return s.masked ? `Type ${SECRET_WORDS[s.secret ?? 'password']} into ${t}` : `Type ${q(s.value)} into ${t}`;
     case 'select':
       return `Select ${q(s.value)} in ${t}`;
     case 'check':

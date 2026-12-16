@@ -35,8 +35,23 @@ async function inject(tabId: number): Promise<void> {
 // captureVisibleTab is limited to ~2 calls/second: serialise and space captures.
 let lastShot = 0;
 let shotChain: Promise<unknown> = Promise.resolve();
-function capture(windowId: number, tabId: number): Promise<string | null> {
+/**
+ * Phase 1.2: every screenshot covers the secret fields first. `premasked` = the page already put the covers on
+ * (a recorded action); otherwise the page is asked to, and without its answer no screenshot is taken.
+ */
+function capture(windowId: number, tabId: number, premasked = false): Promise<string | null> {
   const run = async (): Promise<string | null> => {
+    if (!premasked) {
+      const r = (await toTab(tabId, { type: 'REC_MASK', on: true })) as { ok?: boolean } | undefined;
+      if (!r?.ok) return null;
+    }
+    try {
+      return await shoot();
+    } finally {
+      if (!premasked) void toTab(tabId, { type: 'REC_MASK', on: false });
+    }
+  };
+  const shoot = async (): Promise<string | null> => {
     // At least 80 ms after the step: the page has painted the step outline and the password masks.
     const wait = Math.max(80, lastShot + 550 - Date.now());
     if (wait) await new Promise((r) => setTimeout(r, wait));
@@ -78,7 +93,7 @@ function updateDraft(id: string, fn: (d: Draft) => Draft | Promise<Draft>): Prom
  * screenshot and attach it. The caller (content script) waits for this to resolve before
  * removing the highlight and password masks, so the capture always sees them.
  */
-async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>, withShot: boolean): Promise<void> {
+async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | 'screenshotId'>, withShot: boolean, premasked = false): Promise<void> {
   let id = uid('s');
   let oldShot: string | undefined;
   await updateDraft(st.draftId, (d) => {
@@ -94,12 +109,12 @@ async function addStep(st: RecState, partial: Omit<Step, 'id' | 'idx' | 'ts' | '
     if (partial.type === 'fill' && partial.typingId && last?.type === 'fill' && last.typingId === partial.typingId) {
       id = last.id;
       oldShot = last.screenshotId;
-      return { ...d, steps: d.steps.map((s) => (s.id === last.id ? { ...s, value: partial.value, masked: partial.masked, url: partial.url, ts: Date.now() } : s)) };
+      return { ...d, steps: d.steps.map((s) => (s.id === last.id ? { ...s, value: partial.value, masked: partial.masked, secret: partial.secret, url: partial.url, ts: Date.now() } : s)) };
     }
     return { ...d, steps: appendStep(d.steps, { ...partial, id, idx: 0, ts: Date.now() }) };
   });
   if (!withShot || !st.screenshots) return;
-  const dataUrl = await capture(st.windowId, st.tabId);
+  const dataUrl = await capture(st.windowId, st.tabId, premasked);
   if (!dataUrl) return;
   const screenshotId = uid('shot');
   await db.putShot({ id: screenshotId, draftId: st.draftId, dataUrl, w: 0, h: 0 });
@@ -203,7 +218,7 @@ export async function handleContent(msg: ContentToSw, sender: chrome.runtime.Mes
   if (!st || sender.tab?.id !== st.tabId || sender.id !== chrome.runtime.id) return null; // only the recorded tab counts
   switch (msg.type) {
     case 'REC_EVENT':
-      await addStep(st, msg.step, true);
+      await addStep(st, msg.step, true, true); // the recorder covered the secret fields before sending
       return { ok: true };
     case 'REC_READY': {
       if (st.checkMode) await toTab(st.tabId, { type: 'REC_CHECK_MODE', on: true });

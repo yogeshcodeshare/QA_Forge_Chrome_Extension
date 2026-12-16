@@ -31,7 +31,9 @@ export type SwToContent =
   | { type: 'REC_STOP' }
   | { type: 'REC_CHECK_MODE'; on: boolean }
   | { type: 'REC_PING' }
-  | { type: 'REC_FACTS' };
+  | { type: 'REC_FACTS' }
+  /** Phase 1.2: cover the secret fields before a screenshot (on) and remove the covers after it (off). */
+  | { type: 'REC_MASK'; on: boolean };
 
 // service worker → panel (broadcast)
 export type SwToPanel =

@@ -6,9 +6,19 @@
  */
 import type { Draft, Step } from './steps';
 
-const USER = /e-?mail|user ?name|user ?id|login|phone|mobile|customer/i;
-const SUBMIT = /^\s*(sign ?in|log ?in|login|continue|submit|next)\s*$/i;
-const OPENER = /sign ?in|log ?in|login|my account|account|sign ?up \/ sign ?in/i;
+// Phase 1.3: the same words as the template's LoginPage (English, Arabic, French, Spanish, Portuguese, German, Hindi)
+const USER = /e-?mail|user ?name|user ?id|login|phone|mobile|customer|البريد|الجوال|اسم المستخدم|courriel|identifiant|correo|usuario|benutzer|telefone|ईमेल|मोबाइल/i;
+const SUBMIT = /^\s*(sign ?in|log ?in|login|continue|submit|next|verify|تسجيل الدخول|دخول|متابعة|التالي|se connecter|connexion|continuer|suivant|iniciar sesión|entrar|continuar|siguiente|próximo|anmelden|weiter|लॉग इन|जारी रखें|आगे)\s*$/i;
+const OPENER = /sign ?in|log ?in|login|my account|account|sign ?up \/ sign ?in|تسجيل الدخول|حسابي|se connecter|mon compte|iniciar sesión|mi cuenta|entrar|minha conta|anmelden|mein konto|लॉग इन|मेरा खाता/i;
+/** Same site (two-step sign-in pages and sign-in sub-domains such as login.shop.com / shop.com count). */
+const siteOf = (u: string): string => {
+  try {
+    return new URL(u).hostname.split('.').slice(-2).join('.');
+  } catch {
+    return u;
+  }
+};
+const sameSite = (a: string, b: string): boolean => siteOf(a) === siteOf(b);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SKIP: Step['type'][] = ['note', 'shot'];
 
@@ -32,15 +42,16 @@ export interface LoginBlock {
 }
 
 export function findLogin(steps: Step[]): LoginBlock | null {
-  const pi = steps.findIndex((s) => s.type === 'fill' && s.masked);
+  const pi = steps.findIndex((s) => s.type === 'fill' && s.masked && !s.secret); // a password, not a card / code
   if (pi < 0) return null;
   const pw = steps[pi];
   const removed = new Set<string>([pw.id]);
-  // The user field: a typed value just before the password, on the same page.
+  // The user field: a typed value shortly before the password, on the same site (Phase 1.3: two-step sign-in
+  // pages, "e-mail → Continue → password", have a different address for each step).
   let ui = -1;
-  for (let i = pi - 1; i >= Math.max(0, pi - 5); i--) {
+  for (let i = pi - 1; i >= Math.max(0, pi - 8); i--) {
     const s = steps[i];
-    if (s.type === 'fill' && !s.masked && s.url === pw.url && (USER.test(nameOf(s)) || EMAIL.test(s.value ?? ''))) {
+    if (s.type === 'fill' && !s.masked && sameSite(s.url, pw.url) && (USER.test(nameOf(s)) || EMAIL.test(s.value ?? ''))) {
       ui = i;
       break;
     }
@@ -48,8 +59,10 @@ export function findLogin(steps: Step[]): LoginBlock | null {
   if (ui < 0) return null; // a password without a user name (e.g. "change password"): not a sign-in
   removed.add(steps[ui].id);
   // Clicks into the sign-in fields (before and between them).
-  const intoField = (s: Step): boolean => s.type === 'click' && s.url === pw.url && (!!s.intoField || s.locator?.role === 'textbox' || /password/i.test(nameOf(s)));
-  for (let i = ui; i <= pi; i++) if (intoField(steps[i])) removed.add(steps[i].id);
+  const intoField = (s: Step): boolean => s.type === 'click' && sameSite(s.url, pw.url) && (!!s.intoField || s.locator?.role === 'textbox' || /password/i.test(nameOf(s)));
+  // between the two: clicks into the fields, the first step's "Continue" (or Enter) and where it landed
+  const between = (s: Step): boolean => intoField(s) || s.type === 'landed' || (s.type === 'press' && (s.value ?? 'Enter') === 'Enter') || (s.type === 'click' && (SUBMIT.test(nameOf(s)) || s.locator?.role === 'button'));
+  for (let i = ui; i <= pi; i++) if (between(steps[i])) removed.add(steps[i].id);
   let start = ui;
   while (start > 0 && (intoField(steps[start - 1]) || SKIP.includes(steps[start - 1].type))) {
     if (intoField(steps[start - 1])) removed.add(steps[start - 1].id);
@@ -60,7 +73,9 @@ export function findLogin(steps: Step[]): LoginBlock | null {
   for (let i = pi + 1; i < Math.min(steps.length, pi + 4); i++) {
     const s = steps[i];
     if (SKIP.includes(s.type)) continue;
-    if ((s.type === 'click' && SUBMIT.test(nameOf(s))) || (s.type === 'press' && (s.value ?? 'Enter') === 'Enter')) {
+    // a known word, or any button that takes the tester to another page (a sign-in button in any language)
+    const leaves = steps.slice(i + 1, i + 3).some((x) => x.type === 'landed' && x.url !== pw.url);
+    if ((s.type === 'click' && (SUBMIT.test(nameOf(s)) || (s.locator?.role === 'button' && leaves))) || (s.type === 'press' && (s.value ?? 'Enter') === 'Enter')) {
       removed.add(s.id);
       end = i;
       break;
@@ -85,12 +100,12 @@ export function findLogin(steps: Step[]): LoginBlock | null {
   for (let i = start - 1; i >= 0; i--) {
     const s = steps[i];
     if (removed.has(s.id) || SKIP.includes(s.type)) continue;
-    if (s.type === 'landed' && s.url === pw.url) {
+    if (s.type === 'landed' && (s.url === pw.url || s.url === steps[ui].url)) {
       removed.add(s.id);
       continue;
     }
     if (s.type === 'click' && OPENER.test(nameOf(s))) removed.add(s.id);
-    if (s.type === 'navigate' && s.url === pw.url) removed.add(s.id); // started on the sign-in page itself
+    if (s.type === 'navigate' && (s.url === pw.url || s.url === steps[ui].url)) removed.add(s.id); // started on the sign-in page itself
     break;
   }
   return { removed, resumeUrl: noQuery(resumeUrl || steps[end].url) };

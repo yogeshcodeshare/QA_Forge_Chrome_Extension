@@ -629,6 +629,10 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
   const triage = rows.filter({ hasText: 'TC-HOME-002' }).getByLabel('What is it', { exact: true });
   await expect(triage.getByLabel('What is it?')).toHaveValue('site-bug');
   await expect(triage.getByRole('option', { name: 'Site bug (suggested)' })).toBeAttached();
+  // Phase 1.7: the tests repo is public, so the screenshots are off until the tester includes them
+  await expect(triage.getByRole('note')).toContainText('public');
+  await expect(triage.getByRole('checkbox', { name: 'Include the screenshots' })).not.toBeChecked();
+  await triage.getByRole('checkbox', { name: 'Include the screenshots' }).check();
   await triage.getByRole('button', { name: '🐞 Draft a bug issue on GitHub' }).click();
   await expect(triage.getByRole('status')).toContainText('Draft bug #1 created on GitHub');
   await expect(rows.filter({ hasText: 'TC-HOME-002' }).locator('small.warntext')).toContainText('Site bug · bug #1');

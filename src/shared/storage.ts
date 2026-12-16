@@ -14,14 +14,18 @@ export type AgentCli = 'claude' | 'codex';
 const mem = new Map<string, unknown>();
 const hasChrome = typeof chrome !== 'undefined' && !!chrome.storage?.local;
 
+// Phase 1.8: "session" data (the token of a tester who chose to be signed out when Chrome closes) is never written
+// to disk: without chrome.storage.session it stays in memory only, instead of silently going to local storage.
+const noSession = (area: 'local' | 'session'): boolean => area === 'session' && !chrome.storage.session;
+
 async function get<T>(area: 'local' | 'session', key: string): Promise<T | undefined> {
-  if (!hasChrome) return mem.get(`${area}:${key}`) as T | undefined;
+  if (!hasChrome || noSession(area)) return mem.get(`${area}:${key}`) as T | undefined;
   const store = area === 'session' && chrome.storage.session ? chrome.storage.session : chrome.storage.local;
   return (await store.get(key))[key] as T | undefined;
 }
 
 async function set(area: 'local' | 'session', key: string, value: unknown): Promise<void> {
-  if (!hasChrome) {
+  if (!hasChrome || noSession(area)) {
     mem.set(`${area}:${key}`, value);
     return;
   }
@@ -30,7 +34,7 @@ async function set(area: 'local' | 'session', key: string, value: unknown): Prom
 }
 
 async function remove(area: 'local' | 'session', key: string): Promise<void> {
-  if (!hasChrome) {
+  if (!hasChrome || noSession(area)) {
     mem.delete(`${area}:${key}`);
     return;
   }
