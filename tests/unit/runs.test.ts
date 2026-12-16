@@ -51,16 +51,17 @@ describe('run plan and safety', () => {
 
     const prod = planRun(cases, data.suites, 'sanity', 'https://lego.saudiblocks.com');
     expect(prod.environment).toBe('production');
-    expect(prod.grepInvert).toBe(PROD_EXCLUDE);
-    expect(prod.excluded.map((c) => c.id)).toEqual(['TC-CHECKOUT-009']);
-    expect(prod.manual.map((c) => c.id)).toEqual(['TC-CHECKOUT-001']);
+    expect(prod.grepInvert).toBe(`${PROD_EXCLUDE}|\\bTC-CHECKOUT-001\\b|\\bTC-CHECKOUT-009\\b`); // ids too: older specs may lack the tag
+    // TC-CHECKOUT-001 (go to checkout, OTP, place the order) is seen as a payment test by the G1 rules
+    expect(prod.excluded.map((c) => c.id)).toEqual(['TC-CHECKOUT-001', 'TC-CHECKOUT-009']);
+    expect(prod.manual.map((c) => c.id)).toEqual([]);
     expect(prod.automated.length).toBeGreaterThan(3);
 
     const staging = planRun(cases, data.suites, 'sanity', 'https://staging.lego.test');
     expect(staging.grepInvert).toBe('');
     expect(staging.excluded).toEqual([]);
 
-    expect(planRun(cases, data.suites, 'sanity', 'https://lego.saudiblocks.com', true).grepInvert).toBe('@payment');
+    expect(planRun(cases, data.suites, 'sanity', 'https://lego.saudiblocks.com', true).grepInvert).toBe('@payment|\\bTC-CHECKOUT-001\\b|\\bTC-CHECKOUT-009\\b');
     expect(() => planRun(cases, data.suites, 'nope', '')).toThrow(/Unknown suite/);
   });
 });

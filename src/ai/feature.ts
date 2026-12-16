@@ -1,4 +1,5 @@
 import { describeStep, type Draft } from '../core/steps';
+import { suggestRisk, type Risk } from '../core/risk';
 import type { Priority, SuiteTag } from '../core/types';
 import { checkPlan, PLAN_VOCAB, type PlanStep } from './plan';
 import { callAi, estimateTokens, parseJson, PROVIDERS, type AiConfig } from './providers';
@@ -42,6 +43,11 @@ export interface ProposedCase {
   planProblems?: string[];
   /** The site does not behave as expected today (from the tester's answers): the test still checks the expected behaviour. */
   knownBug?: string;
+  /** G1: pays / orders, changes real data, or 'none' (safe on production). Suggested by the AI and the rules, confirmed by the tester. */
+  risk?: Risk | 'none';
+  riskBy?: 'rules' | 'ai' | 'tester';
+  /** Why the rules flagged it (shown next to the choice). */
+  riskWhy?: string;
   /** Already saved to the repo as this TC id (when more cases are added later, only new ones are saved). */
   savedId?: string;
 }
@@ -152,8 +158,9 @@ Every automated case MUST verify its outcome with check steps after the actions 
 Do not depend on today's content: when a clicked item was an example, use run-time steps (openAnyProduct, forEachBannerButton) instead of its name.
 Checks MUST assert the EXPECTED behaviour from the tester's rules and answers, never the current behaviour when the tester says it is wrong. If the site does not behave as expected today, still assert the expected behaviour and set "knownBug" to a short description of the current wrong behaviour.
 Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
+Set "risk" for every case: "payment" if it pays, orders, books or sends money for real (checkout, place order, card, wallet); "destructive" if it creates or changes real data (account, address, review, form sent, delete, subscribe); otherwise "none". These are left out on production.
 ${PLAN_VOCAB}
-Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
+Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"${'home'}","feature":"short-slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","risk":"none|payment|destructive","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
 }
 
 function proposePrompt(bundle: string, s: AiState, revise: boolean): string {
@@ -222,7 +229,15 @@ export function checkProposal(raw: unknown, fallback: { page: string; feature: s
     const automation = o.automation === 'manual' ? 'manual' : 'automated';
     const checked = automation === 'automated' ? checkPlan(o.plan, known) : { plan: [], problems: [] };
     const knownBug = str(o.knownBug, 200).replace(/^\(optional\)$/, '');
+    // G1: the stronger of the AI's risk and what the rules see in the words and plan steps
+    const aiRisk = (['payment', 'destructive', 'none'] as const).find((r) => r === o.risk);
+    const steps0 = (Array.isArray(o.steps) ? o.steps : []).map((x) => str(x, 300));
+    const rules = suggestRisk({ title: str(o.title, 120), steps: steps0, expected: str(o.expected, 600), actions: checked.plan.map((p) => `${p.do} ${'say' in p ? p.say : ''}`) });
+    const rank = (r?: string): number => (r === 'payment' ? 2 : r === 'destructive' ? 1 : 0);
+    const risk = rank(rules?.risk) > rank(aiRisk) ? rules!.risk : aiRisk ?? 'none';
+    const riskInfo = { risk, riskBy: rank(rules?.risk) > rank(aiRisk) ? ('rules' as const) : ('ai' as const), ...(rules && rank(rules.risk) > rank(aiRisk) ? { riskWhy: rules.why } : {}) };
     return {
+      ...riskInfo,
       ...(checked.plan.length ? { plan: checked.plan } : {}),
       ...(checked.problems.length ? { planProblems: checked.problems } : {}),
       ...(knownBug ? { knownBug } : {}),

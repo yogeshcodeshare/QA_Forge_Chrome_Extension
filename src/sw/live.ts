@@ -1,4 +1,5 @@
 import { describeStep, type Draft, type Step } from '../core/steps';
+import { stepGuard } from '../core/risk';
 import { db } from '../shared/db';
 import type { PlayerMsg } from '../content/player';
 
@@ -25,7 +26,7 @@ export interface LiveState {
 }
 
 export type LivePanelMsg =
-  | { type: 'LIVE_START'; draftId: string; tabId: number }
+  | { type: 'LIVE_START'; draftId: string; tabId: number; production?: boolean }
   | { type: 'LIVE_CONTINUE' }
   | { type: 'LIVE_SKIP' }
   | { type: 'LIVE_STOP' }
@@ -192,7 +193,7 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
   }
 }
 
-async function play(draft: Draft, tabId: number): Promise<void> {
+async function play(draft: Draft, tabId: number, production = false): Promise<void> {
   const steps = draft.steps.filter((s) => s.type !== 'note');
   let state: LiveState = { draftId: draft.id, tabId, status: 'running', steps: steps.map((s) => ({ idx: s.idx, status: 'pending' })), startedAt: Date.now() };
   const mark = async (i: number, patch: Partial<LiveStepState>, status: LiveState['status'] = state.status): Promise<void> => {
@@ -213,6 +214,28 @@ async function play(draft: Draft, tabId: number): Promise<void> {
       await mark(i, { status: 'running' });
       if (s.type !== 'navigate') await toPlayer(tabId, { type: 'PLAY_BADGE', text: label, state: 'run' }).catch(() => undefined);
       let r: string | null | 'pause';
+      // G1: on the live site a step that pays / orders is never pressed; one that changes real data waits for the tester.
+      const guard = production && s.type !== 'navigate' && s.type !== 'assert' ? stepGuard(describeStep(s)) : null;
+      if (guard === 'block') {
+        const why = `Not pressed: on the live site "${describeStep(s)}" would pay or place a real order (production guard). Replay it on a test environment.`;
+        await mark(i, { status: 'skipped', message: why }, 'stopped');
+        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `🛡 ${why}`, state: 'pause' }).catch(() => undefined);
+        stopRequested = true;
+        break;
+      }
+      if (guard === 'ask') {
+        const what = `Live site: "${describeStep(s)}" changes real data. Continue only if you mean it (Continue = press it, Skip = leave it out).`;
+        await mark(i, { status: 'paused', message: what }, 'paused');
+        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `⏸ ${what}`, state: 'pause' }).catch(() => undefined);
+        const answer = await new Promise<'continue' | 'skip' | 'stop'>((res) => (resumeWaiter = res));
+        resumeWaiter = null;
+        if (answer === 'stop') break;
+        if (answer === 'skip') {
+          await mark(i, { status: 'skipped', message: undefined }, 'running');
+          continue;
+        }
+        await mark(i, { status: 'running', message: undefined }, 'running');
+      }
       try {
         r = await runStep(tabId, s);
       } catch (e) {
@@ -256,7 +279,7 @@ export async function handleLive(msg: LivePanelMsg): Promise<unknown> {
       const draft = await db.getDraft(msg.draftId);
       if (!draft) return { error: 'Recording not found.' };
       stopRequested = false;
-      play(draft, msg.tabId).catch(async (e: Error) => {
+      play(draft, msg.tabId, !!msg.production).catch(async (e: Error) => {
         await setState({ draftId: draft.id, tabId: msg.tabId, status: 'failed', steps: [], startedAt: Date.now(), finishedAt: Date.now() });
         chrome.runtime.sendMessage({ type: 'REC_ERROR', message: `Replay could not start: ${e.message}` }).catch(() => undefined);
       });

@@ -1,4 +1,6 @@
 import { aiReady as hasAi } from '../../ai/providers';
+import { RiskPicker } from '../components/RiskPicker';
+import { suggestRisk } from '../../core/risk';
 import { pickAi } from '../../ai/choose';
 import { Fragment, useEffect, useState } from 'react';
 import { generate, type GeneratedFile } from '../../core/codegen';
@@ -270,6 +272,7 @@ function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: ()
           <option value="p2">p2 · normal</option>
         </select>
       </label>
+      <RiskPicker value={tc.risk ?? 'none'} by={tc.riskBy} suggested={suggestRisk({ title: meta.title, steps: tc.steps, expected: meta.expected })?.risk} why={suggestRisk({ title: meta.title, steps: tc.steps, expected: meta.expected })?.why} onChange={(r) => set('risk', r)} />
       <label className="f">Test steps (one per line)
         <textarea rows={Math.min(12, Math.max(4, meta.steps.length + 1))} value={meta.steps.join('\n')} onChange={(e) => set('steps', e.target.value.split('\n'))} />
       </label>
@@ -449,7 +452,7 @@ function FileRow({ f, open, onOpen }: { f: GeneratedFile; open: boolean; onOpen:
       <div className="li click" role="tab" aria-selected={open} tabIndex={0} onClick={onOpen} onKeyDown={(e) => e.key === 'Enter' && onOpen()}>
         <div className="t">
           <b>{f.path}</b>
-          <small>{f.kind === 'spec' ? 'Playwright test' : f.kind === 'locators' ? 'page locators' : f.kind === 'data' ? 'test data' : 'test case'}</small>
+          <small>{f.kind === 'spec' ? 'Playwright test' : f.kind === 'locators' ? 'page locators' : f.kind === 'data' ? 'test data' : f.kind === 'schema' ? 'test-case format (new fields)' : 'test case'}</small>
         </div>
         <span className={`pill ${f.isNew ? 'ok' : 'brand'}`}>{f.isNew ? 'new' : 'updated'}</span>
       </div>

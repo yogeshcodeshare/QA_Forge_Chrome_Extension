@@ -6,6 +6,7 @@
  * record in the same shape as GitHub / local runs, so the results view, PDF and "Run again" work unchanged.
  */
 import type { PlanStep } from '../ai/plan';
+import { stepGuard } from '../core/risk';
 import type { Banner } from '../core/rulesDom';
 import type { CaseResult, RunRecord } from '../core/runs';
 import type { SpecCase } from '../core/specPlan';
@@ -13,11 +14,13 @@ import type { RuleName } from '../content/player';
 import { db } from '../shared/db';
 import { cdp, mouseClick, pressKey, toPlayer, waitComplete, waitForLoad } from './live';
 
-export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[] } | { type: 'TAB_RUN_STOP' };
+export type TabRunMsg = { type: 'TAB_RUN_START'; runId: string; baseUrl: string; cases: SpecCase[]; production?: boolean } | { type: 'TAB_RUN_STOP' };
 
 const STEP_TIMEOUT = 12_000;
 let stopRequested = false;
 let running = false;
+/** G1: the run's site is production (from the panel's environments). */
+let production = false;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -70,6 +73,8 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
       return null;
     }
     case 'click': {
+      // G1: never press a pay / order button on the live site (even when a case was not tagged)
+      if (production && stepGuard(`Click "${s.text}"`) === 'block') return `Stopped before "${s.text}": on the live site it would pay or place a real order (production guard). Run this test on a test environment.`;
       const r = await toPlayer<{ found: boolean; x: number; y: number; info?: string }>(tabId, { type: 'PLAY_FIND', kind: 'target', name: s.text, within: s.within, timeoutMs: STEP_TIMEOUT });
       if (!r.found) return r.info ?? `"${s.text}" not found`;
       const before = await urlOf(tabId);
@@ -223,6 +228,7 @@ async function runCase(tabId: number, base: string, c: SpecCase): Promise<CaseRe
 }
 
 async function run(msg: Extract<TabRunMsg, { type: 'TAB_RUN_START' }>): Promise<void> {
+  production = !!msg.production;
   // In front, so the tester sees the run (it used to open behind the current window and looked like nothing happened).
   const win = await chrome.windows.create({ url: 'about:blank', focused: true, state: 'normal', width: 1280, height: 900 });
   const tabId = win.tabs![0].id!;

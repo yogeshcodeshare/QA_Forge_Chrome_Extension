@@ -1,4 +1,5 @@
 import type { Triage } from './triage';
+import { riskOf, riskTag } from './risk';
 import { browsersParam, cleanBrowsers, type BrowserKey } from './browsers';
 import { unzipSync, strFromU8 } from 'fflate';
 import type { GhJob, GhRun, GitHubClient } from './github';
@@ -133,7 +134,7 @@ export function planSelection(cases: TestCase[], sel: Selection, baseUrl: string
   return { ...planRun(cases, suites, sel.name, baseUrl, allowDestructive, production), rawGrep: true };
 }
 
-const tagsOf = (tc: TestCase): string[] => [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`];
+const tagsOf = (tc: TestCase): string[] => [...tc.suites.map((s) => `@${s}`), `@${tc.page}`, `@${tc.feature}`, `@${tc.priority}`, ...riskTag(riskOf(tc))];
 
 /** `production`: what the project's environments say about this URL (G9); without it, guessed from the URL. */
 export function planRun(cases: TestCase[], suites: SuitesFile, suite: string, baseUrl: string, allowDestructive = false, production?: boolean): RunPlan {
@@ -148,7 +149,8 @@ export function planRun(cases: TestCase[], suites: SuitesFile, suite: string, ba
     suite,
     grep: def.grep,
     // Payment is never run on production; destructive only with explicit confirmation.
-    grepInvert: environment === 'production' ? (allowDestructive ? '@payment' : PROD_EXCLUDE) : '',
+    // The ids too: a spec saved before G1 may not carry its tag yet.
+    grepInvert: environment === 'production' ? [allowDestructive ? '@payment' : PROD_EXCLUDE, ...excluded.map((t) => `\\b${t.id.replace(/[^\w-]/g, '')}\\b`)].join('|') : '',
     baseUrl,
     environment,
     automated: runnable.filter((t) => t.automation === 'automated'),

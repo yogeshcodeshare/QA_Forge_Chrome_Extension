@@ -1,4 +1,5 @@
 import { signedInDraft } from './login';
+import { suggestRisk, type Risk } from './risk';
 import { dataEntries } from './codegen';
 import { describeStep, pathOf, type Draft } from './steps';
 import type { Priority, SuiteTag, TestCase } from './types';
@@ -22,6 +23,8 @@ export interface CaseMeta {
   testData: Record<string, string>;
   expected: string;
   preconditions: string[];
+  /** G1: the tester's choice; empty = what the rules suggest. */
+  risk?: Risk | 'none';
 }
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -87,6 +90,8 @@ export function draftToTestCase(d: Draft, meta: CaseInput, id = nextCaseId(meta.
   const hasManual = d.steps.some((s) => s.type === 'manual');
   const login = signedInDraft(d).login;
   const testData = meta.testData && Object.keys(meta.testData).length ? meta.testData : undefined;
+  const suggested = suggestRisk({ title: meta.title, steps, expected: meta.expected })?.risk;
+  const risk = meta.risk ?? suggested;
   return {
     id,
     title: meta.title.trim(),
@@ -98,6 +103,7 @@ export function draftToTestCase(d: Draft, meta: CaseInput, id = nextCaseId(meta.
     suites: meta.suites,
     automation: hasManual ? 'manual' : 'automated',
     ...(login ? { login: true } : {}),
+    ...(risk ? { risk, riskBy: meta.risk ? 'tester' : 'rules' } : {}),
     ...(meta.preconditions.length ? { preconditions: meta.preconditions } : {}),
     steps,
     ...(testData ? { testData } : {}),

@@ -25,6 +25,10 @@ export interface TestCase {
   testData?: Record<string, unknown>;
   notes?: string;
   source?: string;
+  /** G1: pays / orders (never on production) or changes real data; 'none' = the tester said it is safe. Tag @payment / @destructive. */
+  risk?: 'payment' | 'destructive' | 'none';
+  /** Who set the risk: the rules, the AI or the tester. */
+  riskBy?: 'rules' | 'ai' | 'tester';
   /** G7: starts signed in with the test account (the spec is tagged @auth). */
   login?: boolean;
   /** G4: automate now / later / keep manual, with the reason (core/automate.ts). */

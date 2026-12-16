@@ -1,4 +1,5 @@
 import { signedInDraft } from './login';
+import { riskOf, riskTag } from './risk';
 import { describeStep, describeTarget, pathOf, type Draft, type Locator, type Step } from './steps';
 import type { TestCase } from './types';
 
@@ -23,7 +24,7 @@ export interface RepoFiles {
 export interface GeneratedFile {
   path: string;
   content: string;
-  kind: 'testcase' | 'spec' | 'locators' | 'data';
+  kind: 'testcase' | 'spec' | 'locators' | 'data' | 'schema';
   isNew: boolean;
 }
 
@@ -313,7 +314,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
   const specPath = `tests/${page}/${tc.id.toLowerCase()}.spec.ts`;
   if (repo.paths?.has(specPath)) throw new Error(`${specPath} already exists. Pick another id.`);
 
-  const tags = [...tc.suites.map((s) => `@${s}`), `@${page}`, `@${tc.feature}`, `@${tc.priority}`, ...(login || tc.login ? ['@auth'] : [])];
+  const tags = [...tc.suites.map((s) => `@${s}`), `@${page}`, `@${tc.feature}`, `@${tc.priority}`, ...(login || tc.login ? ['@auth'] : []), ...riskTag(riskOf(tc))];
   const uniqTags = [...new Set(tags)];
   const imports = [
     `import { test, expect } from '../../src/fixtures/test-base';`,

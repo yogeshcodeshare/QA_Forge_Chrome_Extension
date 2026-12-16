@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { RiskPicker } from './RiskPicker';
 import { pickAi } from '../../ai/choose';
 import { emptyAiState, featureImages, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
 import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
@@ -299,6 +300,8 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
               {saved ? <span className="pill ok">saved {saved}</span> : d === 'approved' ? <span className="pill ok">✓ approved</span> : d === 'deleted' ? <span className="pill bad">deleted</span> : null}
               <span className={`pill ${c.automation === 'manual' ? 'warn' : 'brand'}`}>{c.automation === 'manual' ? 'manual' : c.plan?.length ? 'auto' : 'planned'}</span>
               {c.knownBug && <span className="pill bad" title={`Known bug: ${c.knownBug}`}>bug</span>}
+              {c.risk === 'payment' && <span className="pill bad" title="Pays / orders: never runs on production">💳</span>}
+              {c.risk === 'destructive' && <span className="pill warn" title="Changes real data: left out on production">✎</span>}
               <button className="chev" onClick={() => toggleOpen(i)} aria-hidden tabIndex={-1}>{isOpen ? '▴' : '▾'}</button>
             </div>
             {isOpen && (
@@ -314,6 +317,7 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
                     <option value="p0">p0</option><option value="p1">p1</option><option value="p2">p2</option>
                   </select>
                 </label>
+                <RiskPicker value={c.risk ?? 'none'} by={c.riskBy} why={c.riskWhy} onChange={(r) => void update(i, { risk: r, riskBy: 'tester' })} disabled={d === 'deleted' || !!saved} />
                 <label className="f">Test steps<textarea rows={Math.min(8, c.steps.length + 1)} value={c.steps.join('\n')} onChange={(e) => void update(i, { steps: e.target.value.split('\n') })} disabled={d === 'deleted' || !!saved} /></label>
                 <label className="f">Test data<textarea rows={2} value={Object.entries(c.testData).map(([k, v]) => `${k}: ${v}`).join('\n')} disabled={d === 'deleted' || !!saved}
                   onChange={(e) => void update(i, { testData: Object.fromEntries(e.target.value.split('\n').map((l) => l.split(/:\s*/)).filter((p) => p[0]?.trim()).map(([k, ...v]) => [k.trim(), v.join(': ').trim()])) })} /></label>

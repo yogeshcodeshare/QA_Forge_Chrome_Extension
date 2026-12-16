@@ -1,4 +1,5 @@
 import type { FileChange, GitHubClient } from '../core/github';
+import { schemaUpdate, SCHEMA_PATH } from '../core/schemaSync';
 import { docOverview } from '../core/narration';
 import { describeStep, type Draft } from '../core/steps';
 import { nextCaseId } from '../core/testcase';
@@ -110,6 +111,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       priority: c.priority,
       suites: c.suites,
       automation: c.automation === 'manual' ? 'manual' : automated ? 'automated' : 'planned',
+      ...(c.risk ? { risk: c.risk, riskBy: c.riskBy ?? 'ai' } : {}),
       ...(spec ? { spec } : {}),
       steps: c.steps,
       ...(Object.keys(c.testData).length ? { testData: c.testData } : {}),
@@ -126,7 +128,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       anySpec = true;
       const usesData = c.plan!.some((x) => x.do === 'fill' && /^\{\{\w+\}\}$/.test(x.value));
       if (usesData && Object.keys(c.testData).length) aiData[id] = c.testData;
-      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData, knownBug: c.knownBug }) });
+      changes.push({ path: spec, content: generateSpec({ id, title: c.title, page: c.page, feature: c.feature, priority: c.priority, suites: c.suites, section, scenarioNo, plan: c.plan!, testData: c.testData, knownBug: c.knownBug, risk: c.risk && c.risk !== 'none' ? c.risk : null }) });
     }
   }
 
@@ -137,6 +139,8 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
     changes.push({ path: pPath, content: `${oldPlan.trimEnd()}\n\n${sectionOnly}` });
   } else changes.push({ path: pPath, content: md });
 
+  const schema = schemaUpdate(await read(SCHEMA_PATH));
+  if (schema) changes.push({ path: SCHEMA_PATH, content: schema });
   if (anySpec) {
     // rules library: add, or upgrade when the repo has an older version (a newer/edited one is left alone)
     const current = await read(RULES_PATH);

@@ -216,7 +216,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
       const cases = (tabPlan?.runnable ?? []).filter((c) => allowed.has(c.id));
       const tabRec: RunRecord = { ...rec, mode: 'tab', expectedCases: cases.length, tabCases: cases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
       await db.putRun(tabRec);
-      const r = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: target, cases }).catch((e: Error) => ({ error: e.message }));
+      const r = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: target, cases, production: prod }).catch((e: Error) => ({ error: e.message }));
       if (r?.error) {
         setErr(r.error);
         setBusy(false);
@@ -681,7 +681,7 @@ function RunAgain({ r, onOpen }: { r: RunRecord; onOpen: (id: string) => void })
       if (r.mode === 'tab') {
         const tabRec: RunRecord = { ...rec, tabCases: r.tabCases, status: 'in_progress', phase: 'Opening the QA Forge tab group' };
         await db.putRun(tabRec);
-        const res = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: r.baseUrl || p.baseUrl, cases: r.tabCases ?? [] });
+        const res = await chrome.runtime.sendMessage({ type: 'TAB_RUN_START', runId: tabRec.id, baseUrl: r.baseUrl || p.baseUrl, cases: r.tabCases ?? [], production: r.environment === 'production' });
         if (res?.error) throw new Error(res.error);
       } else if (local) {
         const path = await storage.getLocalPath(p.id);

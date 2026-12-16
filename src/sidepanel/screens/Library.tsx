@@ -8,6 +8,7 @@ import { filterCases, groupCases, plural, summarize, type Group, type GroupBy } 
 import { grepForIds, saveSuite, validSuiteName } from '../../core/suites';
 import type { Priority, TestCase } from '../../core/types';
 import { useApp } from '../state';
+import { applyRiskTags, untaggedRisky, type Risk } from '../../core/risk';
 
 const PRIORITIES: Priority[] = ['p0', 'p1', 'p2'];
 
@@ -87,6 +88,8 @@ export function LibraryScreen() {
           {picking ? 'Cancel selection' : '☑ Build a suite'}
         </button>
       </div>
+
+      {!app.active!.local && <RiskTags />}
 
       {/* Plan 1E: names first (page / feature / suite cards); a search or building a suite lists the cases directly. */}
       {cardsView ? (
@@ -230,5 +233,52 @@ function CaseDetail({ tc, onBack, repo, onAutomate }: { tc: TestCase; onBack: ()
         <button className="btn" onClick={onAutomate} title="The Playwright planner explores the page for this case and writes a plan; then the generator writes the test">🤖 Automate with Claude Code</button>
       )}
     </div>
+  );
+}
+
+/** G1: cases saved before the production guard that look like they pay or change data: confirm and tag them. */
+function RiskTags() {
+  const app = useApp();
+  const list = useMemo(() => untaggedRisky(app.data?.testCases ?? []), [app.data]);
+  const [choice, setChoice] = useState<Record<string, Risk | 'skip'>>({});
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  if (!list.length && !msg) return null;
+  if (!list.length) return <div className="alert ok" role="status">{msg}</div>;
+  async function apply(): Promise<void> {
+    setBusy(true);
+    setErr('');
+    try {
+      const picks = list.flatMap((tc) => {
+        const r = choice[tc.id] ?? tc.suggested;
+        return [{ tc, risk: r === 'skip' ? ('none' as const) : r }];
+      });
+      const r = await applyRiskTags(app.gh!, app.active!, picks);
+      await app.refresh();
+      setMsg(`Saved ${picks.length} test case${picks.length === 1 ? '' : 's'} (${r.files} files, one commit). Production runs leave them out now.`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="box stack" aria-label="Production guard tags" open>
+      <summary><b>🛡 {list.length} older test case{list.length === 1 ? '' : 's'} may pay or change data on the live site</b></summary>
+      <div className="muted">Saved before the production guard, so nothing marks them yet. Confirm each one: QA Forge adds @payment / @destructive to the test case and its spec.</div>
+      {list.map((tc) => (
+        <div key={tc.id} className="row" style={{ flexWrap: 'wrap' }}>
+          <span className="grow"><b>{tc.id}</b> {tc.title} <span className="muted">({tc.why})</span></span>
+          <select className="in" style={{ width: 'auto', marginTop: 0 }} aria-label={`Risk of ${tc.id}`} value={choice[tc.id] ?? tc.suggested} onChange={(e) => setChoice({ ...choice, [tc.id]: e.target.value as Risk | 'skip' })}>
+            <option value="payment">💳 Pays / orders</option>
+            <option value="destructive">✎ Changes data</option>
+            <option value="skip">Safe: leave it</option>
+          </select>
+        </div>
+      ))}
+      <button className="btn primary" disabled={busy} onClick={() => void apply()}>{busy ? <span className="spin" /> : 'Save these tags to GitHub'}</button>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </details>
   );
 }

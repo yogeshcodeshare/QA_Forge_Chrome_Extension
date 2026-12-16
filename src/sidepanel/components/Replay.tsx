@@ -3,12 +3,16 @@ import { describeStep, describeTarget, type Draft, type Locator } from '../../co
 import type { Candidate } from '../../core/locator';
 import { pickAi } from '../../ai/choose';
 import { aiReady } from '../../ai/providers';
+import { isProductionUrl, stepGuard } from '../../core/risk';
+import { environmentsOf } from '../../core/environments';
+import { useApp } from '../state';
 import type { LiveState } from '../../sw/live';
 
 const send = <T,>(m: unknown): Promise<T> => chrome.runtime.sendMessage(m) as Promise<T>;
 
 /** Replay a recording in a tab (Live mode): the user watches each step happen. */
 export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) => Promise<void> }) {
+  const app = useApp();
   const [live, setLive] = useState<LiveState | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [fix, setFix] = useState<{ busy: boolean; text: string; ok?: boolean } | null>(null);
@@ -45,6 +49,10 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
       const { chooseElement } = await import('../../ai/repair');
       const r = await chooseElement(cfg!, { step: describeStep(s), recorded: describeTarget(s.locator), error, said: s.note, before: i > 0 ? describeStep(draft.steps[i - 1]) : undefined, after: near(1), url: (await chrome.tabs.get(live.tabId)).url ?? '' }, cands);
       if (r.i === null || !r.sure) return setFix({ busy: false, text: `The AI was not sure which element step ${stepIdx} meant${r.why ? `: ${r.why}` : ''}. Record this step again, or edit it.${r.note ? ` (${r.note})` : ''}` });
+      const picked = cands.find((c) => c.i === r.i);
+      const liveUrl = (await chrome.tabs.get(live.tabId)).url ?? draft.startUrl;
+      if (picked && isProductionUrl(liveUrl, environmentsOf(app.data?.manifest ?? null, app.active?.baseUrl ?? draft.startUrl)) && stepGuard(`Click "${picked.name}"`) === 'block')
+        return setFix({ busy: false, text: `The AI picked "${picked.name}", which would pay or order on the live site: not used (production guard).` });
       const loc = (await chrome.tabs.sendMessage(live.tabId, { type: 'PLAY_ADOPT', i: r.i })) as { primary: Locator; fallbacks: Locator[] } | { error: string };
       if ('error' in loc) throw new Error(loc.error);
       const steps = draft.steps.map((x, k) => (k === i ? { ...x, locator: loc.primary, fallbacks: loc.fallbacks, note: x.note } : x));
@@ -77,7 +85,8 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
     let tab = draft.tabId ? await chrome.tabs.get(draft.tabId).catch(() => null) : null;
     if (!tab?.url?.includes(`//${host}`)) tab = (await chrome.tabs.query({})).find((t) => t.url?.includes(`//${host}`)) ?? null;
     tab ??= await chrome.tabs.create({ url: draft.startUrl, active: true });
-    const r = await send<{ ok?: boolean; error?: string }>({ type: 'LIVE_START', draftId: draft.id, tabId: tab.id });
+    const production = isProductionUrl(draft.startUrl, environmentsOf(app.data?.manifest ?? null, app.active?.baseUrl ?? draft.startUrl));
+    const r = await send<{ ok?: boolean; error?: string }>({ type: 'LIVE_START', draftId: draft.id, tabId: tab.id, production });
     if (r?.error) setErr(r.error);
   }
 

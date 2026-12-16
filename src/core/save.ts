@@ -1,4 +1,5 @@
 import { generate, type Generated } from './codegen';
+import { schemaUpdate, SCHEMA_PATH } from './schemaSync';
 import { GitHubError, type GitHubClient } from './github';
 import type { Draft } from './steps';
 import { draftToTestCase, nextCaseId, type CaseInput } from './testcase';
@@ -37,7 +38,9 @@ export async function prepareSave(gh: GitHubClient, project: Project, draft: Dra
   }
   const sites = [project.baseUrl, ...environmentsOf(manifest, project.baseUrl).map((e) => e.baseUrl)];
   const out = generate(draft, tc, sites, { locators, data, paths: new Set(blobs.keys()) });
-  return { ...out, id, headSha };
+  // an older project's schema may not know the newer fields (risk, …): add them so verify passes
+  const schema = schemaUpdate(await read(SCHEMA_PATH));
+  return { ...out, files: schema ? [...out.files, { path: SCHEMA_PATH, content: schema, kind: 'schema' as const, isNew: false }] : out.files, id, headSha };
 }
 
 export interface SaveResult {
