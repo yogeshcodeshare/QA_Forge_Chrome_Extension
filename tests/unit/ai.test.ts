@@ -164,17 +164,17 @@ describe('save approved feature test cases', () => {
     const gh = new GitHubClient(state.token, fakeFetch(state));
     const r = await saveFeature(gh, project, { draft: { ...draft, ai }, approved: cases, saveDoc: true, shots: { shot1: 'data:image/jpeg;base64,AAAA', shot2: 'data:image/jpeg;base64,BBBB' }, pdfBase64: 'JVBERi0=' }, 'commit');
     const repo = state.repos['tester/Lego_QA_Forge'];
-    expect(r.ids).toEqual(['TC-HOME-007', 'TC-HOME-008']);
+    expect(r.ids).toEqual(['TC-HOME-BANNER-001', 'TC-HOME-BANNER-002']);
     expect(repo.commits).toHaveLength(2);
     const folder = docFolder(draft);
     expect(folder).toBe('docs/features/banner/2026-12-01-123xyz');
     expect(Object.keys(repo.files).filter((p) => p.startsWith(folder)).sort()).toEqual([`${folder}/README.md`, `${folder}/document.pdf`, `${folder}/recording.json`, `${folder}/screenshots/01.jpg`, `${folder}/screenshots/02.jpg`]);
-    const tc7 = JSON.parse(repo.files['testcases/home/TC-HOME-007.json']);
+    const tc7 = JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-001.json']);
     expect(tc7).toMatchObject({ automation: 'planned', source: 'feature-recording', recording: `${folder}/README.md`, scenario: 'S' });
-    expect(JSON.parse(repo.files['testcases/home/TC-HOME-008.json']).automation).toBe('manual');
+    expect(JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-002.json']).automation).toBe('manual');
     const readme = repo.files[`${folder}/README.md`];
     expect(readme).toContain('## Rules');
-    expect(readme).toContain('[TC-HOME-007](../../../../testcases/home/TC-HOME-007.json)');
+    expect(readme).toContain('[TC-HOME-BANNER-001](../../../../testcases/home/TC-HOME-BANNER-001.json)');
     expect(readme).toContain('![Step 1](screenshots/01.jpg)');
     expect(readme).not.toContain('mailinator');
     expect(repo.files[`${folder}/recording.json`]).not.toContain('123 4567');
@@ -186,13 +186,13 @@ describe('save approved feature test cases', () => {
     await saveFeature(gh, project, { draft: { ...draft, ai }, approved: [cases[0]], saveDoc: false, shots: {} }, 'commit');
     const repo = state.repos['tester/Lego_QA_Forge'];
     expect(Object.keys(repo.files).some((p) => p.startsWith('docs/features/'))).toBe(false);
-    const tc = JSON.parse(repo.files['testcases/home/TC-HOME-007.json']);
+    const tc = JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-001.json']);
     expect(tc.recording).toBeUndefined();
     expect(tc.source).toBe('ai-proposal');
   });
 
   it('README reads well on its own', () => {
-    const md = featureReadme({ ...draft, ai }, ai, [{ id: 'TC-HOME-007', title: 'T', path: 'testcases/home/TC-HOME-007.json' }], {});
+    const md = featureReadme({ ...draft, ai }, ai, [{ id: 'TC-HOME-BANNER-001', title: 'T', path: 'testcases/home/TC-HOME-BANNER-001.json' }], {});
     expect(md).toMatch(/^# Feature: banner \(home page\)/);
     expect(md).toContain('- **Mobile too?**  \n  Yes');
     expect(md).toContain('## What the tester explained');

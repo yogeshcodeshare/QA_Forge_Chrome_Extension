@@ -1,4 +1,5 @@
 import type { GitHubClient } from './github';
+import { idOf } from './caseId';
 import type { LocalChanges } from './local';
 import type { Project } from './types';
 
@@ -34,7 +35,7 @@ export function healBranch(now = new Date(), kind: AgentKind = 'heal'): string {
 }
 
 export function healPrTitle(failedTitles: string[]): string {
-  const ids = failedTitles.map((t) => /^(TC-[A-Z0-9]+-\d+)/.exec(t)?.[1] ?? t).slice(0, 4);
+  const ids = failedTitles.map((t) => idOf(t) || t).slice(0, 4);
   return `Heal: ${ids.join(', ')}${failedTitles.length > 4 ? ` and ${failedTitles.length - 4} more` : ''}`;
 }
 

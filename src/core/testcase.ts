@@ -30,10 +30,19 @@ export interface CaseMeta {
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-/** Next free id for a page: TC-HOME-007 when TC-HOME-001…006 exist. */
-export function nextCaseId(page: string, existing: string[]): string {
-  const prefix = `TC-${slug(page).replace(/-/g, '').toUpperCase() || 'CASE'}-`;
-  const used = existing.filter((id) => id.startsWith(prefix)).map((id) => Number(id.slice(prefix.length))).filter(Number.isFinite);
+/** One id part: letters and digits only, upper case, at most 12 (e.g. "add-to-cart" → "ADDTOCART"). */
+export const idPart = (s: string | undefined, fallback: string): string => slug(s ?? '').replace(/-/g, '').toUpperCase().slice(0, 12) || fallback;
+
+/**
+ * Next free id: TC-<PAGE>-<FEATURE>-<NNN>, numbered per page + feature, e.g. TC-HOME-SEARCH-003.
+ * No feature (or "na" / "general", or the page's own name) → GEN. Old ids (TC-HOME-007) stay valid; see core/caseId.ts.
+ */
+export function nextCaseId(page: string, existing: string[], feature?: string): string {
+  const pg = idPart(page, 'CASE');
+  const f0 = idPart(/^(na|n-a|none|general|misc)?$/i.test((feature ?? '').trim()) ? '' : feature, 'GEN');
+  const f = f0 === pg ? 'GEN' : f0; // feature named like the page adds nothing: TC-SEARCH-GEN-001, not TC-SEARCH-SEARCH-001
+  const prefix = `TC-${pg}-${f}-`;
+  const used = existing.filter((id) => id.startsWith(prefix)).map((id) => Number(id.slice(prefix.length))).filter((n) => Number.isFinite(n) && n > 0);
   return `${prefix}${String((used.length ? Math.max(...used) : 0) + 1).padStart(3, '0')}`;
 }
 

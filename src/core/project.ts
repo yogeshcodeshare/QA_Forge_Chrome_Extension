@@ -1,10 +1,11 @@
 import type { GitHubClient, TreeEntry } from './github';
+import { isCasePath } from './caseId';
 import type { ProjectData, ProjectManifest, SuitesFile, TestCase } from './types';
 
 export const TEMPLATE = { owner: 'yogeshcodeshare', repo: 'QA_Forge_Std_Template' } as const;
 
 const isTestCaseFile = (p: string): boolean =>
-  /^testcases\/.+\/TC-[A-Z]+-\d{3}\.json$/.test(p);
+  isCasePath(p);
 
 /** Light shape check (full JSON-schema validation runs in the repo's CI via `npm run verify`). */
 export function asTestCase(raw: unknown, path: string): TestCase | string {

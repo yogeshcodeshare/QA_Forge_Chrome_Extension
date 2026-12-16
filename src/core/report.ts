@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { withoutId } from './caseId';
 import { coverage } from './checklist';
 import { browserLabel, browsersLabel } from './browsers';
 import { explainFailure, shortError } from './failure';
@@ -213,7 +214,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   const manyBrowsers = new Set(cases.map((c) => c.project)).size > 1;
   for (const c of cases) {
     const tc = tcs.get(c.id);
-    const title = doc.splitTextToSize(ascii(c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '') + (manyBrowsers ? ` (${browserLabel(c.project)})` : '')), cols[2] - cols[1] - 8) as string[];
+    const title = doc.splitTextToSize(ascii(withoutId(c.title) + (manyBrowsers ? ` (${browserLabel(c.project)})` : '')), cols[2] - cols[1] - 8) as string[];
     const h = Math.max(16, title.length * 10.5 + 5);
     if (y + h > H - M) {
       doc.addPage();
@@ -312,7 +313,7 @@ export function buildRunReportPdf(input: ReportInput): jsPDF {
   // ---------- 6. Run details ----------
   section('Run details');
   text(`Tests in this run (${(run.selected ?? cases).length}):`, 9.5, { bold: true });
-  for (const t of run.selected ?? cases.map((c) => ({ id: c.id, title: c.title.replace(/^TC-[A-Z]+-\d{3}\s*/, '') }))) text(t.title.startsWith(t.id) ? t.title : `${t.id} ${t.title}`, 8.5, { x: 8, color: MUTED });
+  for (const t of run.selected ?? cases.map((c) => ({ id: c.id, title: withoutId(c.title) }))) text(t.title.startsWith(t.id) ? t.title : `${t.id} ${t.title}`, 8.5, { x: 8, color: MUTED });
   if (run.grepInvert) text(`Left out on purpose: tests tagged ${run.grepInvert.split('|').join(', ')} (production safety).`, 8.5, { color: MUTED });
   if (run.htmlUrl) text(`GitHub run (HTML report, videos, traces): ${run.htmlUrl}`, 8.5, { color: [43, 108, 176] });
   y += 6;

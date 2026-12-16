@@ -6,6 +6,8 @@ export type Automation = 'automated' | 'manual' | 'planned';
 
 export interface TestCase {
   id: string;
+  /** The id this case had before ids got their feature part (TC-HOME-007 → TC-HOME-SEARCH-001). */
+  legacyId?: string;
   title: string;
   /** What this test proves, in one line. */
   scenario?: string;

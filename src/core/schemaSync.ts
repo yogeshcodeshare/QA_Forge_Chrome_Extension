@@ -18,7 +18,11 @@ export function schemaUpdate(current: string | null | undefined): string | null 
   }
   if (!theirs.properties) return null;
   const missing = Object.keys(ours.properties).filter((k) => !(k in theirs.properties!));
-  if (!missing.length) return null;
+  // ids got a feature part (TC-HOME-SEARCH-001): an old id pattern would reject new ids
+  const id = theirs.properties.id as { pattern?: string } | undefined;
+  const oldId = id?.pattern === '^TC-[A-Z]+-\\d{3}$';
+  if (!missing.length && !oldId) return null;
   for (const k of missing) theirs.properties[k] = ours.properties[k];
+  if (oldId) theirs.properties.id = ours.properties.id;
   return `${JSON.stringify(theirs, null, 2)}\n`;
 }

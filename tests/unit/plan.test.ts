@@ -92,17 +92,17 @@ describe('save: specs + plan + rules in one commit', () => {
     const gh = new GitHubClient(state.token, fakeFetch(state));
     const r = await saveFeature(gh, project, { draft: { ...draft, ai }, approved: cases, saveDoc: false, shots: {} }, 'commit');
     const repo = state.repos['tester/Lego_QA_Forge'];
-    expect(r.ids).toEqual(['TC-HOME-007', 'TC-HOME-008', 'TC-HOME-009', 'TC-HOME-010']);
+    expect(r.ids).toEqual(['TC-HOME-BANNER-001', 'TC-HOME-BANNER-002', 'TC-HOME-BANNER-003', 'TC-HOME-BANNER-004']);
     expect(repo.commits).toHaveLength(2);
     const tc = (id: string): Record<string, unknown> => JSON.parse(repo.files[`testcases/home/${id}.json`]);
-    expect(tc('TC-HOME-007')).toMatchObject({ automation: 'automated', spec: 'tests/home/tc-home-007.spec.ts' });
-    expect(tc('TC-HOME-009').automation).toBe('planned');
-    expect(tc('TC-HOME-010').automation).toBe('manual');
-    expect(repo.files['tests/home/tc-home-007.spec.ts']).toContain('R.eachBannerButton(page');
-    expect(repo.files['tests/home/tc-home-009.spec.ts']).toBeUndefined();
-    expect(repo.files['specs/banner.plan.md']).toContain('#### 1.4 TC-HOME-010 Picture matches');
+    expect(tc('TC-HOME-BANNER-001')).toMatchObject({ automation: 'automated', spec: 'tests/home/tc-home-banner-001.spec.ts' });
+    expect(tc('TC-HOME-BANNER-003').automation).toBe('planned');
+    expect(tc('TC-HOME-BANNER-004').automation).toBe('manual');
+    expect(repo.files['tests/home/tc-home-banner-001.spec.ts']).toContain('R.eachBannerButton(page');
+    expect(repo.files['tests/home/tc-home-banner-003.spec.ts']).toBeUndefined();
+    expect(repo.files['specs/banner.plan.md']).toContain('#### 1.4 TC-HOME-BANNER-004 Picture matches');
     expect(repo.files[RULES_PATH]).toMatch(/^\/\/ qa-forge-rules v5/);
-    expect(JSON.parse(repo.files['test-data/data.json']).ai).toEqual({ 'TC-HOME-008': { keyword: 'Game Boy' } });
+    expect(JSON.parse(repo.files['test-data/data.json']).ai).toEqual({ 'TC-HOME-BANNER-002': { keyword: 'Game Boy' } });
     expect(JSON.parse(repo.files['test-data/data.json']).search).toEqual({ keyword: 'x' }); // existing data kept
     expect(repo.commits[1].message).toContain('(2 automated)');
   });
@@ -117,8 +117,8 @@ describe('save: specs + plan + rules in one commit', () => {
     const md = repo.files['specs/banner.plan.md'];
     expect(md).toContain('### 1. banner');
     expect(md).toContain('### 2. banner (2026-12-01)');
-    expect(md).toContain('#### 2.1 TC-HOME-008');
-    expect(repo.files['tests/home/tc-home-008.spec.ts']).toContain('// Plan scenario 2.1.');
+    expect(md).toContain('#### 2.1 TC-HOME-BANNER-002');
+    expect(repo.files['tests/home/tc-home-banner-002.spec.ts']).toContain('// Plan scenario 2.1.');
   });
 });
 

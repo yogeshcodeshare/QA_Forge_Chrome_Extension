@@ -58,10 +58,10 @@ describe('G4: checklist import', () => {
     const m = guessMapping(rows);
     const first = buildImport(rows, m, []);
     const { changes, ids } = importChanges(first, m, ['TC-SEARCH-004'], 'checklist.csv', new Date('2026-12-13T10:00:00Z'));
-    expect(ids).toEqual(['TC-HOMEPAGE-001', 'TC-HOMEPAGE-002', 'TC-SEARCH-005', 'TC-SEARCH-006', 'TC-CHECKOUT-001', 'TC-CHECKOUT-002']);
+    expect(ids).toEqual(['TC-HOMEPAGE-GEN-001', 'TC-HOMEPAGE-GEN-002', 'TC-SEARCH-GEN-001', 'TC-SEARCH-GEN-002', 'TC-CHECKOUT-GEN-001', 'TC-CHECKOUT-GEN-002']);
     const otp = JSON.parse(changes[4].content as string);
-    expect(changes[4].path).toBe('testcases/checkout/TC-CHECKOUT-001.json');
-    expect(otp).toMatchObject({ id: 'TC-CHECKOUT-001', automation: 'manual', source: 'checklist-import', sourceId: 'LEGO-005', priority: 'p0', suites: ['sanity', 'regression'], steps: ['Enter mobile number', 'Enter the OTP'] });
+    expect(changes[4].path).toBe('testcases/checkout/TC-CHECKOUT-GEN-001.json');
+    expect(otp).toMatchObject({ id: 'TC-CHECKOUT-GEN-001', automation: 'manual', source: 'checklist-import', sourceId: 'LEGO-005', priority: 'p0', suites: ['sanity', 'regression'], steps: ['Enter mobile number', 'Enter the OTP'] });
     expect(otp.notes).toBe('Imported from checklist.csv (row 9) on 2026-12-13. Manual: mentions "otp". Needs a real phone');
     expect(changes.at(-1)!.path).toBe('testcases/import-mapping.json');
     const saved = changes.filter((c) => c.path.endsWith('.json') && c.path.includes('TC-')).map((c) => JSON.parse(c.content as string));

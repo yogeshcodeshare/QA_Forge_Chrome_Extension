@@ -303,7 +303,7 @@ export function importChanges(p: ImportPreview, m: Mapping, existingIds: string[
   const ids: string[] = [];
   const changes: FileChange[] = [];
   for (const r of p.fresh) {
-    const id = nextCaseId(r.page, [...existingIds, ...ids]);
+    const id = nextCaseId(r.page, [...existingIds, ...ids], r.feature);
     ids.push(id);
     const tc: TestCase = {
       id,

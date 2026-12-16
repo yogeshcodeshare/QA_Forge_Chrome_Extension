@@ -1,4 +1,5 @@
 import type { FileChange, GitHubClient } from '../core/github';
+import { isCasePath } from '../core/caseId';
 import { findLogin } from '../core/login';
 import { schemaUpdate, SCHEMA_PATH } from '../core/schemaSync';
 import { docOverview } from '../core/narration';
@@ -79,7 +80,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
   const ai = d.ai!;
   const head = await gh.getHeadSha(p.owner, p.repo, p.defaultBranch);
   const tree = await gh.getTree(p.owner, p.repo, head);
-  const existing = tree.filter((t) => /^testcases\/.+\/TC-[A-Z]+-\d{3}\.json$/.test(t.path)).map((t) => t.path.split('/').pop()!.replace('.json', ''));
+  const existing = tree.filter((t) => isCasePath(t.path)).map((t) => t.path.split('/').pop()!.replace('.json', ''));
 
   const folder = docFolder(d);
   const readmePath = `${folder}/README.md`;
@@ -99,7 +100,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
   let anySpec = false;
 
   for (const c of approved) {
-    const id = nextCaseId(c.page, [...existing, ...cases.map((x) => x.id)]);
+    const id = nextCaseId(c.page, [...existing, ...cases.map((x) => x.id)], c.feature);
     const scenarioNo = `${sectionNo}.${planCases.length + 1}`;
     const automated = c.automation === 'automated' && !!c.plan?.length && hasCheck(c.plan); // a plan without a check can never fail
     const spec = automated ? specPath(c.page, id) : undefined;

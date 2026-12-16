@@ -230,11 +230,11 @@ test('local-only: record a flow → steps with screenshots → document, PDF and
   for (const h of ['Test case title', 'Test scenario', 'Description', 'Priority', 'Test steps', 'Test data', 'Expected result']) await expect(summary.locator('th', { hasText: h })).toHaveCount(1);
   await expect(summary).toContainText('A shopper can reach the offers page from the hero banner');
   const json = JSON.parse((await panel.getByLabel('Test case JSON').textContent())!);
-  expect(json).toMatchObject({ id: 'TC-HOME-001', page: 'home', feature: 'banner', automation: 'manual', suites: ['regression', 'sanity'], source: 'extension-recording' });
+  expect(json).toMatchObject({ id: 'TC-HOME-BANNER-001', page: 'home', feature: 'banner', automation: 'manual', suites: ['regression', 'sanity'], source: 'extension-recording' });
   expect(json.steps).toContain('Manual: Enter the OTP');
   expect(json.expected).toContain('Brick Friday offers');
   const [dl] = await Promise.all([panel.waitForEvent('download'), panel.getByRole('button', { name: '⬇ Download JSON' }).click()]);
-  expect(dl.suggestedFilename()).toBe('TC-HOME-001.json');
+  expect(dl.suggestedFilename()).toBe('TC-HOME-BANNER-001.json');
   await panel.screenshot({ path: 'test-results/shots/review-testcase.png', fullPage: true });
 
   // The recording is listed on Home and survives a panel reload.
@@ -327,27 +327,27 @@ test('GitHub project: record → generated code preview → save to main', async
 
   // Test case fields → Code tab.
   await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
-  await expect(panel.getByText('TC-HOME-002', { exact: true })).toBeVisible(); // next free id in the repo
+  await expect(panel.getByText('TC-HOME-BANNER-001', { exact: true })).toBeVisible(); // new id format; the old TC-HOME-001 does not take a number
   await panel.getByLabel('Test case title').fill('Hero banner opens offers page');
   await panel.getByRole('button', { name: /Page, feature, suites/ }).click();
   await panel.getByLabel('sanity').check();
   await panel.getByRole('button', { name: 'Code & save →' }).click();
 
-  await expect(panel.getByText(/3 files for TC-HOME-002/)).toBeVisible();
-  const spec = panel.getByLabel('Contents of tests/home/tc-home-002.spec.ts');
-  await expect(spec).toContainText("test('TC-HOME-002 Hero banner opens offers page', { tag: ['@regression', '@sanity', '@home', '@banner', '@p1'] }");
+  await expect(panel.getByText(/3 files for TC-HOME-BANNER-001/)).toBeVisible();
+  const spec = panel.getByLabel('Contents of tests/home/tc-home-banner-001.spec.ts');
+  await expect(spec).toContainText("test('TC-HOME-BANNER-001 Hero banner opens offers page', { tag: ['@regression', '@sanity', '@home', '@banner', '@p1'] }");
   await expect(spec).toContainText("await L.shopNowLink(page).click();");
   await expect(spec).toContainText("await expect(L.brickFridayOffersHeading(page)).toBeVisible();");
   await panel.screenshot({ path: 'test-results/shots/code-tab.png', fullPage: true });
 
   await panel.getByRole('button', { name: 'Save to main' }).click();
-  await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-002');
+  await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-BANNER-001');
 
   const repo = state.repos['tester/demo-tests'];
-  expect(repo.commits.at(-1)!.message).toMatch(/^Add TC-HOME-002 Hero banner opens offers page/);
-  expect(repo.files['tests/home/tc-home-002.spec.ts']).toContain("import { L } from '../../src/pages/locators/home.locators';");
+  expect(repo.commits.at(-1)!.message).toMatch(/^Add TC-HOME-BANNER-001 Hero banner opens offers page/);
+  expect(repo.files['tests/home/tc-home-banner-001.spec.ts']).toContain("import { L } from '../../src/pages/locators/home.locators';");
   expect(repo.files['src/pages/locators/home.locators.ts']).toContain("shopNowLink: (page: Page) => page.getByRole('link', { name: 'Shop now', exact: true }),");
-  expect(JSON.parse(repo.files['testcases/home/TC-HOME-002.json'])).toMatchObject({ spec: 'tests/home/tc-home-002.spec.ts', suites: ['regression', 'sanity'] });
+  expect(JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-001.json'])).toMatchObject({ spec: 'tests/home/tc-home-banner-001.spec.ts', suites: ['regression', 'sanity'] });
   await panel.screenshot({ path: 'test-results/shots/saved.png' });
 
   // The library now shows the new case (project data refreshed after saving).
@@ -537,12 +537,12 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   expect(state.repos['tester/demo-tests'].commits).toHaveLength(1); // nothing saved
   await panel.getByRole('button', { name: 'Save to main' }).click();
   await panel.getByRole('button', { name: 'Yes, commit to main' }).click();
-  await expect(panel.getByRole('status').filter({ hasText: 'Saved TC-HOME-001, TC-HOME-002' })).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByRole('status').filter({ hasText: 'Saved TC-HOME-BANNER-001, TC-HOME-BANNER-002' })).toBeVisible({ timeout: 20_000 });
   // Saved cases are marked; the new (unsaved) one can still be approved and saved later.
-  await expect(panel.getByRole('article').nth(0)).toContainText('saved TC-HOME-001');
+  await expect(panel.getByRole('article').nth(0)).toContainText('saved TC-HOME-BANNER-001');
   await panel.getByRole('button', { name: '▶ Run these 2 test cases now' }).click();
   await expect(panel.getByRole('heading', { name: 'Run “banner: 2 new cases”?' })).toBeVisible();
-  await expect(panel.locator('body')).toContainText('TC-HOME-001'); // the permission screen lists what will run
+  await expect(panel.locator('body')).toContainText('TC-HOME-BANNER-001'); // the permission screen lists what will run
 
   const repo = state.repos['tester/demo-tests'];
   const docs = Object.keys(repo.files).filter((p) => p.startsWith('docs/features/banner/'));
@@ -550,15 +550,15 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   expect(docs.some((p) => p.endsWith('/recording.json'))).toBe(true);
   expect(docs.some((p) => p.endsWith('/document.pdf'))).toBe(true);
   expect(docs.filter((p) => p.includes('/screenshots/')).length).toBeGreaterThanOrEqual(1);
-  expect(JSON.parse(repo.files['testcases/home/TC-HOME-001.json'])).toMatchObject({ automation: 'automated', spec: 'tests/home/tc-home-001.spec.ts' });
-  expect(repo.files['tests/home/tc-home-001.spec.ts']).toContain('// spec: specs/banner.plan.md');
-  expect(repo.files['tests/home/tc-home-001.spec.ts']).toContain('await R.headingContains(page, "Brick Friday offers");');
-  expect(repo.files['specs/banner.plan.md']).toContain('#### 1.1 TC-HOME-001 Shop now opens the offers page');
+  expect(JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-001.json'])).toMatchObject({ automation: 'automated', spec: 'tests/home/tc-home-banner-001.spec.ts' });
+  expect(repo.files['tests/home/tc-home-banner-001.spec.ts']).toContain('// spec: specs/banner.plan.md');
+  expect(repo.files['tests/home/tc-home-banner-001.spec.ts']).toContain('await R.headingContains(page, "Brick Friday offers");');
+  expect(repo.files['specs/banner.plan.md']).toContain('#### 1.1 TC-HOME-BANNER-001 Shop now opens the offers page');
   expect(repo.files['src/rules/qa-forge-rules.ts']).toContain('export async function landingMatches');
-  const tc2 = JSON.parse(repo.files['testcases/home/TC-HOME-002.json']);
+  const tc2 = JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-002.json']);
   expect(tc2).toMatchObject({ title: 'Hero banner image loads', automation: 'planned', source: 'feature-recording' });
   expect(repo.files[tc2.recording]).toContain('## What the tester explained');
-  expect(Object.keys(repo.files).some((p) => p.includes('TC-HOME-003'))).toBe(false); // the deleted case is not saved
+  expect(Object.keys(repo.files).some((p) => p.includes('TC-HOME-BANNER-003'))).toBe(false); // the deleted case is not saved
 });
 
 test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; hand-written ones are left to the runner', async ({ panel, context }) => {
@@ -697,14 +697,14 @@ test('Recording that signs in (G7): the test leaves the sign-in out, starts sign
   await panel.screenshot({ path: 'test-results/shots/signed-in-case.png', fullPage: true });
   await panel.getByLabel('Test case title').fill('Orders page opens from the account');
   await panel.getByRole('button', { name: 'Code & save →' }).click();
-  const spec = panel.getByLabel(/Contents of tests\/account\/tc-account-001\.spec\.ts/);
+  const spec = panel.getByLabel(/Contents of tests\/account\/tc-account-orders-001\.spec\.ts/);
   await expect(spec).toContainText("'@auth'");
   await expect(spec).toContainText("await page.goto('/account");
   await expect(spec).not.toContainText('password');
   await panel.getByRole('button', { name: 'Save to main' }).click();
-  await expect(panel.getByRole('status')).toContainText('Saved as TC-ACCOUNT-001');
+  await expect(panel.getByRole('status')).toContainText('Saved as TC-ACCOUNT-ORDERS-001');
   const repo = state.repos['tester/demo-tests'];
-  expect(JSON.parse(repo.files['testcases/account/TC-ACCOUNT-001.json'])).toMatchObject({ login: true, preconditions: [expect.stringContaining('Signed in as the test user')] });
+  expect(JSON.parse(repo.files['testcases/account/TC-ACCOUNT-ORDERS-001.json'])).toMatchObject({ login: true, preconditions: [expect.stringContaining('Signed in as the test user')] });
   const all = Object.values(repo.files).join('\n');
   expect(all).not.toContain('qa.person');
   expect(all).not.toContain('secret-123');
@@ -754,12 +754,12 @@ test('Record on the QA site (Environments): addresses are saved as paths, so the
   await panel.getByRole('button', { name: /Looks right: fill the test case/ }).click();
   await panel.getByLabel('Test case title').fill('Banner opens offers (recorded on QA)');
   await panel.getByRole('button', { name: 'Code & save →' }).click();
-  const spec = panel.getByLabel(/Contents of tests\/home\/tc-home-001\.spec\.ts/);
+  const spec = panel.getByLabel(/Contents of tests\/home\/tc-home-banner-001\.spec\.ts/);
   await expect(spec).toContainText("await page.goto('/');");
   await expect(spec).not.toContainText('qa.demo');
   await expect(panel.getByText(/not one of this project's sites/)).toHaveCount(0);
   await panel.getByRole('button', { name: 'Save to main' }).click();
-  await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-001');
+  await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-BANNER-001');
   const files = state.repos['tester/demo-tests'].files;
-  for (const f of ['tests/home/tc-home-001.spec.ts', 'testcases/home/TC-HOME-001.json', 'src/pages/locators/home.locators.ts']) expect(files[f]).not.toContain('qa.demo');
+  for (const f of ['tests/home/tc-home-banner-001.spec.ts', 'testcases/home/TC-HOME-BANNER-001.json', 'src/pages/locators/home.locators.ts']) expect(files[f]).not.toContain('qa.demo');
 });

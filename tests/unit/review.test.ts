@@ -27,9 +27,13 @@ const draft: Draft = {
 };
 
 describe('test case from a recording', () => {
-  it('allocates the next id per page', () => {
-    expect(nextCaseId('home', ['TC-HOME-001', 'TC-HOME-006', 'TC-SEARCH-003'])).toBe('TC-HOME-007');
-    expect(nextCaseId('Click & Collect', [])).toBe('TC-CLICKCOLLECT-001');
+  it('allocates TC-<PAGE>-<FEATURE>-<NNN>, numbered per page + feature; old ids do not take numbers', () => {
+    expect(nextCaseId('home', ['TC-HOME-001', 'TC-HOME-006', 'TC-HOME-SEARCH-002', 'TC-SEARCH-003'], 'search')).toBe('TC-HOME-SEARCH-003');
+    expect(nextCaseId('home', ['TC-HOME-SEARCH-002'], 'banner')).toBe('TC-HOME-BANNER-001');
+    expect(nextCaseId('Click & Collect', [])).toBe('TC-CLICKCOLLECT-GEN-001');
+    expect(nextCaseId('search', [], 'search')).toBe('TC-SEARCH-GEN-001');
+    expect(nextCaseId('pdp', [], 'NA')).toBe('TC-PDP-GEN-001');
+    expect(nextCaseId('home', [], 'add-to-cart-from-a-very-long-name')).toBe('TC-HOME-ADDTOCARTFRO-001');
   });
 
   it('suggests title and expected from actions and checks', () => {

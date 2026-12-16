@@ -1,4 +1,5 @@
 import type { BannerCheck, PageKind, PlanStep } from '../ai/plan';
+import { ID_SRC } from './caseId';
 
 /**
  * Read a QA Forge-generated spec back into its plan steps, so the extension can run it itself in a
@@ -123,7 +124,7 @@ export function specToCases(code: string, data: Record<string, Record<string, st
   }
   starts.forEach((st, k) => {
     const body = src.slice(st.at, k + 1 < starts.length ? starts[k + 1].head : src.length);
-    const idm = /^(TC-[A-Z]+-\d{3})\s+(.*)$/.exec(st.full);
+    const idm = new RegExp(`^(${ID_SRC})\\s+(.*)$`).exec(st.full);
     const c: SpecCase = { id: idm?.[1] ?? st.full, title: idm?.[2] ?? st.full, tags: st.tags, plan: [] };
     const kb = /test\.fail\(true,\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\)/.exec(body);
     if (kb) c.knownBug = (kb[1] !== undefined ? (JSON.parse(`"${kb[1]}"`) as string) : kb[2]).replace(/^Known bug:\s*/, '');

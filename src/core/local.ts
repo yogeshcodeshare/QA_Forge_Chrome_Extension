@@ -1,4 +1,5 @@
 import type { PwReport } from './runs';
+import { idsIn } from './caseId';
 import { storage, type AgentCli } from '../shared/storage';
 
 /**
@@ -43,7 +44,7 @@ export type AgentEvent =
 
 /** What to heal: the TC ids of the failed tests (the runner accepts only plain ids/paths). */
 export function healTarget(failedTitles: string[]): string {
-  const ids = [...new Set(failedTitles.flatMap((t) => t.match(/TC-[A-Z]+-\d{3}/g) ?? []))];
+  const ids = [...new Set(failedTitles.flatMap((t) => idsIn(t)))];
   return ids.join(' ').slice(0, 160);
 }
 

@@ -1,4 +1,5 @@
 import { generate, type Generated } from './codegen';
+import { isCasePath } from './caseId';
 import { schemaUpdate, SCHEMA_PATH } from './schemaSync';
 import { GitHubError, type GitHubClient } from './github';
 import type { Draft } from './steps';
@@ -11,7 +12,7 @@ export interface Prepared extends Generated {
   headSha: string;
 }
 
-const isCase = (p: string): boolean => /^testcases\/.+\/TC-[A-Z]+-\d{3}\.json$/.test(p);
+const isCase = isCasePath;
 
 /**
  * Read the repo as it is NOW and generate the files for this recording:
@@ -22,8 +23,8 @@ export async function prepareSave(gh: GitHubClient, project: Project, draft: Dra
   const tree = await gh.getTree(project.owner, project.repo, headSha);
   const blobs = new Map(tree.filter((t) => t.type === 'blob').map((t) => [t.path, t.sha]));
   const ids = [...blobs.keys()].filter(isCase).map((p) => p.split('/').pop()!.replace('.json', ''));
-  const page = draftToTestCase(draft, meta, 'TC-X-000').page;
-  const id = nextCaseId(page, ids);
+  const probe = draftToTestCase(draft, meta, 'TC-X-000');
+  const id = nextCaseId(probe.page, ids, probe.feature);
   const tc = draftToTestCase(draft, meta, id);
   const read = async (p: string): Promise<string | undefined> => {
     const sha = blobs.get(p);

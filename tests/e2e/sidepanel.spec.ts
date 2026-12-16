@@ -124,6 +124,9 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await expect(panel.getByRole('button', { name: 'Open home (6 cases)' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Open checkout (1 case)' })).toBeVisible();
   await expect(panel.getByRole('listitem').filter({ hasText: 'home' }).first()).toContainText('automated');
+  // Old ids: the Library offers the one-time rename to TC-<PAGE>-<FEATURE>-<NNN>.
+  await expect(panel.getByLabel('New test case ids')).toContainText('TC-HOME-001 → TC-HOME-PAGELOAD-001');
+  await panel.getByLabel('New test case ids').getByRole('button', { name: 'Not now' }).click();
   await expect(panel.getByText(/TC-HOME-001/)).toHaveCount(0); // no case rows until a name is opened
   await panel.screenshot({ path: 'test-results/shots/library-names.png' });
   await panel.getByRole('button', { name: 'Open home (6 cases)' }).click();
@@ -716,7 +719,7 @@ test('Checklist import (G4): Excel → columns → preview → test cases on Git
   await preview.getByRole('button', { name: 'Save 6 test cases to GitHub' }).click();
   await expect(preview.getByRole('status')).toContainText('Saved 6 test cases');
   expect(repo.commits.length).toBe(before + 1);
-  const otpPath = Object.keys(repo.files).find((f) => /^testcases\/checkout\/TC-CHECKOUT-\d{3}\.json$/.test(f) && repo.files[f].includes('LEGO-005'))!;
+  const otpPath = Object.keys(repo.files).find((f) => /^testcases\/checkout\/TC-CHECKOUT-[A-Z0-9]+-\d{3}\.json$/.test(f) && repo.files[f].includes('LEGO-005'))!;
   expect(JSON.parse(repo.files[otpPath])).toMatchObject({ title: 'Login with mobile OTP', automation: 'manual', source: 'checklist-import', sourceId: 'LEGO-005', priority: 'p0' });
   expect(JSON.parse(repo.files['testcases/import-mapping.json'])).toMatchObject({ headerRow: 2, sheet: 'Checklist', columns: { title: 'Test Scenario' }, file: 'checklist.xlsx' });
 
@@ -737,7 +740,7 @@ test('Checklist import (G4): Excel → columns → preview → test cases on Git
   await panel.getByRole('button', { name: /Apply coupon/ }).click();
   await expect(panel.getByText('Id in your checklist')).toBeVisible();
   await panel.getByRole('button', { name: '🤖 Automate with Claude Code' }).click();
-  await expect(panel.getByLabel('What to plan')).toHaveValue(/^TC-CHECKOUT-\d{3} Apply coupon: Add a product. Apply coupon TEST10$/);
+  await expect(panel.getByLabel('What to plan')).toHaveValue(/^TC-CHECKOUT-GEN-\d{3} Apply coupon: Add a product. Apply coupon TEST10$/);
 });
 
 test('Login for tests (G7): a run with signed-in tests says which account secrets are missing; this Chrome leaves them out', async ({ panel, gh }) => {

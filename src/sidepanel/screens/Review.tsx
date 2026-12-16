@@ -238,7 +238,7 @@ function TestCaseTab({ draft, save, next }: { draft: Draft; save: Save; next: ()
   }, [meta]);
 
   const existingIds = app.data?.testCases.map((t) => t.id) ?? [];
-  const id = draft.saved?.id ?? nextCaseId(meta.page, existingIds);
+  const id = draft.saved?.id ?? nextCaseId(meta.page, existingIds, meta.feature);
   const tc = draftToTestCase(draft, meta, id);
   const json = JSON.stringify(tc, null, 2);
   const valid = metaValid(meta);
@@ -368,7 +368,7 @@ function CodeTab({ draft, save, back }: { draft: Draft; save: Save; back: () => 
     (async () => {
       try {
         if (p.local || !app.gh) {
-          const id = nextCaseId(meta.page, []);
+          const id = nextCaseId(meta.page, [], meta.feature);
           const g = generate(draft, draftToTestCase(draft, meta, id), [p.baseUrl, ...environmentsOf(app.data?.manifest ?? null, p.baseUrl).map((e) => e.baseUrl)]);
           if (alive) setPrep({ ...g, id });
         } else {

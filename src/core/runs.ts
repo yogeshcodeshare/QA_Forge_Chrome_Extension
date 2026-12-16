@@ -1,4 +1,5 @@
 import type { Triage } from './triage';
+import { idOf } from './caseId';
 import { riskOf, riskTag } from './risk';
 import { browsersParam, cleanBrowsers, type BrowserKey } from './browsers';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -309,7 +310,7 @@ export function parseResults(
         });
         const failAtt = (last?.attachments ?? []).find((a) => a.name === 'screenshot' && a.contentType.startsWith('image/'));
         cases.push({
-          id: spec.title.match(/^TC-[A-Z]+-\d{3}/)?.[0] ?? '',
+          id: idOf(spec.title),
           title: spec.title,
           project: t.projectName,
           // Playwright's JSON report lists tags without the "@".

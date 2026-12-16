@@ -135,20 +135,20 @@ describe('save to GitHub', () => {
     const state = newState(lego as Record<string, string>);
     const gh = new GitHubClient(state.token, fakeFetch(state));
     const prep = await prepareSave(gh, project, legoSearchDraft, legoMeta);
-    expect(prep.id).toBe('TC-SEARCH-004'); // repo has 001–003
+    expect(prep.id).toBe('TC-SEARCH-GEN-001'); // new format: numbered per page + feature
 
     const r = await saveToGitHub(gh, project, legoSearchDraft, legoMeta, 'commit');
     const repo = state.repos['tester/Lego_QA_Forge'];
     expect(repo.commits).toHaveLength(2);
-    expect(repo.commits[1].message).toMatch(/^Add TC-SEARCH-004 Search by product name shows results/);
+    expect(repo.commits[1].message).toMatch(/^Add TC-SEARCH-GEN-001 Search by product name shows results/);
     expect(Object.keys(repo.files)).toEqual(expect.arrayContaining(r.files));
-    expect(repo.files['tests/search/tc-search-004.spec.ts']).toContain('TC-SEARCH-004');
+    expect(repo.files['tests/search/tc-search-gen-001.spec.ts']).toContain('TC-SEARCH-GEN-001');
 
     // A second save of a similar recording gets the next id and reuses the locator file.
     const r2 = await saveToGitHub(gh, project, legoSearchDraft, { ...legoMeta, title: 'Again' }, 'commit');
-    expect(r2.id).toBe('TC-SEARCH-005');
+    expect(r2.id).toBe('TC-SEARCH-GEN-002');
     expect(parseLocators(repo.files['src/pages/locators/search.locators.ts'])!.size).toBe(3);
-    expect(Object.keys(JSON.parse(repo.files['test-data/data.json']).recorded)).toEqual(['TC-SEARCH-004', 'TC-SEARCH-005']);
+    expect(Object.keys(JSON.parse(repo.files['test-data/data.json']).recorded)).toEqual(['TC-SEARCH-GEN-001', 'TC-SEARCH-GEN-002']);
   });
 
   it('opens a pull request on a new branch without touching main', async () => {
@@ -157,8 +157,8 @@ describe('save to GitHub', () => {
     const r = await saveToGitHub(gh, project, legoSearchDraft, legoMeta, 'pr');
     expect(r.prUrl).toMatch(/\/pull\/1$/);
     expect(state.repos['tester/Lego_QA_Forge'].commits).toHaveLength(1); // main unchanged
-    expect(state.pulls?.[0]).toMatchObject({ title: 'TC-SEARCH-004 Search by product name shows results', base: 'main' });
-    expect(state.pulls?.[0].body).toContain('`tests/search/tc-search-004.spec.ts`');
+    expect(state.pulls?.[0]).toMatchObject({ title: 'TC-SEARCH-GEN-001 Search by product name shows results', base: 'main' });
+    expect(state.pulls?.[0].body).toContain('`tests/search/tc-search-gen-001.spec.ts`');
   });
 });
 

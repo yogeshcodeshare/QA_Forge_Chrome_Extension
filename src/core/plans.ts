@@ -1,3 +1,4 @@
+import { idsIn } from './caseId';
 import type { GitHubClient } from './github';
 import type { Project } from './types';
 
@@ -24,7 +25,7 @@ export const isPlanPath = (p: string): boolean => /^specs\/[^/]+\.plan\.md$/.tes
 
 export function parsePlan(path: string, md: string, from: PlanFile['from']): PlanFile {
   const title = /^#\s+(.+)$/m.exec(md)?.[1].trim() ?? path.replace(/^specs\/|\.plan\.md$/g, '');
-  const items = [...md.matchAll(/^#{3,4}\s+(\d+\.\d+)\.?\s+(.+?)\s*$/gm)].map((m) => ({ num: m[1], title: m[2], ...(/\b(TC-[A-Z0-9]+-\d+)\b/.exec(m[2]) ? { id: /\b(TC-[A-Z0-9]+-\d+)\b/.exec(m[2])![1] } : {}) }));
+  const items = [...md.matchAll(/^#{3,4}\s+(\d+\.\d+)\.?\s+(.+?)\s*$/gm)].map((m) => ({ num: m[1], title: m[2], ...(idsIn(m[2])[0] ? { id: idsIn(m[2])[0] } : {}) }));
   return { path, title, items, from };
 }
 

@@ -19,8 +19,13 @@
   "properties": {
     "id": {
       "type": "string",
-      "pattern": "^TC-[A-Z]+-\\d{3}$",
-      "description": "e.g. TC-HOME-001. Must appear at the start of the Playwright test title."
+      "pattern": "^TC-[A-Z0-9]+(-[A-Z0-9]+)?-\\d{3}$",
+      "description": "TC-<PAGE>-<FEATURE>-<NNN>, e.g. TC-HOME-SEARCH-001 (GEN when there is no feature). Older ids TC-<PAGE>-<NNN> stay valid. Must appear at the start of the Playwright test title."
+    },
+    "legacyId": {
+      "type": "string",
+      "pattern": "^TC-[A-Z0-9]+(-[A-Z0-9]+)?-\\d{3}$",
+      "description": "The id this case had before it was renamed to TC-<PAGE>-<FEATURE>-<NNN>."
     },
     "title": {
       "type": "string",

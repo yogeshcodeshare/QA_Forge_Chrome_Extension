@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { renameChanges, renamePlan } from '../../core/renameIds';
 import { ImportChecklist } from './ImportChecklist';
 import { SortPlanned } from './SortPlanned';
 import { DECISION_LABEL } from '../../core/automate';
@@ -90,6 +91,7 @@ export function LibraryScreen() {
       </div>
 
       {!app.active!.local && <RiskTags />}
+      {!app.active!.local && <RenameIds />}
 
       {/* Plan 1E: names first (page / feature / suite cards); a search or building a suite lists the cases directly. */}
       {cardsView ? (
@@ -237,6 +239,46 @@ function CaseDetail({ tc, onBack, repo, onAutomate }: { tc: TestCase; onBack: ()
 }
 
 /** G1: cases saved before the production guard that look like they pay or change data: confirm and tag them. */
+/** One-time: old ids (TC-HOME-007) → TC-<PAGE>-<FEATURE>-<NNN>, old id kept as legacyId. */
+function RenameIds() {
+  const app = useApp();
+  const plan = useMemo(() => renamePlan(app.data?.testCases ?? []), [app.data]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [hidden, setHidden] = useState(false);
+  if (msg) return <div className="alert ok" role="status">{msg}</div>;
+  if (!plan.size || hidden) return null;
+  async function apply(): Promise<void> {
+    setBusy(true);
+    setErr('');
+    try {
+      const { changes, map } = await renameChanges(app.gh!, app.active!);
+      if (!changes.length) return setMsg('Nothing to rename.');
+      await app.gh!.commitFiles(app.active!.owner, app.active!.repo, app.active!.defaultBranch, changes, `Rename ${map.size} test case ids to TC-<PAGE>-<FEATURE>-<NNN> (old ids kept as legacyId)`);
+      await app.refresh();
+      setMsg(`Renamed ${map.size} test case${map.size === 1 ? '' : 's'} (${changes.length} file changes, one commit). Old ids are kept as "legacyId".`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const rows = [...plan].slice(0, 8);
+  return (
+    <div className="alert info stack" aria-label="New test case ids">
+      <b>New id format: TC-&lt;PAGE&gt;-&lt;FEATURE&gt;-&lt;NNN&gt;</b>
+      <div className="muted">{plan.size} test case{plan.size === 1 ? ' has' : 's have'} an old id. Renaming moves the files, renames the specs and updates every mention in one commit. Each case keeps its old id as "legacyId".</div>
+      <div className="muted" aria-label="Renames">{rows.map(([o, n]) => <div key={o}>{o} → <b>{n}</b></div>)}{plan.size > rows.length && <div>… and {plan.size - rows.length} more</div>}</div>
+      <div className="row">
+        <button className="btn primary sm" disabled={busy} onClick={() => void apply()}>{busy ? <span className="spin" /> : `Rename ${plan.size} ids on GitHub`}</button>
+        <button className="btn sm" onClick={() => setHidden(true)}>Not now</button>
+      </div>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </div>
+  );
+}
+
 function RiskTags() {
   const app = useApp();
   const list = useMemo(() => untaggedRisky(app.data?.testCases ?? []), [app.data]);
