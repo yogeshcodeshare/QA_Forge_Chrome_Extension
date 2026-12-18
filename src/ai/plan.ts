@@ -11,9 +11,10 @@
  * Checks run through src/rules/qa-forge-rules.ts in the project, so the same rules hold everywhere and the
  * Playwright healer can fix them in one place.
  */
+import { aaaComments, aaaSections, aaaTail, type StepPhase } from '../core/aaa';
 
 export const RULES_PATH = 'src/rules/qa-forge-rules.ts';
-export const RULES_VERSION = 6;
+export const RULES_VERSION = 7;
 export const SEED_PATH = 'tests/seed.spec.ts';
 
 export type PageKind = 'product' | 'category' | 'search' | 'home' | 'page';
@@ -442,14 +443,27 @@ export function generateSpec(c: SpecInput): string {
     L.push(`    // Playwright reports it as an unexpected pass when the site is fixed: then remove this line.`);
     L.push(`    test.fail(true, ${q(`Known bug: ${c.knownBug}`)});`);
   }
+  // a flow through several pages on a slow site needs more than the default test time
+  if (c.plan.filter((p) => ['open', 'openAnyProduct', 'reopenProduct', 'clickNewTab', 'back'].includes(p.do)).length >= 3) L.push(`    test.slow(); // opens several pages`);
   if (usesData) L.push(`    const d = (data as Record<string, Record<string, Record<string, string>>>).ai[${q(c.id)}];`);
+  // GAP-12: Arrange / Act / Assert
+  const sections = aaaSections(c.plan.map(phaseOf));
   c.plan.forEach((p, i) => {
     if (i) L.push('');
+    L.push(...aaaComments(sections, i, '    ', c.login ? 'signed in by the @auth fixture' : ''));
     L.push(`    // ${i + 1}. ${oneLine(p.say)}`);
     L.push(`    await visualStep(page, ${q(p.say)}, async () => {`);
     L.push(indent(stepCode(p, usesData ? 'd' : null), 6));
     L.push(`    });`);
   });
+  L.push(...aaaTail(sections, '    '));
   L.push('  });', '});', '');
   return L.join('\n');
+}
+
+const CHECKS = new Set(['visible', 'landsOnPath', 'pageKind', 'headingContains', 'categoryHasProducts', 'categoryContainsProduct', 'productTitleMatches', 'productBuyable', 'landingMatches', 'imagesHaveAlt', 'imagesLoad', 'linksNotBroken', 'forEachBannerButton', 'sectionShowsOpened', 'sectionNoDuplicates', 'urlContains', 'titleContains', 'textIn', 'countAtLeast', 'fieldError', 'tableHas', 'download']);
+/** GAP-12: which part of Arrange / Act / Assert a plan step belongs to. */
+export function phaseOf(p: PlanStep): StepPhase {
+  if (p.do === 'open') return 'setup';
+  return CHECKS.has(p.do) ? 'check' : 'action';
 }

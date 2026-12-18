@@ -1,4 +1,4 @@
-// qa-forge-rules v6
+// qa-forge-rules v7
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
@@ -475,7 +475,7 @@ export function openedProducts(page: Page): string[] {
  */
 export async function openAnyProduct(page: Page, within?: string): Promise<string> {
   const done = openedProducts(page).map(plain);
-  for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 900).then(() => page.waitForTimeout(250)); // lazy blocks
+  for (let i = 0; i < 6; i++) await scrollStep(page); // lazy blocks
   const pick = await page.evaluate(
     ({ within, done, CARDS, NAMES }) => {
       const p = (s: string): string => s.replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -541,14 +541,25 @@ export async function sectionShowsOpened(page: Page, section: string): Promise<v
 const sectionHeading = (page: Page, section: string): Locator =>
   page.locator(':is(h1,h2,h3,h4,strong,.block-title,[class*="title"])', { hasText: new RegExp(`^\\s*${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'i') }).first();
 
+/**
+ * One scroll down, then wait for the page to react (two animation frames and any lazy content it asked for),
+ * never a fixed time (GAP-3).
+ */
+async function scrollStep(page: Page): Promise<void> {
+  await page.mouse.wheel(0, 900);
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await page.waitForLoadState('domcontentloaded');
+}
+
 /** Scroll down until the block with this heading shows (such blocks often load late). */
 export async function scrollToSection(page: Page, section: string): Promise<void> {
   const h = sectionHeading(page, section);
-  for (let i = 0; i < 14 && !(await h.isVisible().catch(() => false)); i++) {
-    await page.mouse.wheel(0, 1000);
-    await page.waitForTimeout(400);
-  }
-  await expect(h, `the page should have a "${section}" block`).toBeVisible({ timeout: 15_000 });
+  // retried by Playwright with growing pauses until the block shows (each try scrolls one screen further)
+  await expect(async () => {
+    if (await h.isVisible().catch(() => false)) return;
+    await scrollStep(page);
+    await expect(h).toBeVisible({ timeout: 1_000 });
+  }, `the page should have a "${section}" block`).toPass({ timeout: 30_000, intervals: [250, 500, 1_000] });
   await h.scrollIntoViewIfNeeded();
 }
 

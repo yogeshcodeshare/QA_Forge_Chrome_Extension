@@ -13,6 +13,7 @@ import * as path from 'path';
 import { chromium } from '@playwright/test';
 import config from '../../playwright.config';
 import { loadProject, ROOT, type TestCase } from './core';
+import { checkFile, specFiles, testsIn } from './aaa';
 
 // ---------- a tiny document model, rendered to Markdown and HTML ----------
 type Block =
@@ -482,6 +483,10 @@ function buildSections(): Section[] {
     ],
   });
 
+  // Arrange / Act / Assert: how many tests follow it (the team's rule; `npm run aaa`)
+  const aaaReports = specFiles().map((f) => ({ r: checkFile(f, false), n: testsIn(fs.readFileSync(f, 'utf8').split(/\r?\n/)).length }));
+  const aaaTotal = aaaReports.reduce((t, x) => t + x.n, 0);
+  const aaaMissing = aaaReports.flatMap((x) => x.r.missing.map((t) => `${x.r.file}: ${t}`));
   const row = (c: TestCase): string[] => [c.id, c.title, c.priority, c.suites.join(', '), c.automation + (c.knownBug ? ' (known bug)' : ''), c.spec ?? '–'];
   s.push({
     title: 'Test cases',
@@ -489,6 +494,8 @@ function buildSections(): Section[] {
       { table: { head: ['By page', 'Cases'], rows: count(cases, (c) => c.page).map(([k, n]) => [k, String(n)]) } },
       { table: { head: ['By priority', 'Cases'], rows: count(cases, (c) => c.priority).map(([k, n]) => [k, String(n)]) } },
       { table: { head: ['By automation', 'Cases'], rows: count(cases, (c) => c.automation).map(([k, n]) => [k, String(n)]) } },
+      { p: `**Arrange / Act / Assert:** ${aaaTotal - aaaMissing.length} of ${aaaTotal} tests follow it${aaaMissing.length ? '. Still to lay out:' : ' ✔'}` },
+      ...(aaaMissing.length ? [{ list: aaaMissing } as Block] : []),
       ...count(cases, (c) => c.page).flatMap(([pg]): Block[] => [{ h3: `Page: ${pg}` }, { table: { head: ['Id', 'Title', 'Priority', 'Suites', 'Automation', 'Test file'], rows: cases.filter((c) => c.page === pg).map(row) } }]),
       ...(recordings().length ? [{ h3: 'Feature recordings' } as Block, { table: { head: ['Feature', 'Recorded', 'Document'], rows: recordings() } } as Block] : []),
     ],

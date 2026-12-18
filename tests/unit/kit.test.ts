@@ -17,8 +17,8 @@ describe('project kit (Web Automation Document for older projects)', () => {
 
   it('adds the npm script without changing the rest of package.json', () => {
     const out = withDocScript(PKG) as string;
-    expect(JSON.parse(out).scripts).toEqual({ 'doc:automation': 'tsx scripts/qa-forge/automation-doc.ts', test: 'playwright test', verify: 'tsc' });
-    expect(out.replace(/ {4}"doc:automation": "[^"]+",\n/, '')).toBe(PKG);
+    expect(JSON.parse(out).scripts).toEqual({ aaa: 'tsx scripts/qa-forge/aaa.ts', 'doc:automation': 'tsx scripts/qa-forge/automation-doc.ts', test: 'playwright test', verify: 'tsc' });
+    expect(out.replace(/ {4}"(aaa|doc:automation)": "[^"]+",\n/g, '')).toBe(PKG);
     expect(withDocScript(out)).toBeNull(); // already there
     expect(withDocScript('{ broken')).toBeNull(); // never rewrites a broken file
     expect(JSON.parse(withDocScript('{"scripts": {}}') as string).scripts['doc:automation']).toBeTruthy();

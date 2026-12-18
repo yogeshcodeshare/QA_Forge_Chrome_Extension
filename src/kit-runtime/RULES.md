@@ -38,7 +38,7 @@ You can change the three sections below. Keep the markers (`<!-- … -->`) as th
 
 <!-- framework-rules:start -->
 ## Framework rules
-1. **AAA in every test.** Each test has one Arrange section (open the page, data, sign-in), one Act section (the user actions) and one Assert section (the checks), marked `// Arrange`, `// Act`, `// Assert`, each step inside `visualStep`. No going back and forth between Act and Assert.
+1. **AAA in every test.** Each test has one Arrange section (open the page, data, sign-in), one Act section (the user actions) and one Assert section (the checks), marked `// Arrange`, `// Act`, `// Assert`, each step inside `visualStep`. No going back and forth between Act and Assert: a check the flow needs before it can go on stays in Act, marked `// guard check`. `npm run aaa` lists tests that don't follow it (part of `npm run verify`); `npm run aaa -- --fix` lays out tests QA Forge generated.
 2. **Page Object Model.** One class per page in `src/pages`, extending `BasePage`. Locators are private to the page; tests call page methods, never `page.locator()` directly.
 3. **Single responsibility.** Tests describe behaviour, page objects know the page, fixtures do setup and cleanup, the rules library holds reusable checks, utilities hold helpers.
 4. **Locators, in this order:** role and accessible name → label → placeholder → visible text → test id → short CSS. Never XPath, never positions like `nth(3)` unless the order itself is tested.

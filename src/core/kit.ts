@@ -8,19 +8,22 @@ import type { Project } from './types';
 import RULES_MD from '../kit-runtime/RULES.md?raw';
 import DOC_SCRIPT from '../kit-runtime/automation-doc.ts.txt?raw';
 import CORE_SCRIPT from '../kit-runtime/core.ts.txt?raw';
+import AAA_SCRIPT from '../kit-runtime/aaa.ts.txt?raw';
 import DOC_WORKFLOW from '../kit-runtime/automation-doc.yml?raw';
 
 export const KIT_FILES: { path: string; content: string }[] = [
   { path: 'docs/automation/RULES.md', content: RULES_MD },
   { path: 'scripts/qa-forge/automation-doc.ts', content: DOC_SCRIPT },
   { path: 'scripts/qa-forge/core.ts', content: CORE_SCRIPT },
+  { path: 'scripts/qa-forge/aaa.ts', content: AAA_SCRIPT },
   { path: '.github/workflows/automation-doc.yml', content: DOC_WORKFLOW },
 ];
 /** Bump when KIT_FILES gains a file, so existing projects are checked again. */
-export const KIT_VERSION = 1;
+export const KIT_VERSION = 2;
 export const DOC_SCRIPT_NAME = 'doc:automation';
 export const DOC_WORKFLOW_FILE = 'automation-doc.yml';
-const SCRIPT_CMD = 'tsx scripts/qa-forge/automation-doc.ts';
+/** npm scripts the kit adds when missing. */
+export const KIT_SCRIPTS: Record<string, string> = { aaa: 'tsx scripts/qa-forge/aaa.ts', [DOC_SCRIPT_NAME]: 'tsx scripts/qa-forge/automation-doc.ts' };
 
 /** Kit files missing from a repo with these file paths. */
 export function missingKitFiles(paths: Iterable<string>): string[] {
@@ -28,7 +31,7 @@ export function missingKitFiles(paths: Iterable<string>): string[] {
   return KIT_FILES.map((f) => f.path).filter((p) => !have.has(p));
 }
 
-/** package.json with the doc:automation script added (text edit, so the file's layout is kept), or null when not needed. */
+/** package.json with the kit's missing npm scripts added (text edit, so the file's layout is kept), or null when not needed. */
 export function withDocScript(pkg: string): string | null {
   let json: { scripts?: Record<string, string> };
   try {
@@ -36,15 +39,16 @@ export function withDocScript(pkg: string): string | null {
   } catch {
     return null; // a broken package.json is the team's to fix; never rewrite it
   }
-  if (json.scripts?.[DOC_SCRIPT_NAME]) return null;
+  const add = Object.entries(KIT_SCRIPTS).filter(([k]) => !json.scripts?.[k]);
+  if (!add.length) return null;
   const m = pkg.match(/"scripts"\s*:\s*\{(\r?\n?)([ \t]*)/);
   if (!m || m.index === undefined) return null;
   const nl = m[1] || '';
   const indent = m[2] || '';
   const at = m.index + m[0].length;
   const empty = !json.scripts || !Object.keys(json.scripts).length;
-  const line = `"${DOC_SCRIPT_NAME}": "${SCRIPT_CMD}"${empty ? '' : ','}${empty ? '' : nl || ' '}${empty ? '' : indent}`;
-  return pkg.slice(0, at) + line + pkg.slice(at);
+  const lines = add.map(([k, v]) => `"${k}": "${v}"`).join(`,${nl || ' '}${indent}`);
+  return pkg.slice(0, at) + lines + (empty ? '' : `,${nl || ' '}${indent}`) + pkg.slice(at);
 }
 
 /** All changes that bring a repo up to the kit; [] when it already has everything. */

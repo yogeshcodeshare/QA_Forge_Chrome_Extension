@@ -16,5 +16,6 @@
   "docs/automation/RULES.md": "// kit file (fixture)\n",
   "scripts/qa-forge/automation-doc.ts": "// kit file (fixture)\n",
   "scripts/qa-forge/core.ts": "// kit file (fixture)\n",
-  ".github/workflows/automation-doc.yml": "// kit file (fixture)\n"
+  ".github/workflows/automation-doc.yml": "// kit file (fixture)\n",
+  "scripts/qa-forge/aaa.ts": "// kit file (fixture)\n"
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RiskPicker } from './RiskPicker';
 import { pickAi } from '../../ai/choose';
-import { emptyAiState, featureImages, setSiteContext, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
+import { coverageByRule, emptyAiState, featureImages, setSiteContext, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
 import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { saveFeature } from '../../ai/saveFeature';
 import type { Draft } from '../../core/steps';
@@ -287,6 +287,26 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
       </div>
       <div className="muted" aria-live="polite">{proposal.filter((_, i) => ai.decisions[i] === 'approved' && !isSaved(i)).length} approved · {pending} not decided · {proposal.filter((_, i) => ai.decisions[i] === 'deleted').length} deleted{proposal.some((_, i) => isSaved(i)) ? ` · ${proposal.filter((_, i) => isSaved(i)).length} already saved` : ''}</div>
       {notice && <div className="alert ok" role="status">{notice}</div>}
+      {ai.understanding && ai.understanding.rules.length > 0 && (() => {
+        const cov = coverageByRule(proposal.filter((_, i) => ai.decisions[i] !== 'deleted'), ai.understanding.rules);
+        const gaps = cov.filter((r) => r.gap).length;
+        return (
+          <details className="box" aria-label="Test design coverage">
+            <summary>Test design coverage: {cov.length - gaps} of {cov.length} rules go beyond the happy path{gaps ? ` · ${gaps} to strengthen` : ' ✓'}</summary>
+            <table className="casetable" style={{ marginTop: 6 }}>
+              <tbody>
+                {cov.map((r) => (
+                  <tr key={r.rule}>
+                    <td title={r.text}><b>{r.rule}</b> {r.text.length > 60 ? `${r.text.slice(0, 57)}…` : r.text}</td>
+                    <td>{r.techniques.length ? r.techniques.join(', ') : <span className="muted">not covered</span>}{r.gap && <span className="pill warn" style={{ marginLeft: 4 }}>add negative / boundary</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {gaps > 0 && <div className="muted">Ask for more below, e.g. "add negative and boundary cases for {cov.find((r) => r.gap)?.rule}".</div>}
+          </details>
+        );
+      })()}
 
       {proposal.map((c, i) => {
         const d = ai.decisions[i];
@@ -300,6 +320,7 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
                 <span className="casetitle">{c.title}</span>
               </button>
               {saved ? <span className="pill ok">saved {saved}</span> : d === 'approved' ? <span className="pill ok">✓ approved</span> : d === 'deleted' ? <span className="pill bad">deleted</span> : null}
+              {c.technique && <span className="pill" title="Test-design technique">{c.technique}</span>}
               <span className={`pill ${c.automation === 'manual' ? 'warn' : 'brand'}`}>{c.automation === 'manual' ? 'manual' : c.plan?.length ? 'auto' : 'planned'}</span>
               {c.knownBug && <span className="pill bad" title={`Known bug: ${c.knownBug}`}>bug</span>}
               {c.risk === 'payment' && <span className="pill bad" title="Pays / orders: never runs on production">💳</span>}

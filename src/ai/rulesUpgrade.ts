@@ -21,6 +21,7 @@ export const SHIPPED_RULES: Record<string, number> = {
   '0a2ac42f492803154034513a0f80a7d4424fff21968c0b406404050a6bb9151e': 6,
   // v6 as first copied into the template (without the pattern-length cap), on GitHub for a few hours
   '4a943b8a01731878ce1da514a73951cc72508bc7df079401c3486de902229d58': 6,
+  '5d9040512a2386e9dc3b5c575bba913e22fb6e3b5356ff2532b7e1086a3d4d16': 7,
 };
 
 /** The same text whatever the line endings or trailing spaces (Windows checkouts turn LF into CRLF). */

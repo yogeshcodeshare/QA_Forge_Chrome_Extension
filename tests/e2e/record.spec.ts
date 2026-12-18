@@ -347,7 +347,7 @@ test('GitHub project: record → generated code preview → save to main', async
   const repo = state.repos['tester/demo-tests'];
   expect(repo.commits.at(-1)!.message).toMatch(/^Add TC-HOME-BANNER-001 Hero banner opens offers page/);
   expect(repo.files['tests/home/tc-home-banner-001.spec.ts']).toContain("import { L } from '../../src/pages/locators/home.locators';");
-  expect(repo.files['src/pages/locators/home.locators.ts']).toContain("shopNowLink: (page: Page) => page.getByRole('link', { name: 'Shop now', exact: true }),");
+  expect(repo.files['src/pages/locators/home.locators.ts']).toContain("shopNowLink: (page: Page) => page.getByRole('link', { name: 'Shop now', exact: true }).or(page.getByText('Shop now', { exact: true })).or(page.locator('main > a.cta')).first(),"); // GAP-13: recorded backups
   expect(JSON.parse(repo.files['testcases/home/TC-HOME-BANNER-001.json'])).toMatchObject({ spec: 'tests/home/tc-home-banner-001.spec.ts', suites: ['regression', 'sanity'] });
   await panel.screenshot({ path: 'test-results/shots/saved.png' });
 
@@ -451,7 +451,7 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
     }
     if (prompt.includes('TASK: Write the test cases')) {
       return reply(JSON.stringify({ testCases: [
-        { title: 'Shop now opens the offers page', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated',
+        { title: 'Shop now opens the offers page', technique: 'positive', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated',
           plan: [{ do: 'open', path: '/', say: 'Open the home page' }, { do: 'click', text: 'Shop now', say: 'Click "Shop now" on the hero banner' }, { do: 'headingContains', text: 'Brick Friday offers', say: 'The offers page opens' }, { do: 'rm -rf', say: 'bad step' }] },
         { title: 'Banner image loads', scenario: 'Image is visible', description: '', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['Open the home page'], testData: {}, expected: 'Banner image is loaded', covers: ['C1'], automation: 'automated' },
         { title: 'Something wrong', scenario: '', description: '', priority: 'p2', page: 'home', feature: 'banner', suites: ['regression'], steps: ['x'], testData: {}, expected: 'y', covers: [], automation: 'automated' },
@@ -515,6 +515,10 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await expect(plan1).toContainText('Dropped plan steps: step 4 (rm -rf): unknown action');
   await expect(panel.getByRole('article').nth(1)).toContainText('No automation plan');
   await panel.screenshot({ path: 'test-results/shots/ai-proposal.png', fullPage: true });
+  // GAP-1: each case names its test-design technique; the coverage view shows rules tested only by the happy path
+  await expect(panel.getByRole('article').nth(0)).toContainText('positive');
+  const coverage = panel.getByRole('group', { name: 'Test design coverage' });
+  await expect(coverage).toContainText('0 of 1 rules go beyond the happy path · 1 to strengthen');
 
   // Approve two (one edited), delete one, save with the feature document.
   const cards = panel.getByRole('article');

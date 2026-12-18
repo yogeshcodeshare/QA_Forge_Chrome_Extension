@@ -931,7 +931,7 @@ test('Welcome: the "Do I need GitHub?" pills keep their shape when a row wraps (
 test('Web Automation Document: an older project gets the files automatically, and Home downloads the PDF', async ({ panel, gh }) => {
   // Arrange: a project made before the document existed (no kit files), with a package.json
   const repo = gh.repos['tester/Lego_QA_Forge'];
-  const kit = ['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', '.github/workflows/automation-doc.yml'];
+  const kit = ['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', 'scripts/qa-forge/aaa.ts', '.github/workflows/automation-doc.yml'];
   for (const f of [repo.files, repo.commits.at(-1)!.files]) {
     for (const k of kit) delete f[k];
     f['package.json'] = '{\n  "name": "lego",\n  "scripts": {\n    "test": "playwright test"\n  }\n}\n';
@@ -949,7 +949,7 @@ test('Web Automation Document: an older project gets the files automatically, an
   await expect(card.getByRole('status')).toContainText('QA Forge added the Web Automation Document');
   expect(repo.commits.at(-1)!.message).toMatch(/^Add the QA Forge Web Automation Document/);
   for (const k of kit) expect(repo.files[k], k).toBeTruthy();
-  expect(JSON.parse(repo.files['package.json']).scripts).toEqual({ 'doc:automation': 'tsx scripts/qa-forge/automation-doc.ts', test: 'playwright test' });
+  expect(JSON.parse(repo.files['package.json']).scripts).toEqual({ aaa: 'tsx scripts/qa-forge/aaa.ts', 'doc:automation': 'tsx scripts/qa-forge/automation-doc.ts', test: 'playwright test' });
   await panel.screenshot({ path: 'test-results/shots/home-document.png', fullPage: true });
 
   // Act: not built yet → Rebuild now starts the workflow

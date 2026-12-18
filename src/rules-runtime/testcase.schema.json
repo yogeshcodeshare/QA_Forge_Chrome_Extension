@@ -106,6 +106,10 @@
       "enum": ["payment", "destructive", "none"],
       "description": "Production guard: payment = pays / orders (never runs on production); destructive = changes real data (production only when confirmed); none = the tester said it is safe. The spec carries @payment / @destructive."
     },
+    "technique": {
+      "enum": ["positive", "negative", "boundary", "equivalence", "state", "error"],
+      "description": "Test-design technique the case applies (happy path, invalid input, limits, input classes, order of actions, failures)."
+    },
     "riskBy": {
       "enum": ["rules", "ai", "tester"],
       "description": "Who set the risk."

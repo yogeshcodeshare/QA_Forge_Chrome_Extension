@@ -24,7 +24,21 @@ export interface SuggestedCheck {
   why: string;
 }
 
+/** GAP-1: test-design techniques a senior QA uses; every proposed case names the one it applies. */
+export const TECHNIQUES = ['positive', 'negative', 'boundary', 'equivalence', 'state', 'error'] as const;
+export type Technique = (typeof TECHNIQUES)[number];
+export const TECHNIQUE_INFO: Record<Technique, string> = {
+  positive: 'happy path: valid input, the normal flow works',
+  negative: 'invalid or forbidden input or action is refused with a clear message',
+  boundary: 'values at and just outside the limits (min, max, length, quantity, empty)',
+  equivalence: 'one representative per class of input that behaves the same (e.g. name / SKU / keyword)',
+  state: 'before and after, repeating, going back, refreshing, signed in vs out',
+  error: 'what the site does when something fails (no results, not found, network or server error)',
+};
+
 export interface ProposedCase {
+  /** GAP-1: the test-design technique this case applies. */
+  technique?: Technique;
   title: string;
   scenario: string;
   description: string;
@@ -175,7 +189,7 @@ Checks MUST assert the EXPECTED behaviour from the tester's rules and answers, n
 Prefer forEachBannerButton (or similar run-time checks) over hard-coding today's content when the rule applies to all items, so the test still works when the content changes.
 Set "risk" for every case: "payment" if it pays, orders, books or sends money for real (checkout, place order, card, wallet); "destructive" if it creates or changes real data (account, address, review, form sent, delete, subscribe); otherwise "none". These are left out on production.
 ${PLAN_VOCAB}
-Return JSON: {"testCases":[{"title":"","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"short English slug, e.g. home, login, checkout","feature":"short English slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","risk":"none|payment|destructive","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
+Return JSON: {"testCases":[{"title":"","technique":"positive|negative|boundary|equivalence|state|error","scenario":"what this test proves","description":"","priority":"p0|p1|p2","page":"short English slug, e.g. home, login, checkout","feature":"short English slug","suites":["sanity"|"smoke"|"regression"],"steps":["…"],"testData":{"key":"value"},"expected":"","covers":["R1","C2"],"automation":"automated|manual","risk":"none|payment|destructive","knownBug":"(optional)","plan":[{"do":"open","path":"/","say":"Open the home page"}]}]}`;
 }
 
 function proposePrompt(bundle: string, s: AiState, revise: boolean): string {
@@ -195,6 +209,9 @@ ${checks || '(none)'}
 ${prev}
 TASK: ${revise ? 'Revise the test cases using the feedback.' : 'Write the test cases for this feature.'}
 Cover every rule and every extra check. Prefer one case per rule/variation; a case may cover several items. Steps must be concrete for this site (button texts, pages).
+TEST DESIGN: for each rule, apply the techniques that fit, one case per technique, and set "technique" on every case:
+${TECHNIQUES.map((t) => `- ${t}: ${TECHNIQUE_INFO[t]}`).join('\n')}
+Every rule gets a positive case. Add negative, boundary and equivalence cases wherever there is input; state cases where the order of actions or going back matters; error cases where the site can fail. Skip a technique only when it cannot apply to that rule. Prefer fewer, sharper cases over near-duplicates.
 ${planRules()}`;
 }
 
@@ -267,9 +284,18 @@ export function checkProposal(raw: unknown, fallback: { page: string; feature: s
       testData: td,
       expected: str(o.expected, 600),
       covers: (Array.isArray(o.covers) ? o.covers : []).map((x) => str(x, 10)).filter(Boolean),
+      ...((TECHNIQUES as readonly string[]).includes(String(o.technique)) ? { technique: o.technique as Technique } : {}),
       automation,
     };
   }).filter((c) => c.title && c.steps.length && c.expected);
+}
+
+/** GAP-1: which techniques cover each rule; a rule tested only by its happy path (or not at all) is a gap. */
+export function coverageByRule(cases: ProposedCase[], rules: { id: string; text: string }[]): { rule: string; text: string; techniques: Technique[]; gap: boolean }[] {
+  return rules.map((r) => {
+    const techniques = TECHNIQUES.filter((t) => cases.some((c) => c.covers.includes(r.id) && c.technique === t));
+    return { rule: r.id, text: r.text, techniques, gap: techniques.filter((t) => t !== 'positive').length === 0 };
+  });
 }
 
 // ---------- stages ----------

@@ -115,6 +115,7 @@ export async function saveFeature(gh: GitHubClient, p: Project, input: FeatureSa
       suites: c.suites,
       automation: c.automation === 'manual' ? 'manual' : automated ? 'automated' : 'planned',
       ...(c.risk ? { risk: c.risk, riskBy: c.riskBy ?? 'ai' } : {}),
+      ...(c.technique ? { technique: c.technique } : {}),
       ...(login ? { login: true } : {}),
       ...(spec ? { spec } : {}),
       steps: c.steps,

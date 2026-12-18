@@ -34,7 +34,7 @@ export interface FakeState {
 
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64');
 /** The template has the project kit (src/core/kit.ts), so projects made from it have nothing to add. */
-export const KIT_STUBS = Object.fromEntries(['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', '.github/workflows/automation-doc.yml'].map((f) => [f, '// kit\n']));
+export const KIT_STUBS = Object.fromEntries(['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', 'scripts/qa-forge/aaa.ts', '.github/workflows/automation-doc.yml'].map((f) => [f, '// kit\n']));
 let n = 0;
 const sha = (): string => (++n).toString(16).padStart(40, 'a');
 

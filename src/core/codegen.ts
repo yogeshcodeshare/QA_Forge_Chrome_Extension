@@ -1,3 +1,4 @@
+import { aaaComments, aaaSections, aaaTail, type StepPhase } from './aaa';
 import { signedInDraft } from './login';
 import { SECRET_VALUE } from './sensitive';
 import { riskOf, riskTag } from './risk';
@@ -90,6 +91,20 @@ export function locatorExpr(l: Locator): string {
   }
   return `${base}.filter({ visible: true }).nth(${l.nth})`;
 }
+
+/**
+ * GAP-13: the recorder saves backup locators for every element (test id, label, text, CSS path). A unique main
+ * locator gets up to two unique backups with Playwright's `.or()`, so a renamed button or a changed CSS class
+ * doesn't break the test. Not used when the main locator needs a position (several matches): `.or()` would
+ * mix those matches with the backup's.
+ */
+export function locatorWithBackups(l: Locator, fallbacks: Locator[] = []): string {
+  const main = locatorExpr(l);
+  if (!l.unique) return main;
+  const backups = fallbacks.filter((f) => f.unique && f.kind !== l.kind).slice(0, 2).map((f) => `.or(page.${baseExpr(f)})`);
+  return backups.length ? `${main}${backups.join('')}.first()` : main;
+}
+const mainPart = (expr: string): string => expr.replace(/\.or\(page\..*$/, '');
 
 /** The exact name as a regex that also allows icon-font glyphs (and spaces) around and between the words. */
 export function iconSafe(name: string): string {
@@ -191,15 +206,19 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
     if (!parsed) throw new Error(`${locPath} exists but is not in QA Forge's locator format, so it can't be extended safely. Rename it or restore the format.`);
     entries = parsed;
   }
-  const byExpr = new Map([...entries.entries()].map(([k, e]) => [e, k]));
-  const keyOf = (l: Locator): string => {
-    const expr = locatorExpr(l);
-    const found = byExpr.get(expr);
-    if (found) return found;
+  // matched on the main locator, so the same element recorded again (with or without backups) reuses its key
+  const byExpr = new Map([...entries.entries()].map(([k, e]) => [mainPart(e), k]));
+  const keyOf = (l: Locator, fallbacks?: Locator[]): string => {
+    const expr = locatorWithBackups(l, fallbacks);
+    const found = byExpr.get(mainPart(expr));
+    if (found) {
+      if (expr.length > (entries.get(found) ?? '').length) entries.set(found, expr); // gained backups
+      return found;
+    }
     let key = keyFor(l);
     for (let n = 2; entries.has(key); n++) key = `${keyFor(l)}${n}`;
     entries.set(key, expr);
-    byExpr.set(expr, key);
+    byExpr.set(mainPart(expr), key);
     return key;
   };
 
@@ -232,7 +251,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
   const body: string[] = [];
   const action = (s: Step): string | null => {
     const l = s.locator;
-    const loc = l ? `L.${keyOf(l)}(page)` : '';
+    const loc = l ? `L.${keyOf(l, s.fallbacks)}(page)` : '';
     switch (s.type) {
       case 'navigate': {
         const u = (() => {
@@ -312,9 +331,23 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
     }
   };
 
-  for (const s of draft.steps) {
-    const code = action(s);
-    if (!code) continue;
+  // GAP-12: Arrange / Act / Assert. Opening the page and closing the cookie / pop-up banner before the first
+  // action are the arrangement; checks after the last action are the assertions.
+  const coded = draft.steps.map((s) => ({ s, code: action(s) })).filter((x): x is { s: Step; code: string } => !!x.code);
+  const phases: StepPhase[] = [];
+  coded.forEach(({ s }, i) => {
+    const banner = /cookie|accept|consent|close|dismiss|no thanks|got it/i.test(s.locator?.name ?? '') && !phases.includes('action');
+    phases.push(
+      s.type === 'assert' || s.type === 'landed' ? 'check'
+        : s.type === 'navigate' || (s.type === 'click' && banner) ? 'setup'
+          : s.type === 'shot' ? (phases[i - 1] ?? 'setup')
+            : 'action',
+    );
+  });
+  const sections = aaaSections(phases).map((x, i) => (coded[i].s.type === 'shot' ? { ...x, guard: false } : x));
+  const arrangeNote = login || tc.login ? 'signed in by the @auth fixture' : '';
+  for (const [i, { s, code }] of coded.entries()) {
+    body.push(...aaaComments(sections, i, '    ', arrangeNote));
     if (s.locator && ((!s.locator.unique && !s.locator.within) || s.locator.kind === 'css')) {
       warnings.push(`Step ${s.idx} (${describeStep(s)}): ${s.locator.unique ? 'uses a CSS path, which breaks easily' : 'locator matched more than one element'}. Review it in ${locPath}.`);
     }
@@ -322,6 +355,7 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
     body.push(`${note}    await visualStep(page, ${str(describeStep(s))}, async () => {\n      ${code}\n    });`);
   }
 
+  body.push(...aaaTail(sections, '    '));
   for (const h of foreign) warnings.push(`Opens ${h}, which is not one of this project's sites: the test always goes there, whatever site a run picks. If it is your dev or QA site, add it in Settings → Environments first.`);
   const noCheck = !draft.steps.some((s) => s.type === 'assert');
   if (noCheck) {
