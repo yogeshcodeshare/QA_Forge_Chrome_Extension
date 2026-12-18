@@ -355,6 +355,34 @@ function b64(u8: Uint8Array): string {
   return btoa(s);
 }
 
+export interface AllureFiles {
+  html?: { name: string; bytes: Uint8Array };
+  pdf?: { name: string; bytes: Uint8Array };
+}
+
+/**
+ * Phase 4b: the Allure report the project's workflow builds (allure-report/index.html, one file, and its PDF).
+ * Projects made before Allure have none: both are then undefined.
+ */
+export function allureFromArtifact(zip: Uint8Array): AllureFiles {
+  const files = unzipSync(zip, { filter: (f) => /(^|\/)allure-report\/[^/]+\.(html|pdf)$/.test(f.name) });
+  const key = (re: RegExp): string | undefined => Object.keys(files).find((k) => re.test(k));
+  const html = key(/(^|\/)allure-report\/index\.html$/);
+  const pdf = key(/(^|\/)allure-report\/[^/]+\.pdf$/);
+  return {
+    ...(html ? { html: { name: 'index.html', bytes: files[html] } } : {}),
+    ...(pdf ? { pdf: { name: pdf.split('/').pop()!, bytes: files[pdf] } } : {}),
+  };
+}
+
+/** The Allure report files of a completed cloud run. */
+export async function fetchAllure(gh: GitHubClient, p: Project, runId: number): Promise<AllureFiles> {
+  const arts = await gh.listRunArtifacts(p.owner, p.repo, runId);
+  const art = arts.find((a) => a.name === 'qa-forge-results' && !a.expired);
+  if (!art) throw new Error('The results of this run are gone (GitHub keeps them 14 days).');
+  return allureFromArtifact(await gh.downloadArtifact(p.owner, p.repo, art.id));
+}
+
 /** Download and parse the results of a completed run. */
 export async function fetchResults(gh: GitHubClient, p: Project, runId: number): Promise<{ totals: Totals; cases: CaseResult[] }> {
   const arts = await gh.listRunArtifacts(p.owner, p.repo, runId);

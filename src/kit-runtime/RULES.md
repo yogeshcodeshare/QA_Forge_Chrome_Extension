@@ -39,7 +39,8 @@ You can change the three sections below. Keep the markers (`<!-- … -->`) as th
 <!-- framework-rules:start -->
 ## Framework rules
 1. **AAA in every test.** Each test has one Arrange section (open the page, data, sign-in), one Act section (the user actions) and one Assert section (the checks), marked `// Arrange`, `// Act`, `// Assert`, each step inside `visualStep`. No going back and forth between Act and Assert: a check the flow needs before it can go on stays in Act, marked `// guard check`. `npm run aaa` lists tests that don't follow it (part of `npm run verify`); `npm run aaa -- --fix` lays out tests QA Forge generated.
-2. **Page Object Model.** One class per page in `src/pages`, extending `BasePage`. Locators are private to the page; tests call page methods, never `page.locator()` directly.
+2. **Page Object Model with components.** Parts shown on many pages (header, search box, mini-cart) are components in `src/components`, used by the page objects. Page methods return data or the next page object (`homePage.searchFor()` gives the results page); checks stay in the tests, except `expectLoaded()`.
+   **Pages:** One class per page in `src/pages`, extending `BasePage`. Locators are defined once, in the page (readonly fields); tests use the page's locators and methods for their actions and checks, never `page.locator()` directly.
 3. **Single responsibility.** Tests describe behaviour, page objects know the page, fixtures do setup and cleanup, the rules library holds reusable checks, utilities hold helpers.
 4. **Locators, in this order:** role and accessible name → label → placeholder → visible text → test id → short CSS. Never XPath, never positions like `nth(3)` unless the order itself is tested.
 5. **No fixed waits.** Use Playwright's auto-waiting and web-first assertions (`await expect(locator).toBeVisible()`), never `waitForTimeout`.
@@ -49,6 +50,14 @@ You can change the three sections below. Keep the markers (`<!-- … -->`) as th
 9. **Production safety.** Tests that pay or place orders are tagged `@payment` and never run on production; tests that change real data are tagged `@destructive`. The production guard blocks payment requests on the live site anyway.
 10. **Independent tests.** Each test runs on its own, in any order and in parallel. No test depends on another test's result.
 11. **Clean code.** `npm run verify` (TypeScript strict, ESLint with the Playwright plugin, test case check) must pass before a change is merged.
+12. **Shared values and helpers, not copies.** Timeouts and assertion messages from `src/constants`; combined actions (pick a suggestion, custom drop-down, price as a number, a block that loads late) from `src/utils/ui.ts`; data made on the fly (unique e-mail, person, address) from `src/data/factory.ts`, on test environments only.
+13. **Clear failures.** Page objects throw the error kinds in `src/utils/errors.ts` (setup missing, site changed, bad data, production guard), so the report says what kind of problem it is and what to do.
+14. **Soft checks for one screen.** Independent checks of the same screen (fields of a form, parts of a card) use `expect.soft`, so one run reports every one that fails.
+15. **Data-driven tests.** Rows in `test-data/<name>.csv` or `.json`; `dataRows('<name>')` makes one test per row, all with the same test case id.
+16. **Test design.** Each rule gets a positive case, plus negative, boundary, equivalence, state and error cases where they apply; the test case records its `technique`.
+17. **API for setup, not for checks the user sees.** The `api` fixture (`src/api/ApiClient.ts`, Playwright's request) prepares or cleans test data on test environments; on production it only reads. What the user sees is still checked in the browser.
+18. **Logs in the report.** Page objects and components log with `Logger`; each test's log is attached to its report entry automatically.
+19. **Generated tests use the locator and keyword layers.** Tests QA Forge writes from a recording keep a page's locators in `src/pages/locators/<page>.locators.ts` (with recorded backups); tests from an AI plan call the rules library (`src/rules`). Hand-written tests use the page objects and components.
 <!-- framework-rules:end -->
 
 <!-- how-to:start -->

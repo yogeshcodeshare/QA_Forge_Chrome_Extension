@@ -1,7 +1,7 @@
 /** Phase 3.6: a run's results (cases, triage, bug drafts, PDF), split out of Run.tsx with no behaviour change. */
 import { passRate } from '../../core/trends';
 import { useEffect, useState } from 'react';
-import { type CaseResult, type RunRecord } from '../../core/runs';
+import { fetchAllure, type CaseResult, type RunRecord } from '../../core/runs';
 import { db } from '../../shared/db';
 import { runWithPictures, withPictures } from '../../shared/runShots';
 import { RunShot } from '../components/RunShot';
@@ -111,6 +111,45 @@ export function Results({ r }: { r: RunRecord }) {
         <button className="btn primary grow" onClick={() => void pdf()} disabled={busy}>{busy ? <span className="spin" /> : '⬇ PDF report'}</button>
         {r.mode === 'local' ? <LocalReport projectId={r.projectId} /> : r.htmlUrl && <a className="btn grow" style={{ textAlign: 'center', textDecoration: 'none' }} href={r.htmlUrl} target="_blank" rel="noreferrer">HTML report & trace (GitHub)</a>}
       </div>
+      {r.mode !== 'local' && r.ghRunId && canFile && <AllureButtons r={r} />}
+    </div>
+  );
+}
+
+/** Phase 4b: the Allure report (HTML and PDF) the project's workflow built for this run. */
+function AllureButtons({ r }: { r: RunRecord }) {
+  const app = useApp();
+  const [busy, setBusy] = useState<'' | 'html' | 'pdf'>('');
+  const [note, setNote] = useState('');
+  async function get(kind: 'html' | 'pdf'): Promise<void> {
+    setBusy(kind);
+    setNote('');
+    try {
+      const files = await fetchAllure(app.gh!, app.active!, r.ghRunId!);
+      const f = files[kind];
+      if (!f) {
+        setNote('This run has no Allure report. Projects get it from the QA Forge template (npm run report:allure); QA Forge adds it to older projects with the framework kit.');
+        return;
+      }
+      const day = new Date(r.startedAt).toISOString().slice(0, 10);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([f.bytes as BlobPart], { type: kind === 'pdf' ? 'application/pdf' : 'text/html' }));
+      a.download = kind === 'pdf' ? f.name.replace(/\.pdf$/, `-${r.suite}-${day}.pdf`) : `Allure-${r.suite}-${day}.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy('');
+    }
+  }
+  return (
+    <div className="stack" style={{ marginTop: 0 }} aria-label="Allure report">
+      <div className="row">
+        <button className="btn grow" onClick={() => void get('html')} disabled={!!busy}>{busy === 'html' ? <span className="spin" /> : '⬇ Allure HTML'}</button>
+        <button className="btn grow" onClick={() => void get('pdf')} disabled={!!busy}>{busy === 'pdf' ? <span className="spin" /> : '⬇ Allure PDF'}</button>
+      </div>
+      {note && <div className="muted" role="note">{note}</div>}
     </div>
   );
 }
