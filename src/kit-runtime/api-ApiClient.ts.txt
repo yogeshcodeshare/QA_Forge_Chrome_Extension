@@ -6,7 +6,10 @@ import { Logger } from '../utils/logger';
 /**
  * GAP-8: calls the site's API with Playwright's request context (no browser): prepare or clean test data on a
  * test environment, or check a link or endpoint answers. Base address = BASE_URL.
- * Production guard: on the live site only reading (GET / HEAD) is allowed; anything that writes is refused.
+ * Production guard: on the live site only reading (GET / HEAD) is allowed; anything that writes is refused. The
+ * address actually called decides: a write to any other host than BASE_URL's is treated as the live site (a full
+ * URL to production is refused even when BASE_URL is a test site).
+ * Playwright's own `request` / `page.request` have no such guard: use this client for anything that writes.
  */
 export class ApiClient {
   private readonly log = new Logger('ApiClient');
@@ -14,7 +17,14 @@ export class ApiClient {
   constructor(private readonly request: APIRequestContext) {}
 
   private guard(method: string, path: string): void {
-    if (env.production && !['GET', 'HEAD'].includes(method)) {
+    if (['GET', 'HEAD'].includes(method)) return;
+    let sameSite = false;
+    try {
+      sameSite = new URL(path, env.baseUrl).host === new URL(env.baseUrl).host;
+    } catch {
+      /* not an address: refused below */
+    }
+    if (!sameSite || env.production) {
       throw new ProductionGuardError(`${method} ${path} would change data on the live site`);
     }
   }

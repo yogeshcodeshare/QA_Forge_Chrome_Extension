@@ -23,6 +23,7 @@ export class SearchBox extends BaseComponent {
     this.log.info(`search "${keyword}"`);
     const start = this.page.url();
     await expect(async () => {
+      if (this.page.url() !== start) return; // an earlier Enter worked after all: never submit twice
       await this.box.fill(keyword);
       await this.box.press('Enter');
       // 'commit': the address changed; the new page may still be loading (slow product pages)

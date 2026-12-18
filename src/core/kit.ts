@@ -14,7 +14,7 @@
  * Copies of the template's files live in src/kit-runtime; `node scripts/kit-sync.mjs` refreshes them and the
  * hashes, and a unit test keeps them equal to the template.
  */
-import type { FileChange, GitHubClient } from './github';
+import { GitHubError, type FileChange, type GitHubClient } from './github';
 import type { Project } from './types';
 import KIT_HISTORY from '../kit-runtime/kit-history.json';
 import KRULES_MD from '../kit-runtime/RULES.md?raw';
@@ -133,18 +133,22 @@ export function withAllureReporter(config: string): Edit {
     '',
     '',
     '// Allure results only when allure-playwright is installed (projects made before it still run without it).',
-    'const hasAllure = (() => {',
-    '  try {',
-    "    require.resolve('allure-playwright');",
-    '    return true;',
-    '  } catch {',
-    '    return false;',
-    '  }',
-    '})();',
+    '// A file check, not require.resolve: it works in ES-module projects too ("type": "module").',
+    "const hasAllure = existsSync(join(process.cwd(), 'node_modules', 'allure-playwright', 'package.json'));",
+    '// Each test run starts with an empty allure-results: results of earlier runs would show as retries or flaky',
+    '// tests in the report. Only in the main process of a real run (not in workers, not for --list).',
+    "if (hasAllure && !process.env.TEST_WORKER_INDEX && process.argv.includes('test') && !process.argv.includes('--list')) {",
+    "  rmSync(join(process.cwd(), 'allure-results'), { recursive: true, force: true });",
+    '}',
   ].join(nl);
   // the reporter line comes after the anchor: edit it first so the anchor's position stays valid
   const out = config.slice(0, json.index) + reporter + config.slice(endOf(json));
-  return out.slice(0, endOf(anchor)) + block + out.slice(endOf(anchor));
+  const withBlock = out.slice(0, endOf(anchor)) + block + out.slice(endOf(anchor));
+  // add the two imports unless the file already has them (a second import of the same name would not compile)
+  const has = (name: string): boolean => new RegExp(`^import[^\\n]*\\b${name}\\b`, 'm').test(config);
+  const fsNames = ['existsSync', 'rmSync'].filter((n) => !has(n));
+  const imports = [fsNames.length ? `import { ${fsNames.join(', ')} } from 'node:fs';${nl}` : '', has('join') ? '' : `import { join } from 'node:path';${nl}`].join('');
+  return imports + withBlock;
 }
 
 /** .gitignore with the Allure folders. */
@@ -217,7 +221,21 @@ export async function kitPlan(read: (path: string) => Promise<string | undefined
 
 /** Only new files (and npm scripts): safe to put straight on the default branch. */
 export const onlyAdds = (p: KitPlan): boolean => !p.upgrades.length && !p.changed.length && !p.manual.length && p.edits.every((e) => e.path === 'package.json');
-export const isComplete = (p: KitPlan): boolean => !p.missing.length && !p.upgrades.length && !p.edits.length && !p.manual.length;
+/**
+ * Nothing left to bring. "Do by hand" items count only until the project has this kit version's kit.json: after
+ * that they stay true for good (the usual place is not in that file), and would open the same pull request again.
+ */
+export const isComplete = (p: KitPlan, hasManifest = false): boolean =>
+  !p.missing.length && !p.upgrades.length && !p.edits.length && (hasManifest || !p.manual.length);
+
+/** The project's kit.json already says this kit version. */
+export function manifestIsCurrent(text: string | undefined): boolean {
+  try {
+    return !!text && (JSON.parse(text) as { kit?: number }).kit === KIT_VERSION;
+  } catch {
+    return false;
+  }
+}
 
 /** .qa-forge/kit.json: which kit version the project was brought up to (for people and for the document). */
 async function manifest(p: KitPlan): Promise<FileChange> {
@@ -257,11 +275,16 @@ export async function addKit(gh: GitHubClient, p: Project): Promise<KitResult> {
     return sha ? gh.getBlobText(p.owner, p.repo, sha) : undefined;
   };
   const plan = await kitPlan(read);
-  if (isComplete(plan)) return undefined;
+  if (isComplete(plan, manifestIsCurrent(await read(KIT_MANIFEST)))) return undefined;
   const changes = [...plan.missing, ...plan.upgrades, ...plan.edits, await manifest(plan)];
   if (onlyAdds(plan)) {
-    const sha = await gh.commitFiles(p.owner, p.repo, p.defaultBranch, changes, `Add the QA Forge project kit v${KIT_VERSION}\n\nOnly new files${plan.edits.length ? ' and npm scripts' : ''}; nothing of yours was changed. Rules: docs/automation/RULES.md.`);
-    return { kind: 'added', sha, files: changes.map((c) => c.path) };
+    try {
+      const sha = await gh.commitFiles(p.owner, p.repo, p.defaultBranch, changes, `Add the QA Forge project kit v${KIT_VERSION}\n\nOnly new files${plan.edits.length ? ' and npm scripts' : ''}; nothing of yours was changed. Rules: docs/automation/RULES.md.`);
+      return { kind: 'added', sha, files: changes.map((c) => c.path) };
+    } catch (e) {
+      // A protected default branch (changes only through pull requests) refuses the commit: propose it instead.
+      if (!(e instanceof GitHubError) || ![403, 409, 422].includes(e.status)) throw e;
+    }
   }
   const prefix = `qa-forge/kit-v${KIT_VERSION}`;
   if ((await gh.branchNames(p.owner, p.repo, prefix)).length) return { kind: 'proposed' };

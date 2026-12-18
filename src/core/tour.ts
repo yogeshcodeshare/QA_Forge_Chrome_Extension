@@ -34,7 +34,11 @@ export const TOUR_AREAS: TourArea[] = [
 
 export const TOUR_PREFIX = 'tour-';
 export const tourFeature = (area: string): string => `${TOUR_PREFIX}${area}`;
-export const tourAreaOf = (d: Pick<Draft, 'feature'>): string | undefined => (d.feature.startsWith(TOUR_PREFIX) ? d.feature.slice(TOUR_PREFIX.length) : undefined);
+/** The tour area of a recording; a tester's own feature that only starts with "tour-" (e.g. tour-booking) is not one. */
+export const tourAreaOf = (d: Pick<Draft, 'feature'>): string | undefined => {
+  const id = d.feature.startsWith(TOUR_PREFIX) ? d.feature.slice(TOUR_PREFIX.length) : '';
+  return TOUR_AREAS.some((a) => a.id === id) ? id : undefined;
+};
 
 /** The latest recording of each area (recordings still in progress don't count). */
 export function tourProgress(drafts: Draft[]): Map<string, Draft> {
@@ -82,14 +86,21 @@ export function tourElements(recs: Map<string, Draft>): { byArea: Map<string, To
   return { byArea, shared };
 }
 
-/** Unique, valid property names in order (a second "search" becomes "search2"). */
+/**
+ * Names the generated class already has, from itself or from BasePage / BaseComponent: a recorded element must
+ * never take one ("page", "path", "log", ...), or the file would not compile.
+ */
+const RESERVED = new Set(['path', 'shared', 'page', 'log', 'open', 'dismissOverlays', 'expectLoaded', 'root', 'isShown', 'constructor', 'element']);
+
+/** Unique, valid property names in order (a second "search" becomes "search2", unless that name is taken too). */
 function uniqueKeys(els: TourElement[]): string[] {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return els.map((e) => {
-    const base = /^[a-zA-Z_]\w*$/.test(e.key) && e.key !== 'element' ? e.key : 'element';
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    return n === 1 ? base : `${base}${n}`;
+    const base = /^[a-zA-Z_]\w*$/.test(e.key) && !RESERVED.has(e.key) ? e.key : `${/^[a-zA-Z_]\w*$/.test(e.key) ? e.key : 'element'}El`;
+    let k = base;
+    for (let n = 2; used.has(k) || RESERVED.has(k); n++) k = `${base}${n}`;
+    used.add(k);
+    return k;
   });
 }
 

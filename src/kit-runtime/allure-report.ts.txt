@@ -54,7 +54,8 @@ export function rowsOf(results: AllureResult[]): Row[] {
     tries.sort((a, b) => (a.stop ?? 0) - (b.stop ?? 0));
     const last = tries[tries.length - 1];
     const label = (n: string): string => last.labels?.find((l) => l.name === n)?.value ?? '';
-    const st = (last.status ?? 'broken') as Row['status'];
+    // Allure's "unknown" (or anything new) shows as broken, so every test is counted in the summary
+    const st: Row['status'] = (['passed', 'failed', 'broken', 'skipped'] as const).find((s) => s === last.status) ?? 'broken';
     const flaky = st === 'passed' && tries.some((t) => t.status === 'failed' || t.status === 'broken');
     return {
       name: last.name,
@@ -170,7 +171,7 @@ async function main(): Promise<void> {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
     const file = path.join(OUT, `${name.replace(/[^\w-]+/g, '-')}-Test-Report.pdf`);
-    await page.pdf({ path: file, format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '16mm', left: '12mm', right: '12mm' }, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#888">${name} test report · <span class="pageNumber"></span> / <span class="totalPages"></span></div>` });
+    await page.pdf({ path: file, format: 'A4', printBackground: true, margin: { top: '14mm', bottom: '16mm', left: '12mm', right: '12mm' }, displayHeaderFooter: true, headerTemplate: '<span></span>', footerTemplate: `<div style="font-size:8px;width:100%;text-align:center;color:#888">${esc(name)} test report · <span class="pageNumber"></span> / <span class="totalPages"></span></div>` });
     console.log(`✔ ${path.relative(ROOT, file)}`);
   } finally {
     await browser.close();

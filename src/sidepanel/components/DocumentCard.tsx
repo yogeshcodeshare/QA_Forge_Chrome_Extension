@@ -1,5 +1,5 @@
 import { FileDown, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { addKit, DOC_WORKFLOW_FILE, docPdfPath, fetchDocPdf, KIT_VERSION } from '../../core/kit';
 import { storage } from '../../shared/storage';
 import { useApp } from '../state';
@@ -17,7 +17,11 @@ export function DocumentCard() {
   const [busy, setBusy] = useState<'' | 'kit' | 'pdf' | 'build'>('');
   const [built, setBuilt] = useState<boolean | null>(null);
 
+  // One kit check at a time per project: a new head commit during a check must not open a second pull request.
+  const kitRunning = useRef<string | null>(null);
   const bringKit = async (): Promise<void> => {
+    if (kitRunning.current === p.id) return;
+    kitRunning.current = p.id;
     setBusy('kit');
     try {
       const r = await addKit(gh, p);
@@ -33,6 +37,7 @@ export function DocumentCard() {
     } catch (e) {
       setNote({ kind: 'bad', text: `Could not add the project kit: ${(e as Error).message}` });
     } finally {
+      kitRunning.current = null;
       setBusy('');
     }
   };
@@ -46,7 +51,7 @@ export function DocumentCard() {
       const paths = (await gh.getTree(p.owner, p.repo, head).catch(() => [])).filter((t) => t.type === 'blob').map((t) => t.path);
       if (!alive || !paths.length) return;
       setBuilt(!!docPdfPath(paths));
-      if ((await storage.getKitVersion(p.id)) !== KIT_VERSION) await bringKit();
+      if ((await storage.getKitVersion(p.id)) !== KIT_VERSION && alive) await bringKit();
     })();
     return () => {
       alive = false;

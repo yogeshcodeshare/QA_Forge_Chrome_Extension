@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { addKit, docPdfPath, fetchDocPdf, fileState, KIT_FILES, kitPlan, onlyAdds, withAllureIgnore, withAllureReporter, withAllureWorkflow, withDocScript } from '../../src/core/kit';
-import { GitHubClient } from '../../src/core/github';
+import { addKit, docPdfPath, fetchDocPdf, fileState, isComplete, KIT_FILES, kitPlan, manifestIsCurrent, onlyAdds, withAllureIgnore, withAllureReporter, withAllureWorkflow, withDocScript } from '../../src/core/kit';
+import { GitHubClient, GitHubError, type FileChange } from '../../src/core/github';
 import type { Project } from '../../src/core/types';
 import { fakeFetch, KIT_STUBS, newState } from './fakeGitHub';
 
@@ -117,6 +117,35 @@ describe('project kit (Phase 5)', () => {
     const read = async (p: string): Promise<string> => gh.getBlobText(project.owner, project.repo, onBranch.find((t) => t.path === p)!.sha);
     expect(await read('docs/automation/RULES.md')).toBe(ours);
     expect(await read('scripts/qa-forge/core.ts')).toBe(KIT_FILES.find((f) => f.path === 'scripts/qa-forge/core.ts')!.content);
+  });
+
+  it('a protected default branch gets the kit as a pull request instead of a refused commit', async () => {
+    // Arrange: main only takes changes through pull requests
+    const state = newState({ 'package.json': PKG });
+    class Protected extends GitHubClient {
+      override commitFiles(owner: string, repo: string, branch: string, changes: FileChange[], message: string): Promise<string> {
+        if (branch === 'main') return Promise.reject(new GitHubError(422, 'Changes must be made through a pull request.', 'GH_HTTP'));
+        return super.commitFiles(owner, repo, branch, changes, message);
+      }
+    }
+    const gh = new Protected(state.token, fakeFetch(state));
+    // Act
+    const r = await addKit(gh, project);
+    // Assert
+    expect(r?.kind).toBe('pr');
+    expect(state.pulls).toHaveLength(1);
+  });
+
+  it('"do by hand" items open no new pull request once the project has this kit version', async () => {
+    // Arrange: a plan where only a person can finish the config (the usual place was not found)
+    const plan = { missing: [], upgrades: [], changed: [], edits: [], manual: ['Add the Allure reporter to playwright.config.ts'] };
+    // Act
+    const before = isComplete(plan, manifestIsCurrent(undefined));
+    const after = isComplete(plan, manifestIsCurrent('{ "kit": 3 }'));
+    // Assert
+    expect(before).toBe(false); // first time: the pull request lists what to do by hand
+    expect(after).toBe(true); // afterwards: nothing to open again
+    expect(manifestIsCurrent('{ "kit": 2 }')).toBe(false);
   });
 
   it('finds and downloads the built PDF', async () => {

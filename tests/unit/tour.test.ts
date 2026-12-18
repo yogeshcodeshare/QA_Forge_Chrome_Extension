@@ -58,4 +58,29 @@ describe('site tour (Phase 6)', () => {
     expect(po).toContain('goButton');
     expect(po).toContain('goLink');
   });
+
+  it('never gives an element a name the class already has, or the same name twice (the file must compile)', () => {
+    // Arrange: elements whose names would clash with BasePage ("page", "log"), the class ("path") or each other
+    const tid = (t: string): Locator => ({ kind: 'testid', testId: t, unique: true });
+    const home = draft('home', ['search', 'search2', 'page', 'path', 'log', 'open'].map((t) => step('click', { locator: tid(t) })));
+    home.steps.splice(1, 0, step('click', { locator: { kind: 'testid', testId: 'search', unique: false, nth: 1 } as Locator }));
+    // Act
+    const { files } = buildTour([home], ['https://shop.example.com/']);
+    const po = files.find((f) => f.path === 'src/pages/tour/TourHomePage.ts')!.content;
+    // Assert
+    const names = [...po.matchAll(/^\s+readonly (\w+)/gm)].map((m) => m[1]);
+    expect(new Set(names).size).toBe(names.length);
+    for (const taken of ['page', 'log', 'open']) expect(names).not.toContain(taken);
+    expect(names.filter((x) => x === 'path')).toHaveLength(1); // only the class's own path
+  });
+
+  it("does not count a tester's own feature that only starts with tour- as a tour area", () => {
+    // Arrange
+    const booking = { ...draft('home', [step('click', { locator: loc('Book') })]), feature: 'tour-booking' };
+    // Act
+    const p = tourProgress([booking]);
+    // Assert
+    expect(tourAreaOf(booking)).toBeUndefined();
+    expect(p.size).toBe(0);
+  });
 });

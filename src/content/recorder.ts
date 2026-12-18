@@ -12,12 +12,15 @@ import type { ContentToSw, Rect, SwToContent } from '../shared/messages';
 
 declare global {
   interface Window {
-    __qaForgeRecorder?: { stop: () => void };
+    __qaForgeRecorder?: { stop: () => void; remount: () => void };
   }
 }
 
 (() => {
-  if (window.__qaForgeRecorder) return; // already injected in this document
+  if (window.__qaForgeRecorder) {
+    window.__qaForgeRecorder.remount?.(); // already injected in this document: only put the overlay back if the page removed it
+    return;
+  }
 
   const host = document.createElement('qa-forge-overlay');
   host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647';
@@ -39,9 +42,13 @@ declare global {
     <div class="box"></div>
     <div class="menu" role="menu"></div>`;
   // Injected as soon as a new page starts (see sw/recording.ts): the page may not have its <html> element yet.
-  const mount = (): void => void (document.documentElement ?? document).appendChild(host);
+  const mount = (): void => {
+    if (!host.isConnected && document.documentElement) document.documentElement.appendChild(host);
+  };
   if (document.documentElement) mount();
   else document.addEventListener('readystatechange', mount, { once: true });
+  // still missing after parsing (whole-page rebuild by the site's script): put it back
+  document.addEventListener('DOMContentLoaded', mount, { once: true });
   const badge = root.querySelector('.badge') as HTMLElement;
   const box = root.querySelector('.box') as HTMLElement;
   const menu = root.querySelector('.menu') as HTMLElement;
@@ -114,6 +121,7 @@ declare global {
 
   /** Grey boxes over secret fields, card-payment frames and [data-qa-mask] while the screenshot is taken. */
   function applyMasks(): void {
+    mount(); // the page may have rebuilt <html> and removed the overlay: the covers must be on the page
     clearMasks(); // never two sets of covers
     const targets = [...document.querySelectorAll('input,textarea,[data-qa-mask],iframe[src*="pay" i],iframe[name*="card" i],iframe[title*="card" i],iframe[title*="payment" i]')].filter(
       (el) => el.tagName === 'IFRAME' || el.hasAttribute('data-qa-mask') || !!secretOf(el),
@@ -373,7 +381,7 @@ declare global {
     delete window.__qaForgeRecorder;
   }
 
-  window.__qaForgeRecorder = { stop };
+  window.__qaForgeRecorder = { stop, remount: mount };
   // The listeners above work at once; the page description waits until the page is parsed.
   const ready = (): void => void send({ type: 'REC_READY', url: location.href, page: describePage() });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true, signal: off.signal });
