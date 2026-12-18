@@ -1,0 +1,213 @@
+name: Playwright tests
+
+# The QA Forge extension finds its run by this name (it sends a unique run_label).
+run-name: ${{ inputs.run_label || format('Playwright tests ({0})', github.event_name == 'repository_dispatch' && 'after a deployment' || github.event_name == 'schedule' && 'nightly' || github.event_name) }}
+
+on:
+  # Button in GitHub (Actions tab) and the API the QA Forge extension calls.
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Suite name from suites.json (sanity, smoke, regression, …)'
+        required: true
+        default: 'sanity'
+      grep:
+        description: 'Optional raw grep, overrides suite (e.g. "@home|@search")'
+        required: false
+        default: ''
+      grep_invert:
+        description: 'Optional: exclude tests matching this (QA Forge sends "@destructive|@payment" for production)'
+        required: false
+        default: ''
+      base_url:
+        description: 'Optional BASE_URL override (e.g. staging)'
+        required: false
+        default: ''
+      browsers:
+        description: 'Optional: chromium, mobile-chrome, webkit, mobile-safari, firefox (comma-separated). Empty: the suite''s browsers, else Desktop Chrome'
+        required: false
+        default: ''
+      run_label:
+        description: 'Set by QA Forge to find this run (leave empty)'
+        required: false
+        default: ''
+  pull_request:
+  # Nightly run: QA Forge edits these cron lines (Settings → Schedule). Times are UTC.
+  # The suite it runs: "schedule": { "suite": … } in qa-forge.project.json (default sanity).
+  schedule:
+    - cron: '30 3 * * 1-5' # 09:00 IST, Mon–Fri
+  # After each deployment: the site team's deploy pipeline sends event type "deployed"
+  # (README: Run after each deployment). Optional client_payload: { "suite": …, "base_url": … }.
+  repository_dispatch:
+    types: [deployed]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Each QA Forge run has its own label, so runs never cancel each other.
+  group: playwright-${{ github.ref }}-${{ inputs.run_label || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+
+  test:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CI: 'true'
+      # Pull requests (e.g. an AI heal PR) never get the test accounts, test card / OTP or alert secrets: their code
+      # is not reviewed yet. Tests that need a sign-in are skipped there with the reason; the run after merging has them.
+      # Empty → baseUrl from qa-forge.project.json
+      BASE_URL: ${{ inputs.base_url || github.event.client_payload.base_url || vars.BASE_URL }}
+      TEST_USER_EMAIL: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_EMAIL || '' }}
+      TEST_USER_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_PASSWORD || '' }}
+      # One test account per environment (optional): TEST_USER_EMAIL_QA beats TEST_USER_EMAIL when testing "qa".
+      TEST_USER_EMAIL_QA: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_EMAIL_QA || '' }}
+      TEST_USER_PASSWORD_QA: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_PASSWORD_QA || '' }}
+      TEST_USER_EMAIL_DEV: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_EMAIL_DEV || '' }}
+      TEST_USER_PASSWORD_DEV: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_PASSWORD_DEV || '' }}
+      TEST_USER_EMAIL_STAGING: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_EMAIL_STAGING || '' }}
+      TEST_USER_PASSWORD_STAGING: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_PASSWORD_STAGING || '' }}
+      TEST_USER_EMAIL_UAT: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_EMAIL_UAT || '' }}
+      TEST_USER_PASSWORD_UAT: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_PASSWORD_UAT || '' }}
+      TEST_USER_EMAIL_PREPROD: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_EMAIL_PREPROD || '' }}
+      TEST_USER_PASSWORD_PREPROD: ${{ github.event_name != 'pull_request' && secrets.TEST_USER_PASSWORD_PREPROD || '' }}
+      LOGIN_PATH: ${{ vars.LOGIN_PATH }}
+      # G8: test values from the site team (empty = the tests that need them are skipped)
+      TEST_OTP: ${{ github.event_name != 'pull_request' && secrets.TEST_OTP || '' }}
+      TEST_CARD_NUMBER: ${{ github.event_name != 'pull_request' && secrets.TEST_CARD_NUMBER || '' }}
+      TEST_CARD_EXPIRY: ${{ github.event_name != 'pull_request' && secrets.TEST_CARD_EXPIRY || '' }}
+      TEST_CARD_CVC: ${{ github.event_name != 'pull_request' && secrets.TEST_CARD_CVC || '' }}
+      GROQ_API_KEY: ${{ github.event_name != 'pull_request' && secrets.GROQ_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # Inputs are passed as environment variables, never pasted into the script,
+      # so a crafted suite name or grep can't run shell commands.
+      - name: Resolve grep
+        id: pick
+        shell: bash
+        env:
+          RAW_GREP: ${{ inputs.grep }}
+          SUITE_IN: ${{ inputs.suite || github.event.client_payload.suite }}
+          EVENT: ${{ github.event_name }}
+          BROWSERS_IN: ${{ inputs.browsers }}
+        run: |
+          # The suite: chosen when started, else the project's nightly / after-deployment suite, else sanity.
+          SUITE="$SUITE_IN"
+          if [ -z "$SUITE" ]; then SUITE=$(node -e '
+            let m = {}; try { m = require("./qa-forge.project.json"); } catch {}
+            const key = process.env.EVENT === "schedule" ? "schedule" : process.env.EVENT === "repository_dispatch" ? "deploy" : "";
+            console.log((key && m[key] && m[key].suite) || "sanity");'); fi
+          export SUITE
+          echo "suite=$SUITE" >> "$GITHUB_OUTPUT"
+          echo "Suite: $SUITE"
+          if [ -n "$RAW_GREP" ]; then GREP="$RAW_GREP"
+          else GREP=$(node -e 'const s=require("./suites.json").suites[process.env.SUITE]; if(!s){console.error("Unknown suite: "+process.env.SUITE);process.exit(1)} console.log(s.grep)'); fi
+          {
+            echo "grep<<QA_FORGE_EOF"
+            echo "$GREP"
+            echo "QA_FORGE_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Running grep: $GREP"
+          # Browsers: the input, else the suite's "browsers" in suites.json, else the default (Desktop Chrome).
+          BROWSERS=$(node -e '
+            const ok = ["chromium", "mobile-chrome", "webkit", "mobile-safari", "firefox"];
+            const suite = require("./suites.json").suites[process.env.SUITE] || {};
+            const raw = process.env.BROWSERS_IN || (process.env.RAW_GREP ? "" : (suite.browsers || []).join(","));
+            const list = raw.split(",").map((b) => b.trim()).filter(Boolean);
+            const bad = list.filter((b) => !ok.includes(b));
+            if (bad.length) { console.error("Unknown browser: " + bad.join(", ") + ". Use: " + ok.join(", ")); process.exit(1); }
+            console.log([...new Set(list)].join(","));')
+          ENGINES=$(node -e '
+            const list = (process.argv[1] || "chromium").split(",");
+            const engine = (b) => (b === "webkit" || b === "mobile-safari" ? "webkit" : b === "firefox" ? "firefox" : "chromium");
+            console.log([...new Set(list.map(engine))].join(" "));' "$BROWSERS")
+          echo "browsers=$BROWSERS" >> "$GITHUB_OUTPUT"
+          echo "engines=$ENGINES" >> "$GITHUB_OUTPUT"
+          echo "Browsers: ${BROWSERS:-default (Desktop Chrome)}"
+
+      - name: Install browsers
+        shell: bash
+        env:
+          ENGINES: ${{ steps.pick.outputs.engines }}
+        run: npx playwright install --with-deps $ENGINES
+
+      - name: Run tests
+        shell: bash
+        env:
+          GREP: ${{ steps.pick.outputs.grep }}
+          GREP_INVERT: ${{ inputs.grep_invert }}
+          QA_BROWSERS: ${{ steps.pick.outputs.browsers }}
+          # Runs not started from QA Forge (nightly, pull request, push, after a deployment) get the production
+          # guard by default: @payment and @destructive tests are left out. Set the repo variable
+          # UNATTENDED_GREP_INVERT (e.g. "@payment") to change it for a staging site.
+          UNATTENDED_GUARD: ${{ vars.UNATTENDED_GREP_INVERT || '@destructive|@payment' }}
+          DISPATCHED: ${{ github.event_name == 'workflow_dispatch' && inputs.run_label != '' }}
+        run: |
+          if [ -z "$GREP_INVERT" ] && [ "$DISPATCHED" != "true" ]; then GREP_INVERT="$UNATTENDED_GUARD"; echo "Unattended run: leaving out $GREP_INVERT"; fi
+          # Production guard: on the live site @payment tests never run, whatever was asked for (also by hand from GitHub).
+          PROD=$(npx tsx -e "import { env } from './src/config/env'; console.log(env.production ? 'yes' : 'no')" 2>/dev/null || echo yes)
+          if [ "$PROD" = "yes" ]; then
+            if [ -z "$GREP_INVERT" ]; then GREP_INVERT="@destructive|@payment"; echo "Live site: leaving out $GREP_INVERT";
+            elif ! printf '%s' "$GREP_INVERT" | grep -q '@payment'; then GREP_INVERT="$GREP_INVERT|@payment"; echo "Live site: @payment tests are always left out"; fi
+          fi
+          if [ -n "$GREP_INVERT" ]; then
+            npx playwright test --grep "$GREP" --grep-invert "$GREP_INVERT"
+          else
+            npx playwright test --grep "$GREP"
+          fi
+
+      - name: Summarize
+        if: always()
+        run: npx tsx scripts/summarize-results.ts --ai || true
+
+      # G2: a short summary to Slack / Teams / Discord / Telegram / e-mail (only the channels whose secrets are
+      # set; by default only when something failed: see scripts/qa-forge/notify.ts). Never fails the run.
+      - name: Alerts
+        if: always()
+        env:
+          SUITE: ${{ steps.pick.outputs.suite }}
+          RUN_LABEL: ${{ inputs.run_label }}
+          ALERT_ON: ${{ vars.ALERT_ON }}
+          SLACK_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.SLACK_WEBHOOK_URL || '' }}
+          TEAMS_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.TEAMS_WEBHOOK_URL || '' }}
+          DISCORD_WEBHOOK_URL: ${{ github.event_name != 'pull_request' && secrets.DISCORD_WEBHOOK_URL || '' }}
+          TELEGRAM_BOT_TOKEN: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_CHAT_ID: ${{ github.event_name != 'pull_request' && secrets.TELEGRAM_CHAT_ID || '' }}
+          SMTP_HOST: ${{ github.event_name != 'pull_request' && secrets.SMTP_HOST || '' }}
+          SMTP_PORT: ${{ github.event_name != 'pull_request' && secrets.SMTP_PORT || '' }}
+          SMTP_USER: ${{ github.event_name != 'pull_request' && secrets.SMTP_USER || '' }}
+          SMTP_PASS: ${{ github.event_name != 'pull_request' && secrets.SMTP_PASS || '' }}
+          ALERT_EMAIL_TO: ${{ github.event_name != 'pull_request' && secrets.ALERT_EMAIL_TO || '' }}
+        run: npx tsx scripts/qa-forge/notify.ts || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: qa-forge-results
+          path: |
+            results/
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: warn

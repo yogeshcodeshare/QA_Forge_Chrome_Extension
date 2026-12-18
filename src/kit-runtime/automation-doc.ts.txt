@@ -501,6 +501,10 @@ function buildSections(): Section[] {
       { table: { head: ['By page', 'Cases'], rows: count(cases, (c) => c.page).map(([k, n]) => [k, String(n)]) } },
       { table: { head: ['By priority', 'Cases'], rows: count(cases, (c) => c.priority).map(([k, n]) => [k, String(n)]) } },
       { table: { head: ['By automation', 'Cases'], rows: count(cases, (c) => c.automation).map(([k, n]) => [k, String(n)]) } },
+      { table: { head: ['By test design technique', 'Cases'], rows: count(cases, (c) => c.technique || 'not set').map(([k, n]) => [k, String(n)]) } },
+      ...(cases.length && cases.every((c) => !c.technique || c.technique === 'positive')
+        ? [{ p: 'Every case is a happy path so far: add negative, boundary or error cases for the important rules (QA Forge proposes them per rule).' } as Block]
+        : []),
       { p: `**Arrange / Act / Assert:** ${aaaTotal - aaaMissing.length} of ${aaaTotal} tests follow it${aaaMissing.length ? '. Still to lay out:' : ' ✔'}` },
       ...(aaaMissing.length ? [{ list: aaaMissing } as Block] : []),
       ...count(cases, (c) => c.page).flatMap(([pg]): Block[] => [{ h3: `Page: ${pg}` }, { table: { head: ['Id', 'Title', 'Priority', 'Suites', 'Automation', 'Test file'], rows: cases.filter((c) => c.page === pg).map(row) } }]),
@@ -516,7 +520,7 @@ function buildSections(): Section[] {
     blocks: [
       { table: { head: ['Workflow', 'Name', 'Runs on'], rows: workflows() } },
       { table: { head: ['Command', 'Runs'], rows: Object.entries(pkg.scripts ?? {}).map(([k, v]) => [`npm run ${k}`, `\`${v}\``]) } },
-      { p: 'Reports: the HTML report (`npm run report`) with step screenshots, plus video and trace of failed tests; `results/results.json` for QA Forge (results, alerts, bug drafts); `npm run summary` for a plain summary.' },
+      { p: 'Reports: the HTML report (`npm run report`) with step screenshots, plus video and trace of failed tests; the Allure report (`npm run report:allure`, one HTML file) and its PDF (`npm run report:allure:pdf`), built by GitHub for every run; `results/results.json` for QA Forge (results, alerts, bug drafts); `npm run summary` for a plain summary.' },
     ],
   });
 
@@ -529,6 +533,27 @@ function buildSections(): Section[] {
       '**Rules for AI:** CLAUDE.md (same rules as this document).',
     ] }] });
 
+  const tour = readJson<{ areas?: Record<string, { name: string; start: string; recorded: string; elements: string[]; pageObject: string }>; shared?: string[] }>('.qa-forge/tour.json', {});
+  if (tour.areas && Object.keys(tour.areas).length) {
+    s.push({
+      title: 'Site tour',
+      blocks: [
+        { p: 'The tester walked the website area by area with QA Forge. Each area became a page object (`src/pages/tour/`) and a planner prompt (`.claude/prompts/`).' },
+        { table: { head: ['Area', 'Starts at', 'Recorded', 'Page object', 'Elements'], rows: Object.values(tour.areas).map((a) => [a.name, `\`${a.start}\``, a.recorded, a.pageObject, String(a.elements.length)]) } },
+        ...(tour.shared?.length ? [{ p: `Shared parts (seen in two or more areas, \`src/components/TourShared.ts\`): ${tour.shared.slice(0, 20).join(', ')}` } as Block] : []),
+      ],
+    });
+  }
+  const kit = readJson<{ kit?: number; changedByTeam?: string[]; files?: Record<string, string> }>('.qa-forge/kit.json', {});
+  if (kit.kit) {
+    s.push({
+      title: 'Project kit',
+      blocks: [
+        { p: `This project is on the QA Forge kit **v${kit.kit}**: ${Object.keys(kit.files ?? {}).length} framework files QA Forge keeps up to date in every project (a newer kit comes as a pull request; files the team changed are never overwritten).` },
+        ...(kit.changedByTeam?.length ? [{ p: 'Changed by the team (QA Forge leaves them as they are):' } as Block, { list: kit.changedByTeam.map((f) => `\`${f}\``) } as Block] : []),
+      ],
+    });
+  }
   s.push({ title: 'Framework rules', blocks: mdBlocks(rulesPart('framework-rules')) });
   s.push({ title: 'How-to guides', blocks: mdBlocks(rulesPart('how-to')) });
   return s;

@@ -1,3 +1,6 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
 /**
  * In-memory fake of the GitHub REST endpoints the extension uses.
  * Shared by unit tests (as fetchImpl) and the extension E2E test (via page.route).
@@ -34,7 +37,11 @@ export interface FakeState {
 
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64');
 /** The template has the project kit (src/core/kit.ts), so projects made from it have nothing to add. */
-export const KIT_STUBS = Object.fromEntries(['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', 'scripts/qa-forge/aaa.ts', '.github/workflows/automation-doc.yml'].map((f) => [f, '// kit\n']));
+/** The project kit exactly as QA Forge ships it (a repo with these is up to date: no kit commit or pull request). */
+const KIT_DIR = path.resolve(process.cwd(), 'src/kit-runtime');
+export const KIT_STUBS: Record<string, string> = Object.fromEntries(
+  (JSON.parse(fs.readFileSync(path.join(KIT_DIR, 'kit-files.json'), 'utf8')) as { files: { path: string; copy: string }[] }).files.map((f) => [f.path, fs.readFileSync(path.join(KIT_DIR, f.copy), 'utf8')]),
+);
 let n = 0;
 const sha = (): string => (++n).toString(16).padStart(40, 'a');
 

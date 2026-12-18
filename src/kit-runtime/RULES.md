@@ -15,16 +15,20 @@ This folder holds the project's **Web Automation Document** (`<Project>-Web-Auto
 4. Framework design: approach, design patterns, principle.
 5. Architecture and data flow.
 6. Folder structure.
-7. Layers: configuration, fixtures, page objects, rules library, utilities.
+7. Layers: configuration, fixtures, page objects, components (`src/components`), rules library, utilities (helpers, API, data, constants).
 8. Playwright built-in features used (only those the code really uses).
 9. Test execution settings (`playwright.config.ts`).
 10. Environments and suites.
-11. Test cases: summary and the full list.
+11. Test cases: summary (by page, priority, automation, test-design technique), the AAA check and the full list.
 12. Test data (names only).
-13. CI/CD workflows, commands and reports.
+13. CI/CD workflows, commands and reports (Playwright HTML, Allure HTML and PDF).
 14. AI agents.
-15. Framework rules (from this file).
-16. How-to guides (from this file).
+15. Site tour (from `.qa-forge/tour.json`, when the tester did the tour): areas, page objects, shared parts.
+16. Project kit (from `.qa-forge/kit.json`: kit version and the kit files the team changed).
+17. Framework rules (from this file).
+18. How-to guides (from this file).
+
+A chapter appears only when the project has what it describes (no components → no Components table), so the document fits each project.
 
 You can change the three sections below. Keep the markers (`<!-- … -->`) as they are.
 

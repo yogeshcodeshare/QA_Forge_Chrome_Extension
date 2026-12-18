@@ -1,0 +1,75 @@
+{
+ "docs/automation/RULES.md": [
+  "1c5dac88603d0a356e09fbf074a86acca0d516649ff06b1fbda9e1ddfedec40f",
+  "2dc21e06b4fffd4fba80fe2750e32d518db04c875c02a9af30901a8ae6d71772",
+  "34e9996345827d7ecd4c869f11d8770108b0e7c45c744fb1d270b13725f17804",
+  "3a57d8661fff915a19b1d617db02ddb3dbc0ffdc5c7d818777dbf6ca6a89e0c0",
+  "43d19b4f8a76982c5e8153ffccc0c48123e36f846fb01083015322986069976e",
+  "ccdea3d5fba3d8ad13104ea86c56b281ba6460ffb07901ea24e455a04d800890",
+  "fc55c3beb17f1bd8d70efebedbdda7a36bbe104388eda9eb2dcd73adeccfbfdf"
+ ],
+ "scripts/qa-forge/automation-doc.ts": [
+  "197080bd16a876d494caf1f15d447cd33e5f5fb99894c3c2cf75f0057b5086fa",
+  "2ff7405d23bf197f6de6ed27b37d62206345bfbaadc9ae4f0943bcf7fdb38497",
+  "74f855a0a90add9342764666881cdd8a62cc80bbf062ffceb4e1b7160fa87a93",
+  "7cc3d87486dc02aefae2e39dc3ca0e47e74f5c9cab5db081d6a9b0a3de158678",
+  "b3d93db19e05d22dca2844088adc70e369c918afee1c798972b12722795a53f7",
+  "c9deed4088982e28bfa032f2103b73fa905c4e1aab9c3a1dd0e9d84d17933960",
+  "d7aac525fc5b8f2d18b38109707c05bb87b14e88cdf445e504d2e8662c82e5db"
+ ],
+ "scripts/qa-forge/core.ts": [
+  "066e08554129f6d5364040620bc596377b31a9c100f59cac9135e7e1736c5c87",
+  "3881fa760a48f63f01892629ee006ba055a865ba7a316bdb40ca290e8428ca32",
+  "43f3b854445193059c66b88fd4fbbe519f7f78364fb7c4b0eb1d74e519afe270",
+  "5d652f5f35c95eb9afa67e50930f8725dda3735b6c9d6ad3f2afa467c7f58b7c",
+  "875f96cb40cf0cdf0480fab668e127d2aebb9e2d242bebe741ad7c73918b6662",
+  "c452b52af5a81f067877e2241a71601568e208c040e605485e149fa67f017873"
+ ],
+ "scripts/qa-forge/aaa.ts": [
+  "10366231bca70ecd37a7de38437c3cb7c92959d372698ed025b1867d21949f98",
+  "83cb3ab2b1b81a0138e7a02d4bd6223809acd2fd8666ed54c96cfa185fda2fad"
+ ],
+ "scripts/qa-forge/allure-report.ts": [
+  "5fd5a13e274d3dc3734ded50267554278dcecc2deec660a24ebc48468d4e392e"
+ ],
+ "allurerc.mjs": [
+  "82161255f3d3935ae492b619804adcbf66daf0cb958db3152d6c68b7bb46146e"
+ ],
+ ".github/workflows/automation-doc.yml": [
+  "2f881f87d80b32af0bdcf9066e9b0413b0f9fc4e4490de0d9a8b82b83d394acd"
+ ],
+ "src/components/BaseComponent.ts": [
+  "c7b9febb9320d4c801591b361f40f15ae0ce5408e9700e6268f5f745b4d464ee"
+ ],
+ "src/components/SearchBox.ts": [
+  "37e5416462015b028b9d21617a31120a4cde39838a94b7e3cd1e2727312f369b"
+ ],
+ "src/components/SiteHeader.ts": [
+  "bca2e2960fd0e80c0c820857b31236bbaf98de83dcd8c6fde9463657497f409e"
+ ],
+ "src/components/index.ts": [
+  "5ed5f0828205676d46d5817b9fae920d2ff8ef2e003a0c4ef94baf9837d1d8cc"
+ ],
+ "src/api/ApiClient.ts": [
+  "8ae31968f7f5a604039729cc6fc82e3eef6d2e5df27d16576e2f59253dadbecd"
+ ],
+ "src/constants/index.ts": [
+  "d82b2ee0d6ad186161b6378c13cb7870721ab775bbd13e33126f1bcbf09a3278"
+ ],
+ "src/data/factory.ts": [
+  "50fffd960a2a8b4bf93b6ffcb7e8c8098597e44f78c40687fa358d8483cf4a06"
+ ],
+ "src/data/rows.ts": [
+  "766feec0e21121a56b155140edaa623208d1285a9c385f8e86bc4e07ca0ad492"
+ ],
+ "src/utils/ui.ts": [
+  "7067dd32edabd1fd02e1864ddb536f7852809c330fc433e06f5caf2a7f70c37d"
+ ],
+ "src/utils/errors.ts": [
+  "9a100f6345df68c4416888bd95c3d06e85b1d3f62cc6e883d403e3ca1defc260"
+ ],
+ "src/utils/logger.ts": [
+  "abfe54e18932625b47e95b4c864f27bed35f1cf623de1fcc56184dd9abf17cf0",
+  "df5c9f9258dca95e765d2e662c1d1646ec1fc7db4d5b98553518fc8345392c74"
+ ]
+}

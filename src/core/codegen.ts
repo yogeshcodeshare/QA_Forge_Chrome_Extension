@@ -71,7 +71,7 @@ export function dataEntries(draft: Draft): { stepId: string; key: string; value:
   const used = new Set<string>();
   for (const s of draft.steps) {
     if (!((s.type === 'fill' && !s.masked) || s.type === 'select')) continue;
-    let k = s.locator ? keyFor(s.locator).replace(/(Field|Textbox|Searchbox|Combobox)$/, '') || 'value' : 'value';
+    let k = s.locator ? locatorKey(s.locator).replace(/(Field|Textbox|Searchbox|Combobox)$/, '') || 'value' : 'value';
     for (let n = 2; used.has(k); n++) k = `${k.replace(/\d+$/, '')}${n}`;
     used.add(k);
     out.push({ stepId: s.id, key: k, value: s.value ?? '', label: describeTarget(s.locator) });
@@ -130,7 +130,7 @@ function baseExpr(l: Locator): string {
   }
 }
 
-function keyFor(l: Locator): string {
+export function locatorKey(l: Locator): string {
   switch (l.kind) {
     case 'role':
       return ident(l.name!) + cap(ident(l.role!));
@@ -215,8 +215,8 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
       if (expr.length > (entries.get(found) ?? '').length) entries.set(found, expr); // gained backups
       return found;
     }
-    let key = keyFor(l);
-    for (let n = 2; entries.has(key); n++) key = `${keyFor(l)}${n}`;
+    let key = locatorKey(l);
+    for (let n = 2; entries.has(key); n++) key = `${locatorKey(l)}${n}`;
     entries.set(key, expr);
     byExpr.set(mainPart(expr), key);
     return key;

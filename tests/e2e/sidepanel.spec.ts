@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 import lego from '../fixtures/lego-repo.json' with { type: 'json' };
-import { fakeFetch, newState, type FakeState } from '../unit/fakeGitHub.ts';
+import { fakeFetch, newState, type FakeState, KIT_STUBS } from '../unit/fakeGitHub.ts';
 
 /** A new project opens on the Setup screen first (plan 1A): continue to Home. */
 async function skipSetup(panel: Page): Promise<void> {
@@ -38,7 +38,7 @@ const test = base.extend<Fixtures>({
     await use(new URL(sw.url()).host);
   },
   gh: async ({ context }, use) => {
-    const state = newState(lego as Record<string, string>);
+    const state = newState({ ...(lego as Record<string, string>), ...KIT_STUBS }); // an up-to-date project
     const f = fakeFetch(state);
     await context.route(/https:\/\/(api\.)?github\.com\/.*/, async (route) => {
       const req = route.request();
@@ -929,9 +929,9 @@ test('Welcome: the "Do I need GitHub?" pills keep their shape when a row wraps (
 });
 
 test('Web Automation Document: an older project gets the files automatically, and Home downloads the PDF', async ({ panel, gh }) => {
-  // Arrange: a project made before the document existed (no kit files), with a package.json
+  // Arrange: a project made before the kit existed (no kit files), with a package.json
   const repo = gh.repos['tester/Lego_QA_Forge'];
-  const kit = ['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', 'scripts/qa-forge/aaa.ts', '.github/workflows/automation-doc.yml'];
+  const kit = Object.keys(KIT_STUBS);
   for (const f of [repo.files, repo.commits.at(-1)!.files]) {
     for (const k of kit) delete f[k];
     f['package.json'] = '{\n  "name": "lego",\n  "scripts": {\n    "test": "playwright test"\n  }\n}\n';
@@ -946,10 +946,11 @@ test('Web Automation Document: an older project gets the files automatically, an
   const card = panel.getByLabel('Web Automation Document');
 
   // Assert: the missing files were added in one commit, nothing else changed
-  await expect(card.getByRole('status')).toContainText('QA Forge added the Web Automation Document');
-  expect(repo.commits.at(-1)!.message).toMatch(/^Add the QA Forge Web Automation Document/);
+  await expect(card.getByRole('status')).toContainText('QA Forge added the project kit v3');
+  expect(repo.commits.at(-1)!.message).toMatch(/^Add the QA Forge project kit v3/);
   for (const k of kit) expect(repo.files[k], k).toBeTruthy();
-  expect(JSON.parse(repo.files['package.json']).scripts).toEqual({ aaa: 'tsx scripts/qa-forge/aaa.ts', 'doc:automation': 'tsx scripts/qa-forge/automation-doc.ts', test: 'playwright test' });
+  expect(JSON.parse(repo.files['.qa-forge/kit.json']).kit).toBe(3);
+  expect(Object.keys(JSON.parse(repo.files['package.json']).scripts).sort()).toEqual(['aaa', 'doc:automation', 'report:allure', 'report:allure:pdf', 'test']);
   await panel.screenshot({ path: 'test-results/shots/home-document.png', fullPage: true });
 
   // Act: not built yet → Rebuild now starts the workflow

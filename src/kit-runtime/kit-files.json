@@ -1,0 +1,22 @@
+{
+  "files": [
+    { "path": "docs/automation/RULES.md", "copy": "RULES.md" },
+    { "path": "scripts/qa-forge/automation-doc.ts", "copy": "automation-doc.ts.txt" },
+    { "path": "scripts/qa-forge/core.ts", "copy": "core.ts.txt" },
+    { "path": "scripts/qa-forge/aaa.ts", "copy": "aaa.ts.txt" },
+    { "path": "scripts/qa-forge/allure-report.ts", "copy": "allure-report.ts.txt" },
+    { "path": "allurerc.mjs", "copy": "allurerc.mjs.txt" },
+    { "path": ".github/workflows/automation-doc.yml", "copy": "automation-doc.yml" },
+    { "path": "src/components/BaseComponent.ts", "copy": "components-BaseComponent.ts.txt" },
+    { "path": "src/components/SearchBox.ts", "copy": "components-SearchBox.ts.txt" },
+    { "path": "src/components/SiteHeader.ts", "copy": "components-SiteHeader.ts.txt" },
+    { "path": "src/components/index.ts", "copy": "components-index.ts.txt" },
+    { "path": "src/api/ApiClient.ts", "copy": "api-ApiClient.ts.txt" },
+    { "path": "src/constants/index.ts", "copy": "constants-index.ts.txt" },
+    { "path": "src/data/factory.ts", "copy": "data-factory.ts.txt" },
+    { "path": "src/data/rows.ts", "copy": "data-rows.ts.txt" },
+    { "path": "src/utils/ui.ts", "copy": "utils-ui.ts.txt" },
+    { "path": "src/utils/errors.ts", "copy": "utils-errors.ts.txt" },
+    { "path": "src/utils/logger.ts", "copy": "utils-logger.ts.txt" }
+  ]
+}

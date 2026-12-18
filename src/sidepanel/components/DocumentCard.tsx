@@ -1,18 +1,19 @@
 import { FileDown, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { addKit, DOC_WORKFLOW_FILE, docPdfPath, fetchDocPdf, KIT_VERSION, missingKitFiles } from '../../core/kit';
+import { addKit, DOC_WORKFLOW_FILE, docPdfPath, fetchDocPdf, KIT_VERSION } from '../../core/kit';
 import { storage } from '../../shared/storage';
 import { useApp } from '../state';
 
 /**
- * Home card for the project's Web Automation Document: brings the kit files into projects made before they
- * existed (once per kit version, only missing files), and downloads the PDF GitHub keeps up to date.
+ * Home card for the project's Web Automation Document. Once per kit version it brings the project up to the QA
+ * Forge kit (Phase 5): only new files go straight in; upgrades and edits of the team's files become one pull
+ * request. It also downloads the PDF GitHub keeps up to date.
  */
 export function DocumentCard() {
   const app = useApp();
   const p = app.active!;
   const gh = app.gh!;
-  const [note, setNote] = useState<{ kind: 'ok' | 'bad' | 'info'; text: string } | null>(null);
+  const [note, setNote] = useState<{ kind: 'ok' | 'bad' | 'info'; text: string; url?: string } | null>(null);
   const [busy, setBusy] = useState<'' | 'kit' | 'pdf' | 'build'>('');
   const [built, setBuilt] = useState<boolean | null>(null);
 
@@ -21,10 +22,16 @@ export function DocumentCard() {
     try {
       const r = await addKit(gh, p);
       await storage.setKitVersion(p.id, KIT_VERSION);
-      if (r) setNote({ kind: 'ok', text: `QA Forge added the Web Automation Document to this project (${r.files.length} files, nothing of yours changed). GitHub builds the PDF in a few minutes.` });
-      setBuilt(false);
+      if (r?.kind === 'added') {
+        setNote({ kind: 'ok', text: `QA Forge added the project kit v${KIT_VERSION} (${r.files.length} new files, nothing of yours changed). GitHub builds the document PDF in a few minutes.` });
+        setBuilt(false);
+      } else if (r?.kind === 'pr') {
+        const n = (xs: unknown[], what: string): string => (xs.length ? `${xs.length} ${what}` : '');
+        const parts = [n(r.plan.missing, 'new'), n(r.plan.upgrades, 'upgraded'), n(r.plan.edits, 'small edits')].filter(Boolean).join(', ');
+        setNote({ kind: 'info', text: `QA Forge opened a pull request to bring this project up to kit v${KIT_VERSION} (${parts}${r.plan.changed.length ? `; ${r.plan.changed.length} files you changed are left as they are` : ''}). Merge it on GitHub when its checks pass.`, url: r.url });
+      }
     } catch (e) {
-      setNote({ kind: 'bad', text: `Could not add the Web Automation Document files: ${(e as Error).message}` });
+      setNote({ kind: 'bad', text: `Could not add the project kit: ${(e as Error).message}` });
     } finally {
       setBusy('');
     }
@@ -39,7 +46,7 @@ export function DocumentCard() {
       const paths = (await gh.getTree(p.owner, p.repo, head).catch(() => [])).filter((t) => t.type === 'blob').map((t) => t.path);
       if (!alive || !paths.length) return;
       setBuilt(!!docPdfPath(paths));
-      if (missingKitFiles(paths).length && (await storage.getKitVersion(p.id)) !== KIT_VERSION) await bringKit();
+      if ((await storage.getKitVersion(p.id)) !== KIT_VERSION) await bringKit();
     })();
     return () => {
       alive = false;
@@ -96,9 +103,9 @@ export function DocumentCard() {
           {busy === 'build' ? <span className="spin" /> : <RefreshCw size={14} aria-hidden />}Rebuild now
         </button>
         {built === false && !note && <span className="muted">Not built yet</span>}
-        {busy === 'kit' && <span className="muted"><span className="spin" /> Adding the document files…</span>}
+        {busy === 'kit' && <span className="muted"><span className="spin" /> Checking the project kit…</span>}
       </div>
-      {note && <div className={`alert ${note.kind}`} role="status" style={{ marginTop: 8 }}>{note.text}{note.kind === 'bad' && note.text.startsWith('Could not add') && <> <button className="linkbtn" onClick={() => void bringKit()}>Try again</button></>}</div>}
+      {note && <div className={`alert ${note.kind}`} role="status" style={{ marginTop: 8 }}>{note.text}{note.url && <> <a href={note.url} target="_blank" rel="noreferrer">Open the pull request</a></>}{note.kind === 'bad' && note.text.startsWith('Could not add') && <> <button className="linkbtn" onClick={() => void bringKit()}>Try again</button></>}</div>}
     </div>
   );
 }

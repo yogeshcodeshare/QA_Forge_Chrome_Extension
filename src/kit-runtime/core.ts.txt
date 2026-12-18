@@ -26,6 +26,8 @@ export interface TestCase {
   expected?: string;
   knownBug?: string;
   login?: boolean;
+  /** Test-design technique: positive, negative, boundary, equivalence, state, error. */
+  technique?: string;
   file: string;
 }
 
