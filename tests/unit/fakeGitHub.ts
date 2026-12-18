@@ -33,6 +33,8 @@ export interface FakeState {
 }
 
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64');
+/** The template has the project kit (src/core/kit.ts), so projects made from it have nothing to add. */
+export const KIT_STUBS = Object.fromEntries(['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', '.github/workflows/automation-doc.yml'].map((f) => [f, '// kit\n']));
 let n = 0;
 const sha = (): string => (++n).toString(16).padStart(40, 'a');
 
@@ -46,7 +48,7 @@ export function newState(files: Record<string, string>, opts: Partial<FakeState>
         full_name: 'yogeshcodeshare/QA_Forge_Std_Template',
         default_branch: 'main',
         private: false,
-        files: { 'qa-forge.project.json': '{"project":{"name":"My Project","baseUrl":"https://example.com"}}', 'examples/lego-ksa/README.md': '# ex', 'examples/lego-ksa/data.json': '{}', 'suites.json': '{"suites":{"smoke":{"grep":"@smoke"}}}' },
+        files: { 'qa-forge.project.json': '{"project":{"name":"My Project","baseUrl":"https://example.com"}}', 'examples/lego-ksa/README.md': '# ex', 'examples/lego-ksa/data.json': '{}', 'suites.json': '{"suites":{"smoke":{"grep":"@smoke"}}}', ...KIT_STUBS },
         commits: [],
       },
     },

@@ -68,6 +68,15 @@ export const storage = {
     await remove('local', 'ghToken');
   },
 
+  /** The kit version last brought into this project (see core/kit.ts), so it is checked once per version. */
+  async getKitVersion(projectId: string): Promise<number | undefined> {
+    return (await get<Record<string, number>>('local', 'kitVersions'))?.[projectId];
+  },
+  async setKitVersion(projectId: string, version: number): Promise<void> {
+    const all = (await get<Record<string, number>>('local', 'kitVersions')) ?? {};
+    await set('local', 'kitVersions', { ...all, [projectId]: version });
+  },
+
   async getSettings(): Promise<Settings> {
     return { ...DEFAULT_SETTINGS, ...((await get<Settings>('local', 'settings')) ?? {}) };
   },

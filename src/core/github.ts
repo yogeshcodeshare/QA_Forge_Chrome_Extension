@@ -189,6 +189,14 @@ export class GitHubClient {
     return b.encoding === 'base64' ? decodeBase64Utf8(b.content) : b.content;
   }
 
+  /** A file's raw bytes (PDFs, images). */
+  async getBlobBytes(owner: string, repo: string, sha: string): Promise<Uint8Array> {
+    const b = await this.request<{ content: string; encoding: string }>('GET', `/repos/${owner}/${repo}/git/blobs/${sha}`);
+    if (b.encoding !== 'base64') return new TextEncoder().encode(b.content);
+    const bin = atob(b.content.replace(/\n/g, ''));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  }
+
   /** Create a new repo from a template repo (POST /repos/{template}/generate). */
   generateFromTemplate(templateOwner: string, templateRepo: string, opts: { owner: string; name: string; description?: string; private: boolean }): Promise<GhRepo> {
     return this.request('POST', `/repos/${templateOwner}/${templateRepo}/generate`, {

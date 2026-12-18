@@ -927,3 +927,45 @@ test('Welcome: the "Do I need GitHub?" pills keep their shape when a row wraps (
   await expect(pills).toHaveCount(3);
   for (const box of await pills.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))) expect(box.height).toBeLessThan(22);
 });
+
+test('Web Automation Document: an older project gets the files automatically, and Home downloads the PDF', async ({ panel, gh }) => {
+  // Arrange: a project made before the document existed (no kit files), with a package.json
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const kit = ['docs/automation/RULES.md', 'scripts/qa-forge/automation-doc.ts', 'scripts/qa-forge/core.ts', '.github/workflows/automation-doc.yml'];
+  for (const f of [repo.files, repo.commits.at(-1)!.files]) {
+    for (const k of kit) delete f[k];
+    f['package.json'] = '{\n  "name": "lego",\n  "scripts": {\n    "test": "playwright test"\n  }\n}\n';
+  }
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+
+  // Act: open Home
+  await panel.getByRole('button', { name: /Home/ }).last().click();
+  const card = panel.getByLabel('Web Automation Document');
+
+  // Assert: the missing files were added in one commit, nothing else changed
+  await expect(card.getByRole('status')).toContainText('QA Forge added the Web Automation Document');
+  expect(repo.commits.at(-1)!.message).toMatch(/^Add the QA Forge Web Automation Document/);
+  for (const k of kit) expect(repo.files[k], k).toBeTruthy();
+  expect(JSON.parse(repo.files['package.json']).scripts).toEqual({ 'doc:automation': 'tsx scripts/qa-forge/automation-doc.ts', test: 'playwright test' });
+  await panel.screenshot({ path: 'test-results/shots/home-document.png', fullPage: true });
+
+  // Act: not built yet → Rebuild now starts the workflow
+  await card.getByRole('button', { name: 'Download PDF' }).click();
+  await expect(card.getByRole('status')).toContainText('not built yet');
+  await card.getByRole('button', { name: 'Rebuild now' }).click();
+  // Assert
+  await expect(card.getByRole('status')).toContainText('GitHub is rebuilding');
+  expect(gh.dispatches?.length).toBe(1);
+
+  // Arrange: GitHub has built it
+  const pdf = 'docs/automation/LEGO-KSA-Web-Automation-Document.pdf';
+  for (const f of [repo.files, repo.commits.at(-1)!.files]) f[pdf] = '%PDF-1.7 fixture';
+  // Act
+  const [download] = await Promise.all([panel.waitForEvent('download'), card.getByRole('button', { name: 'Download PDF' }).click()]);
+  // Assert
+  expect(download.suggestedFilename()).toBe('LEGO-KSA-Web-Automation-Document.pdf');
+  expect(fs.readFileSync(await download.path()).toString()).toBe('%PDF-1.7 fixture');
+});

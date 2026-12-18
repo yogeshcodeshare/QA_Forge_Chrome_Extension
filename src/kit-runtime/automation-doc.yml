@@ -1,0 +1,47 @@
+name: Web Automation Document
+
+# Rebuilds docs/automation/<Project>-Web-Automation-Document (.md + .pdf) from the repo after every change on the
+# default branch, and commits it, so the document never lags behind the code. Rules: docs/automation/RULES.md.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - 'docs/automation/*-Web-Automation-Document.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: automation-doc
+  cancel-in-progress: true
+
+jobs:
+  document:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # Chromium only prints the PDF (no tests run here).
+      - run: npx playwright install --with-deps chromium
+      - run: npm run doc:automation
+      - name: Commit the new version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/automation
+          if git diff --cached --quiet; then echo "Document unchanged."; exit 0; fi
+          git commit -m "docs: update the Web Automation Document [skip ci]"
+          git push
+      - name: Keep a copy with the run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-automation-document
+          path: docs/automation/*-Web-Automation-Document.*
+          if-no-files-found: ignore

@@ -285,8 +285,9 @@ test('recording keeps going across page loads and stops cleanly when the tab clo
 
 test('GitHub project: record → generated code preview → save to main', async ({ panel, site, context }) => {
   // Fake GitHub with a project repo for the demo site (made from the template).
-  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const { fakeFetch, newState, KIT_STUBS } = await import('../unit/fakeGitHub.ts');
   const state = newState({
+    ...KIT_STUBS,
     'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
     'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
     'test-data/data.json': '{"$comment":"x"}',
@@ -418,8 +419,9 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
 });
 
 test('AI feature flow: record a feature → AI understands, asks, suggests checks, proposes → approve → save with feature document', async ({ panel, site, context }) => {
-  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const { fakeFetch, newState, KIT_STUBS } = await import('../unit/fakeGitHub.ts');
   const state = newState({
+    ...KIT_STUBS,
     'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
     'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
   });
@@ -573,8 +575,9 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
       { do: 'visible', text: 'Up to 30% off', say: 'The discount is shown' },
     ]).plan });
   const tc = (id: string, title: string, specPath: string): string => JSON.stringify({ id, title, page: 'home', feature: 'banner', priority: 'p1', suites: ['regression'], automation: 'automated', spec: specPath, steps: ['x'], expected: 'y' });
-  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const { fakeFetch, newState, KIT_STUBS } = await import('../unit/fakeGitHub.ts');
   const state = newState({
+    ...KIT_STUBS,
     'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
     'suites.json': '{"suites":{"regression":{"grep":"@regression"}}}',
     'test-data/data.json': '{}',
@@ -649,8 +652,9 @@ test('In this Chrome (plan 1C): generated tests run in a "QA Forge" tab group; h
 });
 
 test('Recording that signs in (G7): the test leaves the sign-in out, starts signed in (@auth) and the e-mail is not saved', async ({ panel, site, context }) => {
-  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const { fakeFetch, newState, KIT_STUBS } = await import('../unit/fakeGitHub.ts');
   const state = newState({
+    ...KIT_STUBS,
     'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' } }),
     'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
     'test-data/data.json': '{"$comment":"x"}',
@@ -716,8 +720,9 @@ test('Recording that signs in (G7): the test leaves the sign-in out, starts sign
 
 test('Record on the QA site (Environments): addresses are saved as paths, so the test runs on any site', async ({ panel, context }) => {
   const QA = 'https://qa.demo.qa-forge.test';
-  const { fakeFetch, newState } = await import('../unit/fakeGitHub.ts');
+  const { fakeFetch, newState, KIT_STUBS } = await import('../unit/fakeGitHub.ts');
   const state = newState({
+    ...KIT_STUBS,
     'qa-forge.project.json': JSON.stringify({ project: { name: 'Demo Shop', baseUrl: DEMO, homePath: '/' }, environments: [{ name: 'qa', baseUrl: QA, production: false }] }),
     'suites.json': '{"suites":{"sanity":{"grep":"@sanity"}}}',
     'test-data/data.json': '{"$comment":"x"}',

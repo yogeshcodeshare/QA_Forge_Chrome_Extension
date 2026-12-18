@@ -4,6 +4,7 @@ import { stats } from '../../core/library';
 import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
 import { useDrafts } from '../hooks';
 import { SetupCard } from './Setup';
+import { DocumentCard } from '../components/DocumentCard';
 import { useApp } from '../state';
 import { db } from '../../shared/db';
 import { suiteDefaultsOf, type RunRecord } from '../../core/runs';
@@ -73,6 +74,8 @@ export function HomeScreen() {
       </div>
 
       <SetupCard />
+
+      {!p.local && app.gh && <DocumentCard />}
 
       {drafts.length > 0 && (
         <>
