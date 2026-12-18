@@ -28,8 +28,8 @@ function toTab(tabId: number, msg: SwToContent): Promise<unknown> {
   return chrome.tabs.sendMessage(tabId, msg).catch(() => undefined);
 }
 
-async function inject(tabId: number): Promise<void> {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['recorder.js'] });
+async function inject(tabId: number, immediately = false): Promise<void> {
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['recorder.js'], injectImmediately: immediately });
 }
 
 // captureVisibleTab is limited to ~2 calls/second: serialise and space captures.
@@ -263,16 +263,22 @@ export function watchNavigation(): void {
     if (now && now.tabId === d.tabId) await recordLanded(now, d.url, facts ? { kind: facts.kind, heading: facts.heading } : undefined);
   });
 
-  chrome.webNavigation.onCompleted.addListener(async (d) => {
+  // Come back as soon as the new page starts, not after its full load: a shop page can take seconds to load its
+  // images, and a click in that time was lost. DOMContentLoaded and the full load inject again as fallbacks (the
+  // recorder ignores a second injection into the same page); only the last one reports a failure.
+  const reinject = async (d: { frameId: number; tabId: number }, when: 'start' | 'parsed' | 'loaded'): Promise<void> => {
     if (d.frameId !== 0) return;
     const st = await getState();
     if (!st || d.tabId !== st.tabId) return;
     try {
-      await inject(d.tabId);
+      await inject(d.tabId, when === 'start');
     } catch (e) {
-      broadcast({ type: 'REC_ERROR', message: `Recording paused on this page: ${(e as Error).message}` });
+      if (when === 'loaded') broadcast({ type: 'REC_ERROR', message: `Recording paused on this page: ${(e as Error).message}` });
     }
-  });
+  };
+  chrome.webNavigation.onCommitted.addListener((d) => void reinject(d, 'start'));
+  chrome.webNavigation.onDOMContentLoaded.addListener((d) => void reinject(d, 'parsed'));
+  chrome.webNavigation.onCompleted.addListener((d) => void reinject(d, 'loaded'));
 
   // Address-bar navigations are real steps ("Open /cart"); link clicks are already recorded as clicks.
   chrome.webNavigation.onCommitted.addListener(async (d) => {

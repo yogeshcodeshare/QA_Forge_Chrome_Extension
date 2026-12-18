@@ -34,6 +34,9 @@ const PAGES: Record<string, string | (() => string)> = {
       <button type="submit">Sign in</button></form></main></body></html>`,
   '/account': `<!doctype html><html lang="en"><head><title>My Account</title></head><body style="font-family:sans-serif">
     <main><h1>My Account</h1><a href="/orders">My orders</a></main></body></html>`,
+  // A heavy page: usable at once, but its banner image takes 4 s (the load event comes late).
+  '/heavy': `<!doctype html><html lang="en"><head><title>Big sale</title></head><body style="font-family:sans-serif">
+    <main><h1>Big sale</h1><img src="/slow.png" alt="Sale banner" width="300" height="100"><button type="button">Add to bag</button></main></body></html>`,
   '/orders': `<!doctype html><html lang="en"><head><title>Orders</title></head><body style="font-family:sans-serif">
     <main><h1>My orders</h1><p>No orders yet.</p></main></body></html>`,
 };
@@ -74,8 +77,12 @@ const test = base.extend<Fx>({
       viewport: { width: 1100, height: 760 },
     });
     // The same demo shop also answers on a "QA" address (Environments: record on QA, run anywhere).
-    await ctx.route(/^https:\/\/(demo|qa\.demo)\.qa-forge\.test\//, (route) => {
+    await ctx.route(/^https:\/\/(demo|qa\.demo)\.qa-forge\.test\//, async (route) => {
       const p = new URL(route.request().url()).pathname;
+      if (p === '/slow.png') {
+        await new Promise((r) => setTimeout(r, 4000));
+        return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"/>' }).catch(() => undefined);
+      }
       const page = PAGES[p];
       return page ? route.fulfill({ contentType: 'text/html', body: typeof page === 'function' ? page() : page }) : route.fulfill({ status: 404, body: 'nf' });
     });
@@ -775,4 +782,26 @@ test('Record on the QA site (Environments): addresses are saved as paths, so the
   await expect(panel.getByRole('status')).toContainText('Saved as TC-HOME-BANNER-001');
   const files = state.repos['tester/demo-tests'].files;
   for (const f of ['tests/home/tc-home-banner-001.spec.ts', 'testcases/home/TC-HOME-BANNER-001.json', 'src/pages/locators/home.locators.ts']) expect(files[f]).not.toContain('qa.demo');
+});
+
+test('A click right after a page opens is recorded, even while its images still load', async ({ panel, site }) => {
+  // Arrange: a local project, recording on the demo tab
+  await panel.getByRole('button', { name: /Start without GitHub/ }).click();
+  await panel.getByLabel('Project name').fill('Demo Shop');
+  await panel.getByLabel('Website URL').fill(DEMO);
+  await panel.getByRole('button', { name: 'Create local project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
+  await pickOrType(panel, 'Page', 'home');
+  await pickOrType(panel, 'Feature', 'sale');
+  await panel.getByRole('button', { name: '● Start recording' }).click();
+  await expect(panel.getByTestId('step')).toHaveCount(1);
+
+  // Act: open a heavy page and click as soon as the button is there (the banner image is still loading)
+  await site.bringToFront();
+  await site.goto(`${DEMO}/heavy`, { waitUntil: 'domcontentloaded' });
+  await site.getByRole('button', { name: 'Add to bag' }).click();
+
+  // Assert: the click is a step (before the fix it was lost: the recorder only came back after the full load)
+  await expect(panel.getByTestId('step').filter({ hasText: 'Add to bag' })).toHaveCount(1);
 });

@@ -38,7 +38,10 @@ declare global {
     <div class="badge" part="badge">● REC</div>
     <div class="box"></div>
     <div class="menu" role="menu"></div>`;
-  document.documentElement.appendChild(host);
+  // Injected as soon as a new page starts (see sw/recording.ts): the page may not have its <html> element yet.
+  const mount = (): void => void (document.documentElement ?? document).appendChild(host);
+  if (document.documentElement) mount();
+  else document.addEventListener('readystatechange', mount, { once: true });
   const badge = root.querySelector('.badge') as HTMLElement;
   const box = root.querySelector('.box') as HTMLElement;
   const menu = root.querySelector('.menu') as HTMLElement;
@@ -371,5 +374,8 @@ declare global {
   }
 
   window.__qaForgeRecorder = { stop };
-  void send({ type: 'REC_READY', url: location.href, page: describePage() });
+  // The listeners above work at once; the page description waits until the page is parsed.
+  const ready = (): void => void send({ type: 'REC_READY', url: location.href, page: describePage() });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true, signal: off.signal });
+  else ready();
 })();
