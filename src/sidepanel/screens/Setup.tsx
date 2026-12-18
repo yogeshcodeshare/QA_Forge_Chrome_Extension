@@ -1,3 +1,4 @@
+import { folderProblem } from '../../core/setup';
 import { agentInstallCommand, currentOs, runnerInstaller, terminalName } from '../../shared/os';
 import { useEffect, useState } from 'react';
 import { Bot, Check, ChevronDown, CircleCheck, Circle, Cpu, FolderGit2, GitBranch, Globe, Server, ShieldCheck, Sparkles, Video, type LucideIcon } from 'lucide-react';
@@ -87,19 +88,19 @@ export function SetupScreen() {
             {repo && (
               <div className="box stack">
                 <b>New on this PC?</b>
-                <div className="muted">Choose where to put it; QA Forge runs <code>git clone {repo}</code> and <code>npm ci</code> and installs the video recorder (1–3 minutes). Git may ask you to sign in to GitHub once.</div>
+                <div className="muted">Choose any folder to put it in (an empty one is fine, e.g. Documents); QA Forge makes a <code>{repo.split('/')[1]}</code> folder inside it with <code>git clone {repo}</code>, runs <code>npm ci</code> and installs the video recorder (1–3 minutes). Git may ask you to sign in to GitHub once.</div>
                 <button className="btn primary" disabled={!!env.job} onClick={() => void env.setUp(repo)}>⬇ Choose a place and set it up</button>
               </div>
             )}
             <label className="f">
-              Or an existing copy
+              Or an existing copy (the folder you cloned: it has qa-forge.project.json)
               <div className="row" style={{ marginTop: 3 }}>
                 <input className="grow" style={{ marginTop: 0 }} value={env.path} onChange={(e) => { env.setPath(e.target.value); env.setCheck(null); }} placeholder="e.g. C:\work\your-project-tests" spellCheck={false} />
                 <button type="button" className="btn sm" disabled={!!env.job} onClick={() => void env.browse().then(() => setChanging(false))}>📁 Browse…</button>
               </div>
             </label>
             <button className="btn sm" disabled={!env.path.trim() || !!env.job} onClick={() => void env.doCheck(env.path)}>Check folder</button>
-            {env.check && !env.check.ok && <div className="alert bad">{env.check.reason}</div>}
+            {env.check && !env.check.ok && <div className="alert bad">{folderProblem(env.check.reason ?? '', repo)}</div>}
             <JobLog job={env.job} log={env.jobLog} err={env.jobErr} onStop={env.stopJob} />
             {changing && facts.folder.ok && <button className="btn sm" onClick={() => setChanging(false)}>Keep {facts.folder.path}</button>}
           </div>

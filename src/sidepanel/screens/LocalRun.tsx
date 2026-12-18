@@ -1,3 +1,4 @@
+import { folderProblem } from '../../core/setup';
 import { currentOs, runnerInstaller, terminalName } from '../../shared/os';
 import { useEffect, useState } from 'react';
 import { browsersParam, cleanBrowsers } from '../../core/browsers';
@@ -120,7 +121,7 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
           {check && (check.ok ? (
             <div className="alert ok">✓ {check.name || 'Project'} · branch {check.branch || '?'} @ {check.commit || '?'}{check.dirty ? ' · has local changes' : ''}</div>
           ) : (
-            <div className="alert bad">{check.reason}</div>
+            <div className="alert bad">{folderProblem(check.reason ?? '', repo)}</div>
           ))}
           {check?.ok && env.missing.length > 0 && (
             <div className="alert warn stack" aria-label="Browser tools">

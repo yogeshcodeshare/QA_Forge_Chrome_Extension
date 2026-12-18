@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capabilities, chosenAgent, missingRequired, setupSteps, type SetupFacts } from '../../src/core/setup';
+import { capabilities, chosenAgent, folderProblem, missingRequired, setupSteps, type SetupFacts } from '../../src/core/setup';
 import { explainRunnerError } from '../../src/sidepanel/components/localEnv';
 
 const fresh: SetupFacts = {
@@ -71,5 +71,25 @@ describe('Setup first (plan 1A)', () => {
     // The folder was moved: the runner is registered for the old copy's extension id.
     expect(explainRunnerError('Access to the specified native messaging host is forbidden.')).toMatchObject({ kind: 'other-copy' });
     expect(explainRunnerError('Native host has exited.').kind).toBe('broken');
+  });
+});
+
+// A local-only project (no GitHub) has no test code: no project folder or browser tools to set up.
+describe('local-only project', () => {
+  const local: SetupFacts = { ...fresh, github: { signedIn: false, project: false, localProject: true } };
+  it('asks for no project folder or browser tools, and the runner is optional', () => {
+    const steps = setupSteps(local);
+    expect(steps.map((s) => s.id)).not.toContain('folder');
+    expect(steps.map((s) => s.id)).not.toContain('tools');
+    expect(steps.find((s) => s.id === 'runner')?.required).toBe(false);
+    expect(missingRequired(steps).map((s) => s.id)).toEqual(['site']);
+    expect(missingRequired(setupSteps({ ...local, site: { project: true, allSites: true } }))).toEqual([]);
+    expect(capabilities(local).find((c) => c.label === 'Run on this PC and watch')?.needs).toMatch(/GitHub project/);
+  });
+  it('says which folder is wanted when a folder is not a project', () => {
+    const r = 'Not a QA Forge project folder (qa-forge.project.json missing). Clone the project repo and point to that folder.';
+    expect(folderProblem(r, 'tester/shop-tests')).toMatch(/not a copy of tester\/shop-tests.*not a blank one.*empty one is fine/);
+    expect(folderProblem(r, '')).toMatch(/local-only project has no test code/);
+    expect(folderProblem('Packages are not installed in this folder yet. In that folder run: npm ci', 'a/b')).toMatch(/npm ci/);
   });
 });
