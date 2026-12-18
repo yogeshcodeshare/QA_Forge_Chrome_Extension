@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasSiteAccess, originPattern, requestSiteAccess } from '../../shared/storage';
 import { environmentsOf } from '../../core/environments';
 import { StepRow } from '../components/StepList';
+import { TourPanel } from '../components/TourPanel';
+import { tourFeature } from '../../core/tour';
 import { db } from '../../shared/db';
 import { useDraft, useDrafts, useSpeech } from '../hooks';
 import { useApp } from '../state';
@@ -35,7 +37,8 @@ function PickOrType({ label, value, onChange, options, names = {}, otherLabel, p
 }) {
   const [custom, setCustom] = useState(() => !!value && !options.includes(value));
   const OTHER = '__other__';
-  if (!options.length || custom) {
+  // a value set from outside (e.g. the site tour's "tour-home") that is not in the list shows as typed text
+  if (!options.length || custom || (value && !options.includes(value))) {
     return (
       <label className="f grow">
         {label}
@@ -146,6 +149,8 @@ function StartRecording() {
           <button className="btn sm" onClick={async () => { await requestSiteAccess(base); await refreshTabs(); }}>Allow</button>
         </div>
       )}
+
+      <TourPanel onPick={(a) => { setMode('feature'); setPage(a.page); setFeature(tourFeature(a.id)); }} />
 
       <fieldset className="modepick" aria-label="What are you recording?">
         <legend>What are you recording?</legend>

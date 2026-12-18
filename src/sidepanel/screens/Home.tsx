@@ -5,6 +5,7 @@ import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
 import { useDrafts } from '../hooks';
 import { SetupCard } from './Setup';
 import { DocumentCard } from '../components/DocumentCard';
+import { TOUR_AREAS, tourProgress } from '../../core/tour';
 import { useApp } from '../state';
 import { db } from '../../shared/db';
 import { suiteDefaultsOf, type RunRecord } from '../../core/runs';
@@ -76,6 +77,18 @@ export function HomeScreen() {
       <SetupCard />
 
       {!p.local && app.gh && <DocumentCard />}
+      {d && (() => {
+        const n = tourProgress(drafts).size;
+        return n < TOUR_AREAS.length ? (
+          <div className="box row" aria-label="Site tour step">
+            <div className="grow">
+              <b>🧭 Site tour</b> <span className="muted">(optional, recommended) · {n} of {TOUR_AREAS.length} areas</span>
+              <div className="muted">Show QA Forge the website area by area: it builds page objects and proposes positive test cases.</div>
+            </div>
+            <button className="btn sm" onClick={() => app.go('record')}>{n ? 'Continue' : 'Start'}</button>
+          </div>
+        ) : null;
+      })()}
 
       {drafts.length > 0 && (
         <>

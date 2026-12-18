@@ -970,3 +970,61 @@ test('Web Automation Document: an older project gets the files automatically, an
   expect(download.suggestedFilename()).toBe('LEGO-KSA-Web-Automation-Document.pdf');
   expect(fs.readFileSync(await download.path()).toString()).toBe('%PDF-1.7 fixture');
 });
+
+test('Site tour (Phase 6): Home shows the step, an area fills the recorder, and the tour becomes one pull request', async ({ panel, gh }) => {
+  // Arrange: a project with two finished tour recordings (Home, Product page)
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.evaluate(async () => {
+    const loc = (name: string, role: string) => ({ kind: 'role', role, name, unique: true });
+    let n = 0;
+    const st = (type: string, extra: object) => ({ id: `s${++n}`, idx: n, type, url: 'https://lego.saudiblocks.com/en/', ts: n, ...extra });
+    const mk = (area: string, steps: object[], startUrl = 'https://lego.saudiblocks.com/en/') => ({ id: `tour-${area}`, projectId: 'tester/Lego_QA_Forge', page: area, feature: `tour-${area}`, title: area, status: 'review', mode: 'feature', startUrl, steps, createdAt: 1, updatedAt: Date.now() });
+    const drafts = [
+      mk('home', [st('fill', { locator: loc('Enter Keyword or Item', 'combobox'), value: 'lego' }), st('click', { locator: loc('Shop now', 'link') })]),
+      mk('product', [st('fill', { locator: loc('Enter Keyword or Item', 'combobox'), value: 'car' }), st('click', { locator: loc('Add to cart', 'button') })], 'https://lego.saudiblocks.com/en/p/123'),
+    ];
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open('qa-forge', 2);
+      r.onupgradeneeded = () => {
+        for (const [name, index] of [['drafts', 'projectId'], ['shots', 'draftId'], ['runs', 'projectId']]) {
+          if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath: 'id' }).createIndex(index, index);
+        }
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    await new Promise<void>((res, rej) => { const t = db.transaction('drafts', 'readwrite'); drafts.forEach((d) => t.objectStore('drafts').put(d)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+  });
+
+  // Act: Home → the tour step (open another screen first so Home loads the recordings again)
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
+  await panel.getByRole('button', { name: /Home/ }).last().click();
+  const step = panel.getByLabel('Site tour step');
+  // Assert
+  await expect(step).toContainText('2 of 9 areas');
+
+  // Act: continue, pick the Checkout area
+  await step.getByRole('button', { name: 'Continue' }).click();
+  const tour = panel.getByLabel('Site tour');
+  await expect(tour).toContainText('2 of 9 areas');
+  await tour.getByRole('button', { name: 'Record Checkout (stop before payment)' }).click();
+  // Assert: the recorder is set for a whole-feature recording of that area
+  await expect(panel.getByRole('radio', { name: /A whole feature/ })).toBeChecked();
+  await expect(panel.getByLabel('Feature', { exact: true })).toHaveValue('tour-checkout');
+  await expect(tour.getByRole('note')).toContainText('never place an order on the live site');
+
+  // Act: build the framework and save it
+  await tour.getByRole('button', { name: /Build the framework from the tour \(2 areas\)/ }).click();
+  await expect(panel.getByLabel('Tour files')).toContainText('src/pages/tour/TourHomePage.ts');
+  await panel.screenshot({ path: 'test-results/shots/site-tour.png', fullPage: true });
+  await panel.getByRole('button', { name: 'Save as pull request' }).click();
+  // Assert: one pull request with the page objects, the shared part and the site profile; main untouched
+  await expect(tour.getByRole('status')).toContainText('Saved as a pull request');
+  expect(gh.pulls).toHaveLength(1);
+  expect(gh.pulls![0].title).toBe('Site tour: Home, Product page');
+  expect(gh.pulls![0].body).toContain('src/components/TourShared.ts');
+  expect(gh.repos['tester/Lego_QA_Forge'].files['.qa-forge/tour.json']).toBeUndefined();
+});
