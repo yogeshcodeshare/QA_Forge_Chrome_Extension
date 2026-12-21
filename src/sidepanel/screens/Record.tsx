@@ -245,7 +245,7 @@ function Recording() {
   const [manual, setManual] = useState('');
   const [note, setNote] = useState('');
   const [stopping, setStopping] = useState(false);
-  const speech = useSpeech((t) => void send({ type: 'REC_NOTE', note: t }));
+  const speech = useSpeech((t, startedAt) => void send({ type: 'REC_NOTE', note: t, spokenAt: startedAt }));
   const elapsed = useElapsed(rec.startedAt);
 
   async function stop(): Promise<void> {

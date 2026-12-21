@@ -16,7 +16,7 @@ export type PanelToSw =
   | { type: 'REC_STOP' }
   | { type: 'REC_CHECK_MODE'; on: boolean }
   | { type: 'REC_MANUAL'; instruction: string }
-  | { type: 'REC_NOTE'; note: string }
+  | { type: 'REC_NOTE'; note: string; spokenAt?: number }
   | { type: 'REC_SHOT' }
   | { type: 'REC_STATUS' };
 

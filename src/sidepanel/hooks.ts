@@ -63,7 +63,7 @@ export function useDrafts(projectId: string | undefined): Draft[] {
  */
 type Rec = { start(): void; stop(): void; continuous: boolean; interimResults: boolean; lang: string; onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null };
 
-export function useSpeech(onFinal: (text: string) => void): { supported: boolean; listening: boolean; interim: string; error: string | null; toggle: () => void; stop: () => void } {
+export function useSpeech(onFinal: (text: string, startedAt: number) => void): { supported: boolean; listening: boolean; interim: string; error: string | null; toggle: () => void; stop: () => void } {
   const Ctor = (window as unknown as { webkitSpeechRecognition?: new () => Rec; SpeechRecognition?: new () => Rec }).webkitSpeechRecognition ??
     (window as unknown as { SpeechRecognition?: new () => Rec }).SpeechRecognition;
   const [listening, setListening] = useState(false);
@@ -90,13 +90,19 @@ export function useSpeech(onFinal: (text: string) => void): { supported: boolean
     r.continuous = true;
     r.interimResults = true;
     r.lang = navigator.language || 'en-US';
+    // when the current sentence started (its first words arrive while still being spoken)
+    let sentenceStart: number | null = null;
     r.onresult = (e) => {
       let live = '';
+      sentenceStart ??= Date.now() - 500; // the first words arrive about half a second after they are said
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
-        if (res.isFinal) cb.current(res[0].transcript);
-        else live += res[0].transcript;
+        if (res.isFinal) {
+          cb.current(res[0].transcript, sentenceStart ?? Date.now() - 500);
+          sentenceStart = null;
+        } else live += res[0].transcript;
       }
+      if (live) sentenceStart ??= Date.now() - 500;
       setInterim(live);
     };
     r.onerror = (e) => {

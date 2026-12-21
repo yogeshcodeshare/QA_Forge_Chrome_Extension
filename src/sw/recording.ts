@@ -203,11 +203,13 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
       const st = await getState();
       if (!st) return null;
       // Keep the full narration (transcript) and also attach it to the latest step.
-      await updateDraft(st.draftId, (d) => ({
-        ...d,
-        steps: renumber(attachNote(d.steps, msg.note)),
-        transcript: [...(d.transcript ?? []), { atMs: Date.now() - st.startedAt, text: msg.note.trim(), stepIdx: d.steps.at(-1)?.idx }],
-      }));
+      // Spoken notes say when the tester started speaking: the note goes on the step on screen at that moment.
+      const spokenAt = typeof msg.spokenAt === 'number' && msg.spokenAt >= st.startedAt && msg.spokenAt <= Date.now() ? msg.spokenAt : undefined;
+      await updateDraft(st.draftId, (d) => {
+        const steps = renumber(attachNote(d.steps, msg.note, Date.now(), spokenAt));
+        const on = spokenAt === undefined ? steps.at(-1) : [...steps].reverse().find((s) => s.ts <= spokenAt) ?? steps[0];
+        return { ...d, steps, transcript: [...(d.transcript ?? []), { atMs: (spokenAt ?? Date.now()) - st.startedAt, text: msg.note.trim(), stepIdx: on?.idx }] };
+      });
       return null;
     }
   }

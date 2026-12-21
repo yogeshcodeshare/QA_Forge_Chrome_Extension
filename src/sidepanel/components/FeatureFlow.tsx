@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RiskPicker } from './RiskPicker';
 import { pickAi } from '../../ai/choose';
 import { VoiceTextarea } from './VoiceTextarea';
-import { coverageByRule, emptyAiState, featureImages, setSiteContext, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
+import { coverageByRule, emptyAiState, featureImages, maxImages, setSiteContext, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
 import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { saveFeature } from '../../ai/saveFeature';
 import type { Draft } from '../../core/steps';
@@ -51,13 +51,14 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
     [save],
   );
 
+  /** The screenshots to send, spread across the pages of the flow (not just the first few steps). */
   async function shots(): Promise<string[]> {
-    const urls: string[] = [];
+    const list: { url?: string; dataUrl: string }[] = [];
     for (const s of draft.steps) if (s.screenshotId) {
       const u = (await db.getShot(s.screenshotId))?.dataUrl;
-      if (u) urls.push(u);
+      if (u) list.push({ url: s.url, dataUrl: u });
     }
-    return urls;
+    return featureImages(list, maxShots);
   }
 
   async function run(label: string, fn: () => Promise<void>): Promise<void> {
@@ -84,7 +85,8 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
   }
   const info = PROVIDERS[cfg.provider];
   const imgs = info.images && withImages;
-  const preview = sendPreview(draft, imgs ? Math.min(6, draft.steps.filter((s) => s.screenshotId).length) : 0);
+  const maxShots = maxImages(!!info.local);
+  const preview = sendPreview(draft, imgs ? Math.min(maxShots, draft.steps.filter((s) => s.screenshotId).length) : 0);
 
   return (
     <div className="stack" aria-label="AI feature flow">
@@ -102,12 +104,12 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
           <div>Press <b>Send to AI</b>. The AI reads your steps, what you said, and what QA Forge saw on each page (links, images, products), then tells you what it understood and asks you questions. Nothing is saved yet.</div>
           <div className="muted">Emails and phone numbers are masked; passwords are never recorded. Open "What will be sent" to see exactly what goes to {info.name}.</div>
           {info.images && (
-            <label className="chk"><input type="checkbox" checked={withImages} onChange={(e) => { setWithImages(e.target.checked); void storage.patchAi({ allowImages: e.target.checked }); }} /> Also send up to 6 screenshots (lets the AI see banners and images)</label>
+            <label className="chk"><input type="checkbox" checked={withImages} onChange={(e) => { setWithImages(e.target.checked); void storage.patchAi({ allowImages: e.target.checked }); }} /> Also send up to {maxShots} screenshots, spread across the pages you visited (lets the AI see banners and images)</label>
           )}
           <button className="linkbtn" onClick={() => setShowPreview(!showPreview)} aria-expanded={showPreview}>{showPreview ? '▾' : '▸'} What will be sent (~{preview.tokens.toLocaleString()} tokens)</button>
           {showPreview && <pre className="json" aria-label="What will be sent">{preview.text}</pre>}
           <button className="btn primary" disabled={!!busy} onClick={() => void run('Understanding the feature…', async () => {
-            const u = await understand(cfg, draft, imgs ? featureImages(await shots()) : []);
+            const u = await understand(cfg, draft, imgs ? await shots() : []);
             await setAi({ stage: 'understood', understanding: u, provider: info.name });
           })}>
             {busy ? <><span className="spin" /> {busy}</> : 'Send to AI →'}
@@ -167,7 +169,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
             </>
           )}
           <button className="btn primary" disabled={!!busy} onClick={() => void run('Writing test cases…', async () => {
-            const p = await propose(cfg, draft, ai, imgs ? featureImages(await shots()) : []);
+            const p = await propose(cfg, draft, ai, imgs ? await shots() : []);
             await setAi({ stage: 'proposed', proposal: p, decisions: {} });
           })}>{busy === 'Writing test cases…' ? <><span className="spin" /> {busy}</> : 'Write test cases'}</button>
         </div>

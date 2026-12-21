@@ -218,10 +218,19 @@ export function renumber(steps: Step[]): Step[] {
 }
 
 /** Attach a voice/typed note to the latest step (or add a note step when empty). */
-export function attachNote(steps: Step[], note: string, now = Date.now()): Step[] {
+/**
+ * Attach a spoken or typed note to a step. With `spokenAt` (when the tester STARTED saying it), the note goes on
+ * the step that was on screen at that moment, not the latest one: speech is only written out after a pause, by
+ * which time the tester may already have clicked on, so the note used to land one step late.
+ */
+export function attachNote(steps: Step[], note: string, now = Date.now(), spokenAt?: number): Step[] {
   const text = note.trim();
   if (!text) return steps;
-  const last = steps[steps.length - 1];
-  if (!last) return renumber([{ id: `n${now}`, idx: 1, type: 'note', url: '', note: text, ts: now }]);
-  return [...steps.slice(0, -1), { ...last, note: last.note ? `${last.note} ${text}` : text }];
+  if (!steps.length) return renumber([{ id: `n${now}`, idx: 1, type: 'note', url: '', note: text, ts: now }]);
+  let at = steps.length - 1;
+  if (spokenAt !== undefined) {
+    while (at > 0 && steps[at].ts > spokenAt) at--;
+  }
+  const target = steps[at];
+  return steps.map((s, i) => (i === at ? { ...target, note: target.note ? `${target.note} ${text}` : text } : s));
 }
