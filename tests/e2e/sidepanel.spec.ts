@@ -87,17 +87,19 @@ test('connect → add LEGO project → home stats → library → case detail', 
   await expect(works).toContainText('✓ Save test cases and code to GitHub');
   await expect(works).toContainText('○ Record a test or a feature · needs website access (step 6)');
   await panel.screenshot({ path: 'test-results/shots/setup.png', fullPage: true });
-  // Your sites: production is there; add QA with one click on "+ QA".
+  // Your sites: a table with the main website; add QA (the name comes from the address).
   const sites = panel.getByTestId('setup-sites');
   await expect(sites).toContainText('add QA / dev if you have them');
   await sites.getByRole('button', { name: /Your sites/ }).click();
-  await sites.getByRole('button', { name: '+ QA' }).click();
-  await expect(sites.getByLabel('Environment name')).toHaveValue('qa');
+  await sites.getByRole('button', { name: 'Add environment' }).click();
   // The address is checked before saving: a fake QA site answers here.
   await panel.context().route('https://qa.lego.example/**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html><title>LEGO QA</title></html>' }));
-  await sites.getByLabel('Environment address').fill('https://qa.lego.example');
-  await sites.getByRole('button', { name: 'Check and save to GitHub' }).click();
+  await sites.getByLabel('Site address').fill('https://qa.lego.example');
+  await expect(sites.getByLabel('Site name')).toHaveValue('qa');
+  await sites.getByRole('button', { name: 'Save to GitHub' }).click();
   await expect(sites.getByRole('status')).toContainText('Saved "qa"');
+  await expect(sites.getByRole('row', { name: 'Site qa' })).toContainText('qa.lego.example');
+  await expect(sites.getByLabel('https://qa.lego.example answers')).toBeVisible(); // green ✓ beside the address
   await expect(sites.locator('.setuphead')).toContainText(/· qa$|· qa\b/);
   await expect(sites.locator('.setupnum')).toHaveText('✓');
   await panel.getByTestId('setup-agent').getByRole('button', { name: /AI coding agent/ }).click();
@@ -441,15 +443,16 @@ test('Environments (G9): add staging in Settings, then choose it when running; p
   await panel.getByRole('button', { name: /Settings/ }).last().click();
   const box = panel.getByLabel('Environments', { exact: true });
   await expect(box).toContainText('🛡 production');
-  await box.getByLabel('Environment name').fill('staging');
-  // Not reachable (no such site in the test): the check says so, and a second press saves it anyway.
+  await box.getByRole('button', { name: 'Add environment' }).click();
+  // Not reachable (no such site in the test): the check says so, and "Save anyway" keeps it.
   await panel.context().route('https://uat.saudiblocks.com/**', (r) => r.abort('namenotresolved'));
-  await box.getByLabel('Environment address').fill('https://uat.saudiblocks.com');
-  await box.getByRole('button', { name: 'Check and save to GitHub' }).click();
+  await box.getByLabel('Site address').fill('https://uat.saudiblocks.com');
+  await box.getByLabel('Site name').fill('staging');
+  await box.getByRole('button', { name: 'Save to GitHub' }).click();
   await expect(box.getByLabel('Address check')).toContainText('Could not open uat.saudiblocks.com');
-  await box.getByRole('button', { name: 'Check and save to GitHub' }).click();
+  await box.getByRole('button', { name: 'Save anyway' }).click();
   await expect(box.getByRole('status')).toContainText('Saved "staging"');
-  await expect(box).toContainText('https://uat.saudiblocks.com');
+  await expect(box.getByRole('row', { name: 'Site staging' })).toContainText('uat.saudiblocks.com');
   const saved = JSON.parse(gh.repos['tester/Lego_QA_Forge'].files['qa-forge.project.json']);
   expect(saved.environments).toEqual([file.environments[0], { name: 'staging', baseUrl: 'https://uat.saudiblocks.com', production: false }]);
   await panel.screenshot({ path: 'test-results/shots/environments.png', fullPage: true });
@@ -1054,4 +1057,68 @@ test('Site tour (Phase 6): Home shows the step, an area fills the recorder, and 
   expect(gh.pulls![0].title).toBe('Site tour: Home, Product page');
   expect(gh.pulls![0].body).toContain('src/components/TourShared.ts');
   expect(gh.repos['tester/Lego_QA_Forge'].files['.qa-forge/tour.json']).toBeUndefined();
+});
+
+test('Sites table: edit the main address, any names (dev1, dev2), and every row shows what was saved', async ({ panel, gh }) => {
+  // Arrange: a project created with the QA address as its main website (the tester's mistake), plus "dev"
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const m = JSON.parse(repo.files['qa-forge.project.json']);
+  m.project.baseUrl = 'https://elegoqa.me-retail.com/saudi-en';
+  m.environments = [{ name: 'dev', baseUrl: 'https://elegodv.me-retail.com/saudi-en', production: false }];
+  repo.files['qa-forge.project.json'] = JSON.stringify(m, null, 2);
+  repo.commits.at(-1)!.files['qa-forge.project.json'] = repo.files['qa-forge.project.json'];
+  for (const host of ['www.lego.com', 'elegodv2.me-retail.com']) await panel.context().route(`https://${host}/**`, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<html><title>LEGO</title></html>' }));
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+
+  // Act 1: from Home, open the sites and move the main website to the live address
+  await panel.getByRole('button', { name: 'Edit the website addresses' }).click();
+  const box = panel.getByLabel('Environments', { exact: true });
+  await box.getByRole('button', { name: 'Edit production' }).click();
+  await expect(box.getByLabel('Site address')).toHaveValue('https://elegoqa.me-retail.com/saudi-en'); // the saved value is shown
+  await box.getByLabel('Site address').fill('https://www.lego.com/saudi-en');
+  await box.getByRole('button', { name: 'Save to GitHub' }).click();
+  await expect(box.getByRole('status')).toContainText('The old main address is kept as "qa"');
+
+  // Act 2: rename dev → dev1 and add dev2
+  await box.getByRole('button', { name: 'Edit dev' }).click();
+  await expect(box.getByLabel('Site address')).toHaveValue('https://elegodv.me-retail.com/saudi-en');
+  await box.getByLabel('Site name').fill('dev1');
+  await box.getByRole('button', { name: 'Save anyway' }).or(box.getByRole('button', { name: 'Save to GitHub' })).first().click();
+  await box.getByRole('button', { name: 'Save anyway' }).click({ timeout: 5000 }).catch(() => undefined); // the fake dev site is offline
+  await expect(box.getByRole('row', { name: 'Site dev1' })).toBeVisible();
+  await box.getByRole('button', { name: 'Add environment' }).click();
+  await box.getByLabel('Site address').fill('https://elegodv2.me-retail.com/saudi-en');
+  await box.getByLabel('Site name').fill('dev2');
+  await box.getByRole('button', { name: 'Save to GitHub' }).click();
+  await expect(box.getByRole('status')).toContainText('Saved "dev2"');
+
+  // Assert: the table and the file say the same, and the project opens on the new main address
+  await expect(box.getByRole('row')).toHaveCount(5); // header + production + dev1 + qa + dev2
+  const saved = JSON.parse(gh.repos['tester/Lego_QA_Forge'].files['qa-forge.project.json']);
+  expect(saved.project.baseUrl).toBe('https://www.lego.com/saudi-en');
+  expect(saved.environments.map((e: { name: string }) => e.name).sort()).toEqual(['dev1', 'dev2', 'qa']);
+  await expect(box.getByRole('row', { name: 'Site production' })).toContainText('www.lego.com/saudi-en');
+  await panel.getByRole('button', { name: 'Home', exact: true }).click();
+  await expect(panel.locator('.hero')).toContainText('https://www.lego.com/saudi-en');
+  await panel.getByRole('button', { name: 'Edit the website addresses' }).click();
+  await panel.screenshot({ path: 'test-results/shots/sites-table.png' });
+});
+
+test('One scrollbar: only the content scrolls, the page and the bottom tabs never move', async ({ panel, gh }) => {
+  // Arrange: a long screen (Setup) in a short and a tall panel
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await panel.getByRole('heading', { name: 'Set up QA Forge' }).waitFor();
+  for (const height of [800, 500]) {
+    // Act
+    await panel.setViewportSize({ width: 400, height });
+    const sizes = await panel.evaluate(() => ({ page: document.scrollingElement!.scrollHeight, window: innerHeight, nav: Math.round(document.querySelector('nav.nav')!.getBoundingClientRect().bottom) }));
+    // Assert: the page is exactly the panel (hidden labels used to make it 1400 px tall: a second scrollbar)
+    expect(sizes.page).toBe(sizes.window);
+    expect(sizes.nav).toBe(sizes.window);
+  }
 });

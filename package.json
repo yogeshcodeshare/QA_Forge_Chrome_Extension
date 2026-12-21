@@ -1,6 +1,6 @@
 {
   "name": "qa-forge-extension",
-  "version": "0.15.3",
+  "version": "0.15.4",
   "private": true,
   "description": "QA Forge Chrome side-panel extension: record, document and run website tests as Playwright suites in GitHub.",
   "license": "UNLICENSED",

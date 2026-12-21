@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { environmentFor, environmentsOf, suiteBlocked, updateManifest, withEnvironment, withoutEnvironment } from '../../src/core/environments';
+import { environmentFor, environmentsOf, guessEnvironmentName, suiteBlocked, updateManifest, withEditedEnvironment, withEnvironment, withMainAddress, withoutEnvironment } from '../../src/core/environments';
 import { GitHubClient } from '../../src/core/github';
 import { planRun } from '../../src/core/runs';
 import { fakeFetch, newState } from './fakeGitHub';
+import type { ProjectManifest } from '../../src/core/types';
 
 const manifest = (environments?: unknown[]) => ({ project: { name: 'LEGO KSA', baseUrl: 'https://lego.saudiblocks.com' }, ...(environments ? { environments } : {}) }) as never;
 
@@ -92,3 +93,55 @@ describe('G7: tests that start signed in', () => {
     expect(await no.listSecretNames('o', 'r')).toBeNull();
   });
 });
+
+describe('editing sites (main address, any name, rename)', () => {
+  const qaFirst = (): ProjectManifest => ({ project: { name: 'Shop', baseUrl: 'https://elegoqa.me-retail.com/saudi-en' }, environments: [{ name: 'dev', baseUrl: 'https://elegodv.me-retail.com/saudi-en', production: false }] }) as ProjectManifest;
+
+  it('changing the main address to the live site keeps the old (QA) address as a "qa" environment', () => {
+    // Arrange: the project was created with the QA address by mistake
+    const m = qaFirst();
+    // Act
+    const next = withMainAddress(m, 'https://www.lego.com/saudi-en/');
+    const envs = environmentsOf(next, '');
+    // Assert
+    expect(next.project.baseUrl).toBe('https://www.lego.com/saudi-en');
+    expect(envs.map((e) => [e.name, e.baseUrl, e.production])).toEqual([
+      ['production', 'https://www.lego.com/saudi-en', true],
+      ['dev', 'https://elegodv.me-retail.com/saudi-en', false],
+      ['qa', 'https://elegoqa.me-retail.com/saudi-en', false],
+    ]);
+  });
+
+  it('any name works (dev1, dev2), and a renamed row replaces the old one', () => {
+    // Arrange
+    let m = qaFirst();
+    // Act
+    m = withEnvironment(m, { name: 'dev2', baseUrl: 'https://elegodv2.me-retail.com/saudi-en', production: false });
+    m = withEditedEnvironment(m, 'dev', { name: 'dev1', baseUrl: 'https://elegodv.me-retail.com/saudi-en', production: false }, false);
+    // Assert
+    expect((m.environments ?? []).map((e) => e.name).sort()).toEqual(['dev1', 'dev2']);
+  });
+
+  it('the main row can be renamed or moved, and always keeps the safety rules', () => {
+    // Arrange
+    const m = qaFirst();
+    // Act: name the main row "qa" (the tester treats QA as the base for now), then move it to another address
+    const named = withEditedEnvironment(m, 'production', { name: 'qa', baseUrl: m.project.baseUrl, production: false }, true);
+    const moved = withEditedEnvironment(m, 'production', { name: 'production', baseUrl: 'https://www.lego.com/saudi-en', production: true }, true);
+    // Assert
+    expect(environmentsOf(named, '')[0]).toMatchObject({ name: 'qa', production: true }); // the main site is never unguarded
+    expect(moved.project.baseUrl).toBe('https://www.lego.com/saudi-en');
+    expect(environmentsOf(moved, '').map((e) => e.name)).toEqual(['production', 'dev', 'qa']);
+  });
+
+  it('guesses a name from the host words, and refuses an address without https://', () => {
+    // Arrange
+    const urls = ['https://elegoqa.me-retail.com', 'https://uat-shop.example.com', 'https://staging.example.com', 'https://www.example.com'];
+    // Act
+    const names = urls.map(guessEnvironmentName);
+    // Assert
+    expect(names).toEqual(['qa', 'uat', 'staging', '']);
+    expect(() => withMainAddress(qaFirst(), 'elegoqa.me-retail.com')).toThrow(/https:\/\//);
+  });
+});
+

@@ -30,6 +30,8 @@ interface AppState {
   error: string | null;
   selectProject: (id: string) => Promise<void>;
   addProject: (p: Project) => Promise<void>;
+  /** Save a changed project (e.g. a new main website address) without switching screens. */
+  updateProject: (p: Project) => Promise<void>;
   removeProject: (id: string) => Promise<void>;
   refresh: () => Promise<void>;
   rec: RecState | null;
@@ -199,6 +201,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [gh, load],
   );
 
+  const updateProject = useCallback(async (p: Project) => {
+    await storage.saveProject(p);
+    setProjects(await storage.getProjects());
+  }, []);
+
   const removeProject = useCallback(
     async (id: string) => {
       await storage.removeProject(id);
@@ -245,6 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     error,
     selectProject,
     addProject,
+    updateProject,
     removeProject,
     refresh,
     rec,

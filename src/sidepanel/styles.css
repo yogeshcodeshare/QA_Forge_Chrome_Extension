@@ -18,6 +18,8 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* Only .body scrolls: the page itself never does (a second scrollbar moved the bottom tabs up). */
+html, body { overflow: hidden; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; background: var(--bg); color: var(--ink); }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
@@ -27,7 +29,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .logo { width: 22px; height: 22px; border-radius: 6px; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 800; flex: none; }
 .head .title { font-weight: 700; }
 .head .proj { margin-left: auto; max-width: 55%; }
-.body { flex: 1; overflow: auto; padding: 12px; }
+.body { flex: 1; min-height: 0; overflow: auto; padding: 12px; position: relative; /* hidden labels (.sr) stay inside it */ }
 .nav { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); }
 .nav button { border: 0; background: var(--bg); padding: 7px 2px; font-size: 11px; color: var(--muted); cursor: pointer; }
 .nav button i { display: block; font-style: normal; font-size: 16px; }
@@ -330,3 +332,22 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--brand); }
 .quick .btn { flex-direction: column; gap: 4px; padding: 12px 6px; border-radius: 14px; font-size: 12.5px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .toolbar .count { flex: 1 0 100%; }
+
+/* Sites table (Settings → Environments, Setup → Your sites): name | address | check · edit */
+table.sites { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 12.5px; table-layout: fixed; }
+table.sites th { text-align: left; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 7px 8px; background: var(--soft); border-bottom: 1px solid var(--line); }
+table.sites th:first-child { width: 28%; }
+table.sites th:last-child { width: 104px; }
+table.sites td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.sites tr:last-child td { border-bottom: 0; }
+table.sites td b { overflow-wrap: anywhere; }
+.siteurl { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.siteacts { text-align: right; white-space: nowrap; }
+.siteacts .btn { margin-left: 3px; }
+.btn.icon { padding: 4px 6px; line-height: 0; }
+.sitestatus { display: inline-flex; width: 16px; flex: none; }
+.okmark { color: var(--ok); }
+.badmark { color: var(--bad); }
+tr.siteedit td { background: var(--soft); }
+.sitegrid { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.sitegrid .row input { flex: 1; min-width: 0; margin-top: 0; }

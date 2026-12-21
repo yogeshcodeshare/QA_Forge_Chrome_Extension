@@ -62,17 +62,62 @@ export function suiteBlocked(env: Environment | undefined, suite: string): strin
   return `"${suite}" is not allowed on ${env.name}. Allowed there: ${env.suites.join(', ')} (qa-forge.project.json → environments).`;
 }
 
-/** Add or replace an environment; returns the new manifest (validated). */
-export function withEnvironment(manifest: ProjectManifest, env: Environment): ProjectManifest {
-  if (!NAME.test(env.name)) throw new Error('Name: letters, numbers, spaces, - or _ (up to 31).');
+/** The address as saved: origin + path, no trailing slash. Throws a readable error for anything else. */
+export function cleanAddress(url: string): string {
   let u: URL;
   try {
-    u = new URL(env.baseUrl);
+    u = new URL(url.trim());
   } catch {
     throw new Error('Enter the full website address, starting with https://');
   }
   if (!/^https?:$/.test(u.protocol)) throw new Error('Enter the full website address, starting with https://');
-  const clean: Environment = { name: env.name.trim(), baseUrl: `${u.origin}${u.pathname.replace(/\/+$/, '')}`, production: env.production, ...(env.suites?.length ? { suites: env.suites } : {}), ...(env.note ? { note: env.note } : {}) };
+  return `${u.origin}${u.pathname.replace(/\/+$/, '')}`;
+}
+
+/** A name for an address from the words in its host ("elegoqa.shop.com" → "qa"); '' when nothing fits. */
+export function guessEnvironmentName(url: string): string {
+  const h = host(url);
+  const words: [RegExp, string][] = [[/uat/, 'uat'], [/pre-?prod/, 'preprod'], [/stag|stg/, 'staging'], [/qa/, 'qa'], [/dev|dv\b/, 'dev'], [/test/, 'test'], [/sandbox/, 'sandbox']];
+  const sub = h.split('.').slice(0, -2).join('.') || h;
+  return words.find(([re]) => re.test(sub))?.[1] ?? '';
+}
+
+/**
+ * Change the project's main website (what runs start on; always keeps the safety rules). The old main address
+ * stays as an environment (`keepOldAs`, or a name guessed from its host), so recordings made there still work.
+ */
+export function withMainAddress(manifest: ProjectManifest, url: string, keepOldAs?: string): ProjectManifest {
+  const next = cleanAddress(url);
+  const old = manifest.project.baseUrl;
+  let out: ProjectManifest = { ...manifest, project: { ...manifest.project, baseUrl: next } };
+  // an entry that named the old main row ("qa" on the QA host) keeps its name; the new main has its own row
+  const envs = (out.environments ?? []).filter((e) => host(e.baseUrl) !== host(next) || e.name === 'production');
+  out = { ...out, environments: envs };
+  if (old && host(old) !== host(next) && !envs.some((e) => host(e.baseUrl) === host(old))) {
+    const name = (keepOldAs || guessEnvironmentName(old) || 'previous').trim();
+    out = withEnvironment(out, { name, baseUrl: old, production: environmentOf(old) === 'production' && !guessEnvironmentName(old) });
+  }
+  return out;
+}
+
+/**
+ * Edit one row: a new name, address, production flag or suites. `oldName` = the row's name before the edit (a
+ * renamed row replaces it). The main website's row changes the project's main address.
+ */
+export function withEditedEnvironment(manifest: ProjectManifest, oldName: string, env: Environment, isMain: boolean): ProjectManifest {
+  let m = manifest;
+  if (isMain && host(env.baseUrl) !== host(m.project.baseUrl)) m = withMainAddress(m, env.baseUrl);
+  else if (isMain) m = { ...m, project: { ...m.project, baseUrl: cleanAddress(env.baseUrl) } };
+  m = { ...m, environments: (m.environments ?? []).filter((e) => e.name.toLowerCase() !== oldName.toLowerCase()) };
+  // the main row is saved only when it has its own name or suites (otherwise it is simply "production")
+  if (isMain && env.name.toLowerCase() === 'production' && !env.suites?.length) return m;
+  return withEnvironment(m, { ...env, production: isMain ? true : env.production });
+}
+
+/** Add or replace an environment; returns the new manifest (validated). */
+export function withEnvironment(manifest: ProjectManifest, env: Environment): ProjectManifest {
+  if (!NAME.test(env.name)) throw new Error('Name: letters, numbers, spaces, - or _ (up to 31).');
+  const clean: Environment = { name: env.name.trim(), baseUrl: cleanAddress(env.baseUrl), production: env.production, ...(env.suites?.length ? { suites: env.suites } : {}), ...(env.note ? { note: env.note } : {}) };
   const rest = (manifest.environments ?? []).filter((e) => e.name.toLowerCase() !== clean.name.toLowerCase());
   return { ...manifest, environments: [...rest, clean] };
 }

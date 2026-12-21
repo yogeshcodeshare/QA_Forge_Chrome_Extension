@@ -1,4 +1,4 @@
-import { CircleDot, LibraryBig, Play, RefreshCw } from 'lucide-react';
+import { CircleDot, LibraryBig, Pencil, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { stats } from '../../core/library';
 import { hasSiteAccess, requestSiteAccess } from '../../shared/storage';
@@ -50,6 +50,15 @@ export function HomeScreen() {
           <h2 style={{ margin: 0 }}>{p.name}</h2>
           <div className="muted">
             {p.local ? <span className="pill">local only</span> : <a href={`https://github.com/${p.id}`} target="_blank" rel="noreferrer">{p.id}</a>} · {p.baseUrl}
+            {!p.local && app.data?.manifest && (
+              <button className="linkbtn" style={{ marginLeft: 6 }} aria-label="Edit the website addresses" title="Edit the main address and the other sites (qa, dev...)"
+                onClick={() => {
+                  app.go('settings');
+                  setTimeout(() => document.querySelector('[aria-label="Environments"]')?.scrollIntoView({ block: 'start' }), 60);
+                }}>
+                <Pencil size={12} style={{ verticalAlign: -1 }} /> sites{(app.data.manifest.environments?.length ?? 0) > 0 ? ` (${(app.data.manifest.environments?.length ?? 0) + 1})` : ''}
+              </button>
+            )}
           </div>
         </div>
         {!p.local && (
