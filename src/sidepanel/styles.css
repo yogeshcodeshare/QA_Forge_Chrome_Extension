@@ -351,3 +351,10 @@ table.sites td b { overflow-wrap: anywhere; }
 tr.siteedit td { background: var(--soft); }
 .sitegrid { display: grid; grid-template-columns: 1fr; gap: 8px; }
 .sitegrid .row input { flex: 1; min-width: 0; margin-top: 0; }
+
+/* Text box with a mic button (answers to the AI's questions) */
+.voicebox { position: relative; }
+.voicebox textarea { padding-right: 38px; }
+.voicebox .voicebtn { position: absolute; top: 7px; right: 6px; }
+.voicebox .muted, .voicebox .alert { margin-top: 4px; }
+

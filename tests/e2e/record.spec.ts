@@ -503,7 +503,22 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await expect(sent).toContainText('PAGE FACTS');
   await panel.getByRole('button', { name: 'Send to AI' }).click();
   await expect(panel.getByText('The hero banner button opens the offers page.')).toBeVisible();
-  await panel.getByLabel('Answer Q1').fill('Desktop only for now');
+  await panel.getByLabel('Answer Q1', { exact: true }).fill('Desktop only for now');
+  // Speak into the answer: a stand-in for Chrome's speech recognition says "and tablet later"
+  await panel.evaluate(() => {
+    class FakeRec {
+      continuous = false; interimResults = false; lang = '';
+      onresult: ((e: unknown) => void) | null = null; onerror = null; onend: (() => void) | null = null;
+      start() { (window as unknown as { __rec: FakeRec }).__rec = this; }
+      stop() { this.onend?.(); }
+    }
+    (window as unknown as { webkitSpeechRecognition: unknown }).webkitSpeechRecognition = FakeRec;
+  });
+  await panel.getByRole('button', { name: 'Speak into Answer Q1' }).click();
+  await expect(panel.getByRole('status').filter({ hasText: 'Listening' })).toBeVisible();
+  await panel.evaluate(() => (window as unknown as { __rec: { onresult: (e: unknown) => void } }).__rec.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'and tablet later' } }] }));
+  await expect(panel.getByLabel('Answer Q1', { exact: true })).toHaveValue('Desktop only for now and tablet later');
+  await panel.getByRole('button', { name: 'Stop speaking into Answer Q1' }).click();
   await panel.getByRole('button', { name: 'Suggest extra checks' }).click();
   await panel.getByLabel(/Banner image loads/).check();
   await expect(panel.getByText('Sources')).toBeVisible();

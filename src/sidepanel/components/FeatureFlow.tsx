@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RiskPicker } from './RiskPicker';
 import { pickAi } from '../../ai/choose';
+import { VoiceTextarea } from './VoiceTextarea';
 import { coverageByRule, emptyAiState, featureImages, setSiteContext, propose, proposeMore, research, sendPreview, understand, type AiState, type ProposedCase } from '../../ai/feature';
 import { aiReady, PROVIDERS, type AiConfig } from '../../ai/providers';
 import { saveFeature } from '../../ai/saveFeature';
@@ -128,11 +129,11 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
             <>
               <h3>Questions for you</h3>
               {ai.understanding.questions.map((q) => (
-                <label key={q.id} className="f">
+                <div key={q.id} className="f">
                   <span><b>{q.id}</b> {q.text}</span>
                   {q.why && <span className="muted"> ({q.why})</span>}
-                  <textarea rows={2} aria-label={`Answer ${q.id}`} value={ai.answers[q.id] ?? ''} onChange={(e) => { const v = e.target.value; void setAi((p) => ({ answers: { ...p.answers, [q.id]: v } })); }} />
-                </label>
+                  <VoiceTextarea label={`Answer ${q.id}`} value={ai.answers[q.id] ?? ''} onChange={(v) => void setAi((p) => ({ answers: { ...p.answers, [q.id]: v } }))} />
+                </div>
               ))}
             </>
           )}

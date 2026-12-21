@@ -63,7 +63,7 @@ export function useDrafts(projectId: string | undefined): Draft[] {
  */
 type Rec = { start(): void; stop(): void; continuous: boolean; interimResults: boolean; lang: string; onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null };
 
-export function useSpeech(onFinal: (text: string) => void): { supported: boolean; listening: boolean; interim: string; error: string | null; toggle: () => void } {
+export function useSpeech(onFinal: (text: string) => void): { supported: boolean; listening: boolean; interim: string; error: string | null; toggle: () => void; stop: () => void } {
   const Ctor = (window as unknown as { webkitSpeechRecognition?: new () => Rec; SpeechRecognition?: new () => Rec }).webkitSpeechRecognition ??
     (window as unknown as { SpeechRecognition?: new () => Rec }).SpeechRecognition;
   const [listening, setListening] = useState(false);
@@ -82,9 +82,11 @@ export function useSpeech(onFinal: (text: string) => void): { supported: boolean
   }, []);
 
   const start = useCallback(() => {
-    if (!Ctor) return;
+    // looked up when the mic is pressed (not only when the screen first drew)
+    const Rec = (window as unknown as { webkitSpeechRecognition?: new () => Rec }).webkitSpeechRecognition ?? (window as unknown as { SpeechRecognition?: new () => Rec }).SpeechRecognition;
+    if (!Rec) return;
     setError(null);
-    const r = new Ctor();
+    const r = new Rec();
     r.continuous = true;
     r.interimResults = true;
     r.lang = navigator.language || 'en-US';
@@ -111,9 +113,9 @@ export function useSpeech(onFinal: (text: string) => void): { supported: boolean
     want.current = true;
     r.start();
     setListening(true);
-  }, [Ctor]);
+  }, []);
 
   useEffect(() => () => stop(), [stop]);
 
-  return { supported: !!Ctor, listening, interim, error, toggle: () => (listening ? stop() : start()) };
+  return { supported: !!Ctor, listening, interim, error, toggle: () => (listening ? stop() : start()), stop };
 }
