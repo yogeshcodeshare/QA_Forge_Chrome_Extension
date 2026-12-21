@@ -21,7 +21,7 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 /** A branch name in an address: each part encoded, the slashes kept ("qa-forge/heal-1"). */
 const branchPath = (b: string): string => b.split('/').map(encodeURIComponent).join('/');
 /** Run `fn` over the items, at most `limit` at a time; results in the same order. */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   await Promise.all(
@@ -195,6 +195,20 @@ export class GitHubClient {
     if (b.encoding !== 'base64') return new TextEncoder().encode(b.content);
     const bin = atob(b.content.replace(/\n/g, ''));
     return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  }
+
+  /** A file as GitHub stores it (base64), to copy it to another repo unchanged (text or binary). */
+  async getBlobBase64(owner: string, repo: string, sha: string): Promise<string> {
+    const b = await this.request<{ content: string; encoding: string }>('GET', `/repos/${owner}/${repo}/git/blobs/${sha}`);
+    return b.encoding === 'base64' ? b.content.replace(/\n/g, '') : btoa(unescape(encodeURIComponent(b.content)));
+  }
+
+  /**
+   * One file through the contents API. The only way to make the first commit of an EMPTY repo: GitHub's Git Data
+   * API (blobs, trees, commits) answers 409 "Git Repository is empty" until the repo has one commit.
+   */
+  async putFile(owner: string, repo: string, path: string, base64: string, message: string): Promise<void> {
+    await this.request('PUT', `/repos/${owner}/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, { message, content: base64 });
   }
 
   /** Create a new repo from a template repo (POST /repos/{template}/generate). */

@@ -109,6 +109,17 @@ export function fakeFetch(state: FakeState): typeof fetch {
 
     if (rest.startsWith('/actions/secrets')) return json(200, { total_count: (repo.secrets ?? []).length, secrets: (repo.secrets ?? []).map((name) => ({ name })) });
     if (rest === '') return json(200, { full_name: key, name: m[2], owner: { login: m[1] }, private: repo.private, default_branch: repo.default_branch, html_url: `https://github.com/${key}` });
+    // An empty repo (made on github.com without files): like GitHub, the Git Data API refuses until a first commit
+    if (!repo.commits.length && !Object.keys(repo.files).length && rest.startsWith('/git/')) return json(409, { message: 'Git Repository is empty.' });
+    // Contents API: one file, one commit (the only way to start an empty repo)
+    const contents = rest.match(/^\/contents\/(.+)$/);
+    if (contents && method === 'PUT') {
+      const file = decodeURIComponent(contents[1]);
+      const files = { ...repo.files, [file]: Buffer.from(String(body.content), 'base64').toString('utf8') };
+      repo.commits.push({ sha: sha(), message: String(body.message), files });
+      repo.files = files;
+      return json(201, { content: { path: file } });
+    }
     // ---- git data: every commit keeps its own file snapshot; branches point at commits ----
     const snap = (sha: string): Record<string, string> | undefined => snapshots.get(sha) ?? repo.commits.find((c) => c.sha === sha)?.files;
     const branchHead = (b: string): string | undefined => (b === repo.default_branch ? repo.commits[repo.commits.length - 1]?.sha : repo.branches?.[b]);
@@ -155,7 +166,7 @@ export function fakeFetch(state: FakeState): typeof fetch {
 
     if (rest === '/git/blobs' && method === 'POST') {
       const s = sha();
-      blobs.set(s, body.content);
+      blobs.set(s, body.encoding === 'base64' ? Buffer.from(String(body.content), 'base64').toString('utf8') : body.content);
       return json(201, { sha: s });
     }
     if (rest === '/git/trees' && method === 'POST') {

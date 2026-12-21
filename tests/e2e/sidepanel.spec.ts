@@ -188,6 +188,33 @@ test('new project from template writes manifest and removes examples', async ({ 
   await panel.screenshot({ path: 'test-results/shots/new-project.png' });
 });
 
+test('Add existing on an EMPTY repo: QA Forge fills it from the standard template, then opens it', async ({ panel, gh }) => {
+  // Arrange: a repo made on github.com with no files (GitHub answers 409 "Git Repository is empty" for it)
+  gh.repos['tester/Lego_QA_forge_2'] = { full_name: 'tester/Lego_QA_forge_2', default_branch: 'main', private: false, files: {}, commits: [] };
+  const tpl = gh.repos['yogeshcodeshare/QA_Forge_Std_Template'];
+  tpl.commits = [{ sha: 'f'.repeat(40), message: 'template', files: { ...tpl.files } }]; // the real template has history
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_forge_2/ }).check();
+
+  // Act: add it, then fill it from the template
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  const form = panel.getByLabel('Fill the empty repo');
+  await expect(form).toContainText('tester/Lego_QA_forge_2 is empty');
+  await expect(form.getByLabel('Project name')).toHaveValue('Lego QA forge 2');
+  await form.getByLabel('Project name').fill('LEGO 2');
+  await form.getByLabel('Website URL').fill('https://www.lego.com/saudi-en');
+  await form.getByRole('button', { name: 'Fill it from the template and add' }).click();
+  await skipSetup(panel);
+
+  // Assert: the project opens, and the repo has the template's files with this project's settings
+  await expect(panel.getByRole('heading', { name: 'LEGO 2' })).toBeVisible({ timeout: 20_000 });
+  const repo = gh.repos['tester/Lego_QA_forge_2'];
+  expect(JSON.parse(repo.files['qa-forge.project.json']).project).toMatchObject({ name: 'LEGO 2', baseUrl: 'https://www.lego.com/saudi-en' });
+  expect(repo.files['suites.json']).toBe(gh.repos['yogeshcodeshare/QA_Forge_Std_Template'].files['suites.json']);
+  expect(Object.keys(repo.files).filter((f) => f.startsWith('examples/'))).toEqual([]);
+  await expect(panel.getByText(/Git Repository is empty/)).toHaveCount(0);
+});
+
 test('suite builder → permission screen → run in GitHub Actions → results → PDF', async ({ panel, gh }) => {
   // Real artifact from a LEGO smoke run on GitHub Actions; runs advance quickly in the fake.
   gh.artifactZip = new Uint8Array(fs.readFileSync(path.resolve(here, '../fixtures/lego-run-artifact.zip')));

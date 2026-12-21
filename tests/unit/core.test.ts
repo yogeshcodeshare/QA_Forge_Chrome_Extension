@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import lego from '../fixtures/lego-repo.json';
 import { fakeFetch, newState } from './fakeGitHub.ts';
 import { GitHubClient, GitHubError, decodeBase64Utf8, parseRepoRef } from '../../src/core/github';
-import { createProjectRepo, loadProjectData, repoNameFor } from '../../src/core/project';
+import { createProjectRepo, fillEmptyRepo, isEmptyRepoError, isStarterRepo, loadProjectData, repoNameFor } from '../../src/core/project';
 import { casesInSuite, filterCases, groupCases, matchesGrep, stats } from '../../src/core/library';
 import { pollForToken, requestDeviceCode, waitForToken } from '../../src/core/deviceFlow';
 import { originPattern } from '../../src/shared/storage';
@@ -80,6 +80,73 @@ describe('library', () => {
     const s = stats(data.testCases, data.suites);
     expect(s).toMatchObject({ total: 10, automated: 9, manual: 1 });
     expect(s.byPage[0]).toEqual({ page: 'home', count: 6 });
+  });
+});
+
+describe('an empty repo picked under "Add existing"', () => {
+  it('is filled from the standard template, like "+ New": the same files, no examples/, this project\'s settings', async () => {
+    // Arrange: a repo made on github.com with no files; the template has a binary file too
+    const state = newState(files);
+    const tpl = state.repos['yogeshcodeshare/QA_Forge_Std_Template'];
+    tpl.files['README.md'] = '# QA Forge standard template';
+    tpl.files['docs/automation/My-Project-Web-Automation-Document.pdf'] = '%PDF-1.7 binary';
+    tpl.commits = [{ sha: 'f'.repeat(40), message: 'template', files: { ...tpl.files } }];
+    state.repos['tester/Lego_QA_forge_2'] = { full_name: 'tester/Lego_QA_forge_2', default_branch: 'main', private: false, files: {}, commits: [] };
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    const before = await loadProjectData(gh, 'tester', 'Lego_QA_forge_2', 'main').catch((e: unknown) => e);
+    // Act
+    const r = await fillEmptyRepo(gh, { owner: 'tester', repo: 'Lego_QA_forge_2', projectName: 'LEGO 2', baseUrl: 'https://www.lego.com/saudi-en/', homePath: '/' });
+    const data = await loadProjectData(gh, 'tester', 'Lego_QA_forge_2', r.defaultBranch);
+    // Assert
+    expect(isEmptyRepoError(before)).toBe(true); // what the user saw: "409: Git Repository is empty."
+    const repo = state.repos['tester/Lego_QA_forge_2'];
+    for (const f of Object.keys(tpl.files).filter((f) => !f.startsWith('examples/') && f !== 'qa-forge.project.json')) expect(repo.files[f], f).toBe(tpl.files[f]);
+    expect(Object.keys(repo.files).some((f) => f.startsWith('examples/'))).toBe(false);
+    expect(data.manifest?.project).toMatchObject({ name: 'LEGO 2', baseUrl: 'https://www.lego.com/saudi-en' });
+    expect(Object.keys(data.suites.suites)).toContain('smoke');
+    expect(repo.commits.map((c) => c.message)).toEqual(['Start the QA Forge project "LEGO 2"', expect.stringMatching(/^Set up QA Forge project "LEGO 2"/)]);
+  });
+
+  it('a new repo with only GitHub\'s README and licence is filled too (in one commit; the licence is kept)', async () => {
+    // Arrange: "Add a README" + a licence ticked on github.com
+    const state = newState(files);
+    const tpl = state.repos['yogeshcodeshare/QA_Forge_Std_Template'];
+    tpl.files['README.md'] = '# QA Forge standard template';
+    tpl.commits = [{ sha: 'f'.repeat(40), message: 'template', files: { ...tpl.files } }];
+    const starter = { 'README.md': '# my-repo', LICENSE: 'MIT License' };
+    state.repos['tester/new-tests'] = { full_name: 'tester/new-tests', default_branch: 'main', private: false, files: { ...starter }, commits: [{ sha: 'e'.repeat(40), message: 'Initial commit', files: { ...starter } }] };
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    // Act
+    const isNew = await isStarterRepo(gh, 'tester', 'new-tests', 'main');
+    await fillEmptyRepo(gh, { owner: 'tester', repo: 'new-tests', projectName: 'Shop', baseUrl: 'https://shop.example.com', homePath: '/' });
+    // Assert
+    const repo = state.repos['tester/new-tests'];
+    expect(isNew).toBe(true);
+    expect(repo.files['README.md']).toBe('# QA Forge standard template');
+    expect(repo.files.LICENSE).toBe('MIT License');
+    expect(JSON.parse(repo.files['qa-forge.project.json']).project.name).toBe('Shop');
+    expect(repo.commits).toHaveLength(2); // GitHub's first commit + one setup commit
+  });
+
+  it('a repo with its own files is not a new repo: QA Forge never fills it', async () => {
+    // Arrange
+    const state = newState(files);
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    // Act
+    const isNew = await isStarterRepo(gh, 'tester', 'Lego_QA_Forge', 'main');
+    // Assert
+    expect(isNew).toBe(false);
+  });
+
+  it('a repo with commits is not "empty" (its own files are never overwritten)', async () => {
+    // Arrange
+    const state = newState(files);
+    const gh = new GitHubClient(state.token, fakeFetch(state));
+    // Act
+    const err = await loadProjectData(gh, 'tester', 'Lego_QA_Forge', 'main').then(() => null, (e: unknown) => e);
+    // Assert
+    expect(isEmptyRepoError(err)).toBe(false);
+    expect(isEmptyRepoError(new GitHubError(409, 'Reference update failed', 'GH_CONFLICT'))).toBe(false);
   });
 });
 

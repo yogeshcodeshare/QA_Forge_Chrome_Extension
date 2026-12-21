@@ -1,4 +1,4 @@
-import type { GitHubClient, TreeEntry } from './github';
+import { GitHubError, mapLimit, type GitHubClient, type TreeEntry } from './github';
 import { isCasePath } from './caseId';
 import type { ProjectData, ProjectManifest, SuitesFile, TestCase } from './types';
 
@@ -68,6 +68,71 @@ export function manifestFor(name: string, baseUrl: string, homePath: string, tem
     features: [],
     createdBy: 'qa-forge-extension',
   };
+}
+
+/** GitHub's answer for a repo with no commits yet (made on github.com without a README). */
+export const isEmptyRepoError = (e: unknown): boolean => e instanceof GitHubError && e.status === 409 && /empty/i.test(e.message);
+
+/** Files GitHub can put in a brand-new repo ("Add a README", a .gitignore template, a licence). */
+const STARTER = /^(README(\.md)?|LICENSE(\.md|\.txt)?|\.gitignore|\.gitattributes)$/i;
+
+/**
+ * A new repo QA Forge may fill from the template: empty, or holding only GitHub's starter files. A repo with
+ * anything else is the team's own and is never filled (or overwritten).
+ */
+export async function isStarterRepo(gh: GitHubClient, owner: string, repo: string, branch: string): Promise<boolean> {
+  try {
+    const tree = await gh.getTree(owner, repo, await gh.getHeadSha(owner, repo, branch));
+    return tree.filter((t) => t.type === 'blob').every((t) => STARTER.test(t.path));
+  } catch (e) {
+    return isEmptyRepoError(e);
+  }
+}
+
+/**
+ * Fill an EMPTY repo (made on github.com, no files) with the standard template: the same files "+ New" gives,
+ * without examples/, with this project's qa-forge.project.json. GitHub can only generate NEW repos from a
+ * template, so the files are copied: the first one through the contents API (an empty repo has no branch for the
+ * Git Data API yet), then all the others in one commit. Text and binary files are copied byte for byte.
+ * A repo with only GitHub's starter files gets everything in one commit: the template's README and .gitignore
+ * replace the starter ones, a licence is kept.
+ */
+export async function fillEmptyRepo(
+  gh: GitHubClient,
+  opts: { owner: string; repo: string; projectName: string; baseUrl: string; homePath: string; template?: { owner: string; repo: string } },
+): Promise<{ defaultBranch: string; commitSha: string; files: number }> {
+  const T = opts.template ?? TEMPLATE;
+  let files: { path: string; content: string; encoding: 'base64' }[];
+  try {
+    const tpl = await gh.getRepo(T.owner, T.repo);
+    const tree = await gh.getTree(T.owner, T.repo, await gh.getHeadSha(T.owner, T.repo, tpl.default_branch));
+    const paths = tree.filter((t) => t.type === 'blob' && !t.path.startsWith('examples/') && t.path !== 'qa-forge.project.json');
+    files = await mapLimit(paths, 6, async (t) => ({ path: t.path, content: await gh.getBlobBase64(T.owner, T.repo, t.sha), encoding: 'base64' as const }));
+  } catch (e) {
+    // nothing was written yet: the problem is the template, not the tester's repo
+    throw new Error(`Could not read the template ${T.owner}/${T.repo} (${(e as Error).message}). Your repo was not changed.`);
+  }
+  if (!files.length) throw new Error(`The template ${T.owner}/${T.repo} has no files.`);
+  let target = await gh.getRepo(opts.owner, opts.repo);
+  const empty = await gh.getHeadSha(opts.owner, opts.repo, target.default_branch).then(() => false, (e: unknown) => {
+    if (isEmptyRepoError(e)) return true;
+    throw e;
+  });
+  let first: (typeof files)[number] | undefined;
+  if (empty) {
+    first = files.find((f) => f.path === 'README.md') ?? files[0];
+    await gh.putFile(opts.owner, opts.repo, first.path, first.content, `Start the QA Forge project "${opts.projectName}"`);
+    target = await gh.getRepo(opts.owner, opts.repo); // the first file made the default branch
+  }
+  const manifest = manifestFor(opts.projectName, opts.baseUrl, opts.homePath);
+  const commitSha = await gh.commitFiles(
+    opts.owner,
+    opts.repo,
+    target.default_branch,
+    [...files.filter((f) => f !== first), { path: 'qa-forge.project.json', content: JSON.stringify(manifest, null, 2) + '\n' }],
+    `Set up QA Forge project "${opts.projectName}"\n\nCopied from ${T.owner}/${T.repo} by the QA Forge extension (the repo was empty).`,
+  );
+  return { defaultBranch: target.default_branch, commitSha, files: files.length + 1 };
 }
 
 /** "Acme Shop" → "acme-shop-tests" */

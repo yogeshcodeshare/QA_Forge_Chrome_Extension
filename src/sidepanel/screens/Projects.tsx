@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { parseRepoRef, type GhRepo } from '../../core/github';
-import { createProjectRepo, loadProjectData, repoNameFor, TEMPLATE } from '../../core/project';
+import { createProjectRepo, fillEmptyRepo, isEmptyRepoError, isStarterRepo, loadProjectData, repoNameFor, TEMPLATE } from '../../core/project';
 import type { Project } from '../../core/types';
 import { originPattern, requestSiteAccess } from '../../shared/storage';
 import { useApp } from '../state';
@@ -67,6 +67,12 @@ function AddExisting() {
   const [err, setErr] = useState<string | null>(null);
   const [repos, setRepos] = useState<GhRepo[] | null>(null);
   const [typing, setTyping] = useState(false);
+  // An empty repo (made on github.com with no files): QA Forge fills it from the standard template
+  const [empty, setEmpty] = useState<{ owner: string; repo: string; starter?: boolean } | null>(null);
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('https://');
+  const [homePath, setHomePath] = useState('/');
+  const [step, setStep] = useState('');
 
   // The repos this token can use: pick one instead of typing its name.
   useEffect(() => {
@@ -84,10 +90,25 @@ function AddExisting() {
     if (!r || !app.gh) return setErr('Use owner/repo or a github.com URL.');
     setBusy(true);
     setErr(null);
+    setEmpty(null);
     try {
       const repo = await app.gh.getRepo(r.owner, r.repo);
-      const data = await loadProjectData(app.gh, repo.owner.login, repo.name, repo.default_branch);
-      if (!data.manifest) throw new Error('This repo has no qa-forge.project.json. Create it from the QA Forge template first.');
+      const data = await loadProjectData(app.gh, repo.owner.login, repo.name, repo.default_branch).catch((e: unknown) => {
+        if (!isEmptyRepoError(e)) throw e;
+        setEmpty({ owner: repo.owner.login, repo: repo.name, starter: false });
+        setName(repo.name.replace(/[-_]+/g, ' ').replace(/\btests?\b/i, '').trim());
+        return null;
+      });
+      if (!data) return;
+      if (!data.manifest) {
+        // a brand-new repo with only GitHub's README / .gitignore / licence: fill it like an empty one
+        if (await isStarterRepo(app.gh, repo.owner.login, repo.name, repo.default_branch)) {
+          setEmpty({ owner: repo.owner.login, repo: repo.name, starter: true });
+          setName(repo.name.replace(/[-_]+/g, ' ').replace(/\btests?\b/i, '').trim());
+          return;
+        }
+        throw new Error('This repo already has its own files and no qa-forge.project.json, so QA Forge will not change it. Use a new, empty repo, or "+ New" to create one from the template.');
+      }
       const p: Project = {
         id: repo.full_name,
         owner: repo.owner.login,
@@ -105,6 +126,59 @@ function AddExisting() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function fill() {
+    if (!empty || !app.gh) return;
+    if (!name.trim()) return setErr('Give the project a name.');
+    try {
+      new URL(url.trim());
+    } catch {
+      return setErr('Website URL: a full address, e.g. https://www.example.com');
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      setStep(`Copying the standard template into ${empty.owner}/${empty.repo}…`);
+      const r = await fillEmptyRepo(app.gh, { owner: empty.owner, repo: empty.repo, projectName: name.trim(), baseUrl: url.trim(), homePath: homePath || '/' });
+      await app.addProject({
+        id: `${empty.owner}/${empty.repo}`,
+        owner: empty.owner,
+        repo: empty.repo,
+        name: name.trim(),
+        baseUrl: url.trim().replace(/\/+$/, ''),
+        defaultBranch: r.defaultBranch,
+        addedAt: Date.now(),
+      });
+    } catch (e) {
+      setErr(/\b(403|404)\b/.test((e as Error).message) && !/Could not read the template/.test((e as Error).message)
+        ? `${(e as Error).message}. The token needs Contents and Workflows "Read and write" on this repo.`
+        : (e as Error).message);
+    } finally {
+      setBusy(false);
+      setStep('');
+    }
+  }
+
+  if (empty) {
+    return (
+      <div className="box stack" aria-label="Fill the empty repo">
+        <b>{empty.owner}/{empty.repo} {empty.starter ? 'is a new repo' : 'is empty'}</b>
+        <div className="alert info" role="note">
+          QA Forge can fill it with the standard template: the same framework, rules, workflows and documents a <b>+ New</b> project gets.
+          {empty.starter && ' GitHub\'s starter README and .gitignore are replaced by the template\'s; a licence is kept.'} Nothing else in your GitHub account is touched.
+        </div>
+        <label className="f">Project name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Shop" /></label>
+        <label className="f">Website URL<input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://staging.acme.com" spellCheck={false} /></label>
+        <label className="f">Home path<input value={homePath} onChange={(e) => setHomePath(e.target.value)} /></label>
+        <button className="btn primary block" disabled={busy} onClick={fill}>
+          {busy ? <span className="spin" /> : 'Fill it from the template and add'}
+        </button>
+        {step && <div className="muted"><span className="spin" /> {step}</div>}
+        <button className="linkbtn" disabled={busy} onClick={() => { setEmpty(null); setErr(null); }}>Choose another repo</button>
+        {err && <div className="alert bad">{err}</div>}
+      </div>
+    );
   }
 
   return (
