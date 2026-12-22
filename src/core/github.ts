@@ -335,6 +335,18 @@ export class GitHubClient {
     await this.request('POST', `/repos/${owner}/${repo}/git/refs`, { ref: `refs/heads/${branch}`, sha: fromSha });
   }
 
+  /** Open pull requests whose branch starts with `prefix` (QA Forge's own saves: "qa-forge/"). */
+  async listOpenPulls(owner: string, repo: string, prefix = 'qa-forge/'): Promise<GhOpenPull[]> {
+    const all = await this.paged<GhOpenPull>(`/repos/${owner}/${repo}/pulls?state=open&per_page=100`, 3);
+    return all.filter((p) => p.head.ref.startsWith(prefix));
+  }
+
+  /** The checks (GitHub Actions jobs) that ran on a commit. */
+  async checkRuns(owner: string, repo: string, sha: string): Promise<GhCheckRun[]> {
+    const r = await this.request<{ check_runs: GhCheckRun[] }>('GET', `/repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=50`);
+    return r.check_runs;
+  }
+
   createPull(owner: string, repo: string, opts: { title: string; head: string; base: string; body: string }): Promise<GhPull> {
     return this.request('POST', `/repos/${owner}/${repo}/pulls`, opts);
   }
@@ -405,6 +417,18 @@ export interface GhIssue {
 
 export interface GhPull {
   number: number;
+  html_url: string;
+}
+
+export interface GhOpenPull extends GhPull {
+  title: string;
+  head: { ref: string; sha: string };
+}
+
+export interface GhCheckRun {
+  name: string;
+  status: 'queued' | 'in_progress' | 'completed' | string;
+  conclusion: 'success' | 'failure' | 'cancelled' | 'skipped' | 'neutral' | 'timed_out' | 'action_required' | null | string;
   html_url: string;
 }
 

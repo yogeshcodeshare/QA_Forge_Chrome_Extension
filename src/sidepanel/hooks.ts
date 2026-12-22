@@ -112,8 +112,9 @@ export function useSpeech(onFinal: (text: string, startedAt: number) => void): {
       } else if (e.error !== 'no-speech' && e.error !== 'aborted') setError(e.error);
     };
     r.onend = () => {
-      if (want.current) r.start(); // Chrome stops after silence: keep listening while the toggle is on
-      else setListening(false);
+      // Chrome stops after silence: keep listening while the toggle is on (only the current listener, never an old one)
+      if (want.current && recRef.current === r) r.start();
+      else if (recRef.current === r || !want.current) setListening(false);
     };
     recRef.current = r;
     want.current = true;

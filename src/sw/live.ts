@@ -1,4 +1,5 @@
 import { describeStep, type Draft, type Step } from '../core/steps';
+import { enablePanel } from './panelTabs';
 import { samePage } from '../core/urlMatch';
 import { stepGuard } from '../core/risk';
 import { SECRET_WORDS } from '../core/sensitive';
@@ -256,6 +257,7 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
   if (!chrome.debugger) throw new Error('Live replay needs the "debugger" permission. Start it again and allow it.');
   watchDebuggerDetach();
   await chrome.debugger.attach({ tabId }, '1.3');
+  await enablePanel(tabId).catch(() => undefined); // the replayed tab keeps the panel when it comes to the front
   await chrome.tabs.update(tabId, { active: true });
   let failed = false;
   let skippedFailure = false; // a failed step the tester skipped: the replay can't count as passed
@@ -320,6 +322,7 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
         const answer = await new Promise<'continue' | 'skip' | 'stop'>((res) => (resumeWaiter = res));
         resumeWaiter = null;
         if (answer === 'continue') {
+          await mark(i, { status: 'pending', message: undefined, waiting: false }, 'running');
           i--; // try the same step again
           continue;
         }

@@ -5,6 +5,7 @@
  * (src/core/rulesDom.ts, the same rules as the Playwright rules library). Results are written to the run
  * record in the same shape as GitHub / local runs, so the results view, PDF and "Run again" work unchanged.
  */
+import { samePage } from '../core/urlMatch';
 import type { PlanStep } from '../ai/plan';
 import { stepGuard } from '../core/risk';
 import type { Banner } from '../core/rulesDom';
@@ -148,9 +149,15 @@ async function runStep(tabId: number, base: string, s: PlanStep, opened: { name:
         const u = await urlOf(tabId);
         return pathOf(u) + (route !== undefined ? `#${(new URL(u).hash.slice(1) || '').split('?')[0]}` : '');
       };
+      // parts that change on every visit ("/referer/<encoded>", tokens) may differ, as in the rules library
+      const same = (g: string): boolean => {
+        const [wp, wr] = want.split('#');
+        const [gp, gr] = g.split('#');
+        return samePage(wp, gp) && wr === gr;
+      };
       const end = Date.now() + STEP_TIMEOUT;
       while (Date.now() < end) {
-        if ((await got()) === want) return null;
+        if (same(await got())) return null;
         await sleep(200);
       }
       return `should land on ${want}, but the page is ${await got()}`;

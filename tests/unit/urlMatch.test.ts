@@ -44,3 +44,19 @@ describe('the page a step landed on, when parts of its address change on every v
     expect(new RegExp(pagePattern('/saudi-en/adults-gifts', esc)).test('https://shop.test/saudi-en/adults-gifts-sale')).toBe(false);
   });
 });
+
+describe('the rules library (generated tests) and the extension (replay, tab runs) agree on changing parts', () => {
+  it('gives the same answer for tokens, ids and readable names', async () => {
+    // Arrange
+    const rules = await import('../../src/rules-runtime/qa-forge-rules');
+    const samples = ['aHR0cHM6Ly9lbGVnb3FhLm1lLXJldGFpbC5jb20v', '3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f', 'a3f9c2e81b7d4f60', 'iPhone15ProMaxCase', 'lego-city-police-station-60316', '12345678901234567', 'architecture'];
+    // Act
+    const ours = samples.map(isChangingPart);
+    const theirs = samples.map(rules.isChangingPart);
+    // Assert
+    expect(theirs).toEqual(ours);
+    expect(ours).toEqual([true, true, true, false, false, false, false]);
+    expect(rules.samePagePath('/saudi-en/customer/account/login/referer/aHR0cHM6Ly9lbGVnb3FhLm1l', '/saudi-en/customer/account/login/referer/aHR0cHM6Ly9lbGVnb3FhLm1lLXJl/')).toBe(true);
+    expect(rules.samePagePath('/saudi-en/adults-gifts', '/saudi-en/adults-gifts-sale')).toBe(false);
+  });
+});

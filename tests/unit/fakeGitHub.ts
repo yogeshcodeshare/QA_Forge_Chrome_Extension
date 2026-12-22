@@ -26,6 +26,8 @@ export interface FakeState {
   /** Issues share GitHub's numbering with pulls in real life; here they have their own. */
   issues?: { number: number; title: string; body: string; labels: string[]; state: 'open' | 'closed'; comments: string[] }[];
   labels?: string[];
+  /** GitHub's checks per commit sha (default: none). */
+  checks?: Record<string, { name: string; status: string; conclusion: string | null; html_url: string }[]>;
   dispatches?: { ref: string; inputs: Record<string, string> }[];
   /** G3: repository events ("deployed"). */
   events?: { event_type: string; client_payload: Record<string, string> }[];
@@ -68,10 +70,10 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
 
 /** Returns a fetch-compatible function backed by `state`. */
 export function fakeFetch(state: FakeState): typeof fetch {
-  const blobs = new Map<string, string>(); // sha → content
-  const trees = new Map<string, Record<string, string>>(); // tree sha → files
-  const snapshots = new Map<string, Record<string, string>>(); // commit sha → files
-  const messages = new Map<string, string>();
+  // Kept on the state, so two fakes over the same state (a test's own client and the browser's) see each other's commits.
+  const store = (state as FakeState & { _git?: { blobs: Map<string, string>; trees: Map<string, Record<string, string>>; snapshots: Map<string, Record<string, string>>; messages: Map<string, string> } });
+  store._git ??= { blobs: new Map(), trees: new Map(), snapshots: new Map(), messages: new Map() };
+  const { blobs, trees, snapshots, messages } = store._git; // sha → content · tree sha → files · commit sha → files
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -124,6 +126,12 @@ export function fakeFetch(state: FakeState): typeof fetch {
     const snap = (sha: string): Record<string, string> | undefined => snapshots.get(sha) ?? repo.commits.find((c) => c.sha === sha)?.files;
     const branchHead = (b: string): string | undefined => (b === repo.default_branch ? repo.commits[repo.commits.length - 1]?.sha : repo.branches?.[b]);
 
+    if (rest === '/pulls' && method === 'GET') {
+      if (Number(url.searchParams.get('page') ?? 1) > 1) return json(200, []);
+      return json(200, (state.pulls ?? []).map((pr) => ({ number: pr.number, title: pr.title, html_url: `https://github.com/${key}/pull/${pr.number}`, head: { ref: pr.head, sha: branchHead(pr.head) ?? '' } })));
+    }
+    const checkGet = rest.match(/^\/commits\/([^/]+)\/check-runs/);
+    if (checkGet && method === 'GET') return json(200, { check_runs: state.checks?.[checkGet[1]] ?? [] });
     const refGet = rest.match(/^\/git\/ref\/heads\/(.+)$/);
     if (refGet && method === 'GET') {
       const h = branchHead(refGet[1]);

@@ -1,4 +1,5 @@
 import { appendStep, attachNote, renumber, type Draft, type Step } from '../core/steps';
+import { enablePanel } from './panelTabs';
 import type { PageFacts } from '../core/facts';
 import { db } from '../shared/db';
 import type { ContentToSw, PanelToSw, RecState, SwToContent, SwToPanel } from '../shared/messages';
@@ -156,6 +157,7 @@ export async function handlePanel(msg: PanelToSw): Promise<unknown> {
       }
       const st: RecState = { draftId: draft.id, tabId: msg.tabId, windowId: tab.windowId, projectId: msg.projectId, checkMode: false, startedAt: now, screenshots: msg.screenshots };
       await setState(st);
+      await enablePanel(msg.tabId).catch(() => undefined); // the recorded tab keeps the panel when it comes to the front
       await chrome.tabs.update(msg.tabId, { active: true });
       await addStep(st, { type: 'navigate', url: tab.url }, true);
       // Facts of the start page (its "ready" message can arrive before the session is stored).

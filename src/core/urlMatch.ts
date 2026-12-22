@@ -8,9 +8,11 @@
 export function isChangingPart(part: string): boolean {
   if (part.length < 16 || !/^[A-Za-z0-9_\-+=%.~,]+$/.test(part)) return false;
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(part)) return true; // UUID
-  if (/^[0-9a-f]+$/i.test(part) && /\d/.test(part)) return true; // long hex id
-  // base64 / random tokens mix upper case, lower case and digits; readable slugs ("lego-city-60337") don't
-  return /[A-Z]/.test(part) && /[a-z]/.test(part) && /\d/.test(part) && (part.match(/-/g) ?? []).length < 2;
+  if (/^[0-9a-f]+$/i.test(part) && /\d/.test(part) && /[a-f]/i.test(part)) return true; // long hex id (not a plain number)
+  // base64 / random tokens: 20+ characters mixing upper case, lower case and several digits. Readable slugs
+  // ("lego-city-60337") and product names ("iPhone15ProMaxCase") don't.
+  const digits = (part.match(/\d/g) ?? []).length;
+  return part.length >= 20 && /[A-Z]/.test(part) && /[a-z]/.test(part) && digits >= 2 && (part.match(/-/g) ?? []).length < 2;
 }
 
 const parts = (path: string): string[] => path.replace(/\/+$/, '').split('/');
@@ -22,7 +24,7 @@ export function samePage(expected: string, actual: string): boolean {
   return a.length === b.length && a.every((p, i) => p === b[i] || (isChangingPart(p) && isChangingPart(b[i])));
 }
 
-/** A RegExp source for generated Playwright tests: the recorded path, changing parts as [^/]+, ending there. */
+/** A RegExp source for generated Playwright tests: the whole URL is site + the recorded path (changing parts match any value) + nothing more. */
 export function pagePattern(path: string, escape: (s: string) => string): string {
-  return parts(path).map((p) => (isChangingPart(p) ? '[^/?#]+' : escape(p))).join('/') + '/?(\\?|#|$)';
+  return '^[a-z][a-z0-9+.-]*://[^/]+' + parts(path).map((p) => (isChangingPart(p) ? '[^/?#]+' : escape(p))).join('/') + '/?(\\?|#|$)';
 }

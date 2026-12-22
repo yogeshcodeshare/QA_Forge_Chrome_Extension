@@ -843,3 +843,38 @@ test('A click right after a page opens is recorded, even while its images still 
   // Assert: the click is a step (before the fix it was lost: the recorder only came back after the full load)
   await expect(panel.getByTestId('step').filter({ hasText: 'Add to bag' })).toHaveCount(1);
 });
+
+test('Panel on its own tabs: the site QA Forge opens joins the "QA Forge" tab group and gets the panel; other tabs do not', async ({ panel, site, context }) => {
+  // Arrange: a local project, and no site tab open yet
+  await panel.getByRole('button', { name: /Start without GitHub/ }).click();
+  await panel.getByLabel('Project name').fill('Demo Shop');
+  await panel.getByLabel('Website URL').fill(DEMO);
+  await panel.getByRole('button', { name: 'Create local project' }).click();
+  await skipSetup(panel);
+  await site.close();
+  const other = await context.newPage(); // a tab the tester opened themself (not from QA Forge)
+  await other.goto('https://qa.demo.qa-forge.test/offers');
+  await panel.bringToFront();
+  await panel.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Record' }).click();
+
+  // Act: QA Forge opens the site from the panel
+  await panel.getByRole('button', { name: /^Open demo\.qa-forge\.test/ }).click();
+  await expect.poll(() => context.pages().some((p) => p.url() === `${DEMO}/`)).toBe(true);
+
+  // Assert: the site tab is in the purple "QA Forge" group with the panel enabled; the unrelated tab has neither
+  const info = await panel.evaluate(async (demo) => {
+    await new Promise((r) => setTimeout(r, 500));
+    const tabs = await chrome.tabs.query({});
+    const siteTab = tabs.find((t) => t.url === `${demo}/`)!;
+    const blank = tabs.find((t) => t.url === 'https://qa.demo.qa-forge.test/offers')!;
+    const group = siteTab.groupId !== -1 ? await chrome.tabGroups.get(siteTab.groupId) : null;
+    return {
+      group: group ? { title: group.title, color: group.color } : null,
+      siteEnabled: (await chrome.sidePanel.getOptions({ tabId: siteTab.id })).enabled,
+      blankEnabled: (await chrome.sidePanel.getOptions({ tabId: blank.id })).enabled,
+      blankGrouped: blank.groupId !== -1,
+      globalEnabled: (await chrome.sidePanel.getOptions({})).enabled,
+    };
+  }, DEMO);
+  expect(info).toEqual({ group: { title: 'QA Forge', color: 'purple' }, siteEnabled: true, blankEnabled: false, blankGrouped: false, globalEnabled: false });
+});

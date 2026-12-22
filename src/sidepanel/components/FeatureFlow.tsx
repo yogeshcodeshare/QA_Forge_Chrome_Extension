@@ -112,7 +112,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
             const u = await understand(cfg, draft, imgs ? await shots() : []);
             await setAi({ stage: 'understood', understanding: u, provider: info.name });
           })}>
-            {busy ? <BusyLabel label={busy} /> : 'Send to AI →'}
+            {busy ? <BusyLabel key={busy} label={busy} /> : 'Send to AI →'}
           </button>
         </div>
       )}
@@ -153,7 +153,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
               <button className="btn" disabled={!!busy} onClick={() => void run('Looking for extra checks…', async () => {
                 const r = await research(cfg, draft, ai.understanding!);
                 await setAi({ stage: 'researched', checks: r.checks, checkSources: r.sources, chosenChecks: [] });
-              })}>{busy === 'Looking for extra checks…' ? <BusyLabel label={busy} /> : 'Suggest extra checks'}</button>
+              })}>{busy === 'Looking for extra checks…' ? <BusyLabel key={busy} label={busy} /> : 'Suggest extra checks'}</button>
             </>
           ) : (
             <>
@@ -171,14 +171,14 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
           <button className="btn primary" disabled={!!busy} onClick={() => void run('Writing test cases…', async () => {
             const p = await propose(cfg, draft, ai, imgs ? await shots() : []);
             await setAi({ stage: 'proposed', proposal: p, decisions: {} });
-          })}>{busy === 'Writing test cases…' ? <BusyLabel label={busy} /> : 'Write test cases'}</button>
+          })}>{busy === 'Writing test cases…' ? <BusyLabel key={busy} label={busy} /> : 'Write test cases'}</button>
         </div>
       )}
 
       {/* 3. Proposal: approve / edit / delete / improve */}
       {ai.proposal && <Proposal draft={draft} ai={ai} setAi={setAi} cfg={cfg} busy={busy} run={run} />}
       {/* last in the flow, so it stays pinned at the bottom of the panel while the AI works */}
-      {busy && <AiWaiting label={busy} local={!!info.local} name={info.name} />}
+      {busy && <AiWaiting key={busy} label={busy} local={!!info.local} name={info.name} />}
     </div>
   );
 }
@@ -374,8 +374,8 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
         <div className="muted">Paste extra information (e.g. a checklist) and press <b>Add more test cases</b>: the AI adds only what isn't covered yet. Or describe a change and press <b>Rewrite</b> (cases already saved are kept).</div>
         <textarea rows={4} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Arabic keyword search works · Empty search shows a validation message · Autosuggest works with arrow keys + Enter" aria-label="Suggestion for the AI" />
         <div className="row">
-          <button className="btn primary grow" disabled={!!busy || !feedback.trim()} onClick={() => void addMore()}>{busy === 'Adding test cases…' ? <BusyLabel label={busy} /> : '➕ Add more test cases'}</button>
-          <button className="btn grow" disabled={!!busy || !feedback.trim()} onClick={() => void rewrite()}>{busy === 'Rewriting the test cases…' ? <BusyLabel label={busy} /> : '↻ Rewrite with this'}</button>
+          <button className="btn primary grow" disabled={!!busy || !feedback.trim()} onClick={() => void addMore()}>{busy === 'Adding test cases…' ? <BusyLabel key={busy} label={busy} /> : '➕ Add more test cases'}</button>
+          <button className="btn grow" disabled={!!busy || !feedback.trim()} onClick={() => void rewrite()}>{busy === 'Rewriting the test cases…' ? <BusyLabel key={busy} label={busy} /> : '↻ Rewrite with this'}</button>
         </div>
         {localErr && <div className="alert bad" role="alert">The AI couldn't do that: {localErr}</div>}
       </div>
@@ -388,7 +388,7 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
           {!result.prUrl && (
             <button className="btn primary block" style={{ marginTop: 8 }} onClick={() => app.runCases({ name: `${draft.feature}: ${result.ids.length} new cases`, ids: result.ids })}>▶ Run these {result.ids.length} test cases now</button>
           )}
-          {result.prUrl && <div className="muted">Merge the pull request first, then run them from Library → ▶ Run.</div>}
+          {result.prUrl && <div className="muted">Wait for its check on GitHub (about a minute), merge it, then run them from Library → ▶ Run. If the check fails, <b>Library → Waiting to merge</b> shows why and repairs known problems.</div>}
           {result.rulesPrUrl && (
             <div className="muted">
               Your project's rules library was edited, so QA Forge didn't overwrite it. The new version is in{' '}

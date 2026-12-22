@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { editChanges, PRIORITIES as CASE_PRIORITIES, retireChanges, SUITES, type CaseChange } from '../../core/caseEdit';
 import { renameChanges, renamePlan } from '../../core/renameIds';
 import { ImportChecklist } from './ImportChecklist';
+import { PendingSaves } from '../components/PendingSaves';
 import { SortPlanned } from './SortPlanned';
 import { DECISION_LABEL } from '../../core/automate';
 import { caseTopic } from '../../core/plans';
@@ -62,6 +63,7 @@ export function LibraryScreen() {
 
   return (
     <div className="stack">
+      {cardsView && <PendingSaves />}
       <div className="seg" role="group" aria-label="Group by">
         {(['page', 'feature', 'suite'] as GroupBy[]).map((g) => (
           <button key={g} aria-pressed={by === g} onClick={() => { setBy(g); setGroup(null); }}>By {g}</button>

@@ -1,6 +1,7 @@
 import { Mic, MicOff } from 'lucide-react';
 import { useRef } from 'react';
 import { useSpeech } from '../hooks';
+import { openTab } from '../tabs';
 
 /** Only one box listens at a time: starting the mic on another box stops this one. */
 let stopActive: (() => void) | null = null;
@@ -49,7 +50,7 @@ export function VoiceTextarea({ value, onChange, label, rows = 2 }: { value: str
       {speech.error === 'mic-permission' && (
         <div className="alert warn row" style={{ gap: 6 }}>
           Chrome needs your OK to use the microphone (once).
-          <button type="button" className="btn sm" onClick={() => void chrome.tabs.create({ url: chrome.runtime.getURL('mic.html') })}>Allow microphone</button>
+          <button type="button" className="btn sm" onClick={() => void openTab(chrome.runtime.getURL('mic.html'))}>Allow microphone</button>
         </div>
       )}
       {speech.error && speech.error !== 'mic-permission' && <div className="alert warn">Voice: {speech.error}</div>}

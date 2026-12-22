@@ -142,6 +142,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rec?.draftId, ready]);
 
+  // Each tab has its own panel copy: one opened while a replay runs (on the replayed tab) shows that replay.
+  useEffect(() => {
+    if (!ready || rec) return;
+    void chrome.runtime.sendMessage({ type: 'LIVE_STATUS' }).then((s: { draftId?: string; status?: string; finishedAt?: number } | null) => {
+      if (s?.draftId && (s.status === 'running' || s.status === 'paused')) {
+        setReviewDraftId(s.draftId);
+        setScreen('review');
+      }
+    }, () => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+
   const signIn = useCallback(async (token: string, remember: boolean) => {
     const client = new GitHubClient(token);
     const u = await client.getUser(); // throws on a bad token

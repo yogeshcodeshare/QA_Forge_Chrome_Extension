@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { openTab, showPanelOn } from '../tabs';
 import { describeStep, describeTarget, type Draft, type Locator } from '../../core/steps';
 import type { Candidate } from '../../core/locator';
 import { pickAi } from '../../ai/choose';
@@ -60,7 +61,13 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
       fixes.current++;
       setFix({ busy: false, ok: true, text: `Step ${stepIdx} fixed by the AI → ${describeTarget(loc.primary)} (${r.why}). Replaying again…${r.note ? ` (${r.note})` : ''}` });
       await send({ type: 'LIVE_STOP' }); // a replay still waiting at the failed step ends; the repaired one starts
-      setTimeout(() => void start(), 600);
+      // the stop lands at the next step boundary: wait until the old replay has really ended (up to 20 s)
+      for (let k = 0; k < 40; k++) {
+        const s = await send<LiveState | null>({ type: 'LIVE_STATUS' });
+        if (!s || (s.status !== 'running' && s.status !== 'paused')) break;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      setTimeout(() => void start(), 300);
     } catch (e) {
       setFix({ busy: false, text: `The AI could not repair step ${stepIdx}: ${(e as Error).message}` });
     }
@@ -68,7 +75,7 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
 
   // Automatic: when a step fails because its element can't be found (or is ambiguous), try the AI once.
   useEffect(() => {
-    if (!live || !onFix) return;
+    if (!live || !onFix || document.visibilityState === 'hidden') return; // only the panel copy on screen repairs
     const f = live.steps.find((x) => x.status === 'failed');
     if (!f || (live.status !== 'failed' && !f.waiting)) return;
     const key = `${live.startedAt}:${f.idx}`;
@@ -86,7 +93,8 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
     const host = new URL(draft.startUrl).host;
     let tab = draft.tabId ? await chrome.tabs.get(draft.tabId).catch(() => null) : null;
     if (!tab?.url?.includes(`//${host}`)) tab = (await chrome.tabs.query({})).find((t) => t.url?.includes(`//${host}`)) ?? null;
-    tab ??= await chrome.tabs.create({ url: draft.startUrl, active: true });
+    tab ??= await openTab(draft.startUrl);
+    await showPanelOn(tab.id); // the replayed tab comes to the front: the panel must be there too
     const production = isProductionUrl(draft.startUrl, environmentsOf(app.data?.manifest ?? null, app.active?.baseUrl ?? draft.startUrl));
     const r = await send<{ ok?: boolean; error?: string }>({ type: 'LIVE_START', draftId: draft.id, tabId: tab.id, production, profile: app.data?.manifest?.siteProfile });
     if (r?.error) setErr(r.error);

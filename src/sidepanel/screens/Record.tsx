@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { openTab, showPanelOn } from '../tabs';
 import { hasSiteAccess, originPattern, requestSiteAccess } from '../../shared/storage';
 import { environmentsOf } from '../../core/environments';
 import { StepRow } from '../components/StepList';
@@ -121,7 +122,7 @@ function StartRecording() {
 
   async function openSite(): Promise<void> {
     const url = new URL(app.data?.manifest?.project.homePath ?? '/', base + '/').href;
-    const t = await chrome.tabs.create({ url, active: true });
+    const t = await openTab(url);
     setTabId(t.id ?? null);
   }
 
@@ -133,6 +134,7 @@ function StartRecording() {
     setBusy(true);
     setErr(null);
     app.clearRecError();
+    await showPanelOn(tabId); // the recorded tab comes to the front: the panel must be there too
     const r = await send<{ draftId?: string; error?: string }>({ type: 'REC_START', projectId: p.id, page: page.trim() || 'home', feature: feature.trim() || 'general', tabId, screenshots, mode });
     setBusy(false);
     if (r?.error) setErr(r.error);
@@ -292,7 +294,7 @@ function Recording() {
       {speech.error === 'mic-permission' && (
         <div className="alert warn row">
           <span className="grow">Chrome needs your OK to use the microphone.</span>
-          <button className="btn sm" onClick={() => void chrome.tabs.create({ url: chrome.runtime.getURL('mic.html') })}>Allow microphone</button>
+          <button className="btn sm" onClick={() => void openTab(chrome.runtime.getURL('mic.html'))}>Allow microphone</button>
         </div>
       )}
       {speech.error && speech.error !== 'mic-permission' && <div className="alert warn">Voice: {speech.error}</div>}

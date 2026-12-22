@@ -1,4 +1,4 @@
-// qa-forge-rules v7
+// qa-forge-rules v8
 /**
  * QA Forge rules library: reusable checks used by tests that QA Forge generates from AI test plans.
  * Added to the project (src/rules/qa-forge-rules.ts) automatically; safe to read and edit.
@@ -262,15 +262,41 @@ export async function productNames(page: Page): Promise<string[]> {
  * The page's path is exactly this (under the site's base path; query ignored). For apps with hash routes give the
  * route too: "/#/orders" checks the path and the hash route.
  */
+/**
+ * A path part that changes on every visit (a sign-in page's "/referer/<the previous page, encoded>", session
+ * tokens, UUIDs, long hex ids): it matches any value of the same kind. Readable names never count as changing.
+ */
+export function isChangingPart(part: string): boolean {
+  if (part.length < 16 || !/^[A-Za-z0-9_\-+=%.~,]+$/.test(part)) return false;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(part)) return true;
+  if (/^[0-9a-f]+$/i.test(part) && /\d/.test(part) && /[a-f]/i.test(part)) return true;
+  const digits = (part.match(/\d/g) ?? []).length;
+  return part.length >= 20 && /[A-Z]/.test(part) && /[a-z]/.test(part) && digits >= 2 && (part.match(/-/g) ?? []).length < 2;
+}
+
+/** Same page path, where parts that change on every visit may differ (trailing / ignored). */
+export function samePagePath(want: string, got: string): boolean {
+  const a = want.replace(/\/+$/, '').split('/');
+  const b = got.replace(/\/+$/, '').split('/');
+  return a.length === b.length && a.every((x, i) => x === b[i] || (isChangingPart(x) && isChangingPart(b[i])));
+}
+
 export async function landsOnPath(page: Page, path: string): Promise<void> {
   if (!norm(path)) throw new Error('landsOnPath(): give the path');
   const [p, route] = path.split('#');
-  const want = (sitePath(p || '/').replace(/\/+$/, '') || '/') + (route !== undefined ? `#${route}` : '');
+  const wantPath = sitePath(p || '/').replace(/\/+$/, '') || '/';
+  const want = wantPath + (route !== undefined ? `#${route}` : '');
   const got = (): string => {
     const u = new URL(page.url());
     return (u.pathname.replace(/\/+$/, '') || '/') + (route !== undefined ? `#${u.hash.slice(1).split('?')[0]}` : '');
   };
-  await expect.poll(got, { message: `should land on ${want}` }).toBe(want);
+  // the page counts as `want` when only its changing parts differ; otherwise the report shows where it really is
+  const seen = (): string => {
+    const now = got();
+    const [gp, gr] = now.split('#');
+    return samePagePath(wantPath, gp) && (route === undefined || gr === route) ? want : now;
+  };
+  await expect.poll(seen, { message: `should land on ${want}` }).toBe(want);
 }
 
 export async function expectPageKind(page: Page, kind: string): Promise<void> {
