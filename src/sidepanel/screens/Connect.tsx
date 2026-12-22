@@ -164,7 +164,7 @@ function TokenGuide() {
             <span>Pull requests</span><b>Read and write</b>
             <span>Issues (draft bug reports)</span><b>Read and write</b>
             <span>Workflows</span><b>Read and write</b>
-            <span>Secrets (optional: shows which alert / account secrets are set)</span><b>Read-only</b>
+            <span>Secrets (optional: lets QA Forge save the test account before a run, and see which are set)</span><b>Read and write</b>
             <span>Administration (only for "New project")</span><b>Read and write</b>
             <span>Metadata</span><b>Read (automatic)</b>
           </div>

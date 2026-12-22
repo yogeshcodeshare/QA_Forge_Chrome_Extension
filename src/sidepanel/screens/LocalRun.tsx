@@ -1,4 +1,5 @@
 import { folderProblem } from '../../core/setup';
+import { sessionAccount } from '../components/TestAccount';
 import { currentOs, runnerInstaller, terminalName } from '../../shared/os';
 import { useEffect, useState } from 'react';
 import { browsersParam, cleanBrowsers } from '../../core/browsers';
@@ -70,7 +71,7 @@ export function useSession(): Session | null {
 // One list of "couldn't start the browser" errors, shared with the failure explanations.
 export const SETUP_ERROR = SETUP;
 
-export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }) => void }) {
+export function LocalSetup({ projectId, onReady }: { projectId: string; onReady: (r: { path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean; envKeys?: string[]; runnerVersion?: string }) => void }) {
   const env = useLocalEnv(projectId);
   const { state, hello, runnerMsg, check, path, job } = env;
   // On by default: a folder older than GitHub ran old tests, or none ("0/0 passed").
@@ -82,7 +83,7 @@ export function LocalSetup({ projectId, onReady }: { projectId: string; onReady:
   const repo = app.active && !app.active.local ? `${app.active.owner}/${app.active.repo}` : '';
   const needsBrowser = env.missing.includes('chromium') && !(env.chromeOk && useChrome);
 
-  useEffect(() => onReady({ path, ok: state === 'ok' && !!check?.ok, pull, headed, useChrome: useChrome && env.chromeOk }), [path, state, check, pull, headed, useChrome, env.chromeOk, onReady]);
+  useEffect(() => onReady({ path, ok: state === 'ok' && !!check?.ok, pull, headed, useChrome: useChrome && env.chromeOk, envKeys: check?.envKeys, runnerVersion: hello?.version }), [path, state, check, pull, headed, useChrome, env.chromeOk, onReady, hello?.version]);
 
   return (
     <div className="box stack" aria-label="Local runner">
@@ -162,10 +163,11 @@ export function JobLog({ job, log, err, onStop }: { job: string | null; log: str
 }
 
 export async function startLocal(rec: RunRecord, plan: RunPlan, opts: { path: string; pull: boolean; headed: boolean; useChrome?: boolean }): Promise<void> {
+  const account = sessionAccount(rec.projectId); // typed in this panel session; memory only
   session = { runId: rec.id, projectPath: opts.path, tests: [], total: 0, log: [], done: false };
   emit();
   await db.putRun({ ...rec, mode: 'local', status: 'in_progress', phase: 'Starting the browser', localOpts: { headed: opts.headed, useChrome: !!opts.useChrome } });
-  runner.run({ projectPath: opts.path, grep: plan.grep, grepInvert: plan.grepInvert || undefined, baseUrl: rec.baseUrl || undefined, headed: opts.headed, pull: opts.pull, useChrome: opts.useChrome, browsers: browsersParam(cleanBrowsers(rec.browsers)) || undefined }, (e: RunnerEvent) => void onEvent(rec.id, e));
+  runner.run({ projectPath: opts.path, grep: plan.grep, grepInvert: plan.grepInvert || undefined, baseUrl: rec.baseUrl || undefined, headed: opts.headed, pull: opts.pull, useChrome: opts.useChrome, browsers: browsersParam(cleanBrowsers(rec.browsers)) || undefined, account }, (e: RunnerEvent) => void onEvent(rec.id, e));
 }
 
 async function onEvent(runId: string, e: RunnerEvent): Promise<void> {

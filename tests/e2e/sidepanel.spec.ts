@@ -774,7 +774,8 @@ test('Checklist import (G4): Excel → columns → preview → test cases on Git
   await expect(panel.getByLabel('What to plan')).toHaveValue(/^TC-CHECKOUT-GEN-\d{3} Apply coupon: Add a product. Apply coupon TEST10$/);
 });
 
-test('Login for tests (G7): a run with signed-in tests says which account secrets are missing; this Chrome leaves them out', async ({ panel, gh }) => {
+test('Login for tests (G7): before a run with signed-in tests, QA Forge asks for the missing test account and saves it as encrypted GitHub secrets', async ({ panel, gh }) => {
+  // Arrange: one sanity test starts signed in; the repo has only the email secret
   const repo = gh.repos['tester/Lego_QA_Forge'];
   const auto = Object.keys(repo.files).filter((f) => /^testcases\/.+\.json$/.test(f) && !f.includes('schema') && JSON.parse(repo.files[f]).automation === 'automated' && JSON.parse(repo.files[f]).suites.includes('sanity'));
   const loginPath = auto[0];
@@ -787,21 +788,54 @@ test('Login for tests (G7): a run with signed-in tests says which account secret
   await skipSetup(panel);
   await panel.getByRole('button', { name: 'Run', exact: true }).click();
   await panel.getByRole('button', { name: 'Run sanity' }).click();
-  const note = panel.getByRole('note', { name: 'Test account' });
-  await expect(note).toContainText('1 test starts signed in with the test account, but the repo has no TEST_USER_PASSWORD secret: they will be skipped.');
-  await expect(note.getByRole('link', { name: "Open the repo's secrets" })).toHaveAttribute('href', 'https://github.com/tester/Lego_QA_Forge/settings/secrets/actions');
-  await panel.screenshot({ path: 'test-results/shots/run-login.png', fullPage: true });
-  await panel.getByRole('button', { name: '🖥 On this PC (watch)' }).click();
-  await expect(note).toContainText(".env on this PC");
+  const box = panel.getByRole('group', { name: 'Test account' });
+  await expect(box).toContainText('1 test starts signed in with the test account, but the repo has no TEST_USER_EMAIL / TEST_USER_PASSWORD secret: they would be skipped.');
+  await expect(box.getByRole('link', { name: "Open the repo's secrets" })).toHaveAttribute('href', 'https://github.com/tester/Lego_QA_Forge/settings/secrets/actions');
+  const save = box.getByRole('button', { name: 'Save as GitHub secrets' });
+  await expect(save).toBeDisabled();
+  await box.screenshot({ path: 'test-results/shots/run-login.png' });
+
+  // Act: enter the test account and save it
+  await box.getByLabel('Test account email').fill('qa.user@example.test');
+  await box.getByLabel('Test account password').fill('Not-Real-123');
+  await save.click();
+
+  // Assert: both secrets saved, sealed (the value never travels in clear), and the box says so
+  await expect(box).toContainText('Saved as the GitHub secrets TEST_USER_EMAIL and TEST_USER_PASSWORD');
+  expect(gh.calls.filter((c) => c.startsWith('PUT secret'))).toEqual(['PUT secret TEST_USER_EMAIL', 'PUT secret TEST_USER_PASSWORD']);
+  expect(repo.secrets).toEqual(['TEST_USER_EMAIL', 'TEST_USER_PASSWORD']);
+  expect(JSON.stringify(repo.sealed)).not.toMatch(/qa\.user|Not-Real/);
+  // In this Chrome, signed-in tests are left out (they need the runner or GitHub)
   await panel.getByRole('button', { name: '🧩 In this Chrome' }).click();
-  await expect(note).toContainText('they run with the runner or on GitHub, not in this Chrome');
-  // With both secrets the note goes away.
-  repo.secrets = ['TEST_USER_EMAIL', 'TEST_USER_PASSWORD'];
+  await expect(panel.getByRole('note', { name: 'Test account' })).toContainText('they run with the runner or on GitHub, not in this Chrome');
+  // With both secrets nothing is asked
   await panel.getByRole('button', { name: 'Cancel' }).click();
   await panel.getByRole('button', { name: 'Run sanity' }).click();
   await expect(panel.getByRole('group', { name: 'Browsers' })).toBeVisible();
-  await expect(note).toHaveCount(0);
-  expect(gh.calls.filter((c) => c.endsWith('/actions/secrets'))).toHaveLength(2);
+  await expect(box).toHaveCount(0);
+});
+
+test('Login for tests: a token that may not save secrets gets told how to fix it', async ({ panel, gh }) => {
+  // Arrange
+  const repo = gh.repos['tester/Lego_QA_Forge'];
+  const f = Object.keys(repo.files).find((x) => /^testcases\/.+\.json$/.test(x) && !x.includes('schema') && JSON.parse(repo.files[x]).automation === 'automated' && JSON.parse(repo.files[x]).suites.includes('sanity'))!;
+  repo.files[f] = repo.commits.at(-1)!.files[f] = JSON.stringify({ ...JSON.parse(repo.files[f]), login: true });
+  repo.secrets = [];
+  gh.secretsReadOnly = true;
+  await connect(panel, gh.token);
+  await panel.getByRole('radio', { name: /Lego_QA_Forge/ }).check();
+  await panel.getByRole('button', { name: 'Add project' }).click();
+  await skipSetup(panel);
+  await panel.getByRole('button', { name: 'Run', exact: true }).click();
+  await panel.getByRole('button', { name: 'Run sanity' }).click();
+  const box = panel.getByRole('group', { name: 'Test account' });
+  // Act
+  await box.getByLabel('Test account email').fill('qa.user@example.test');
+  await box.getByLabel('Test account password').fill('Not-Real-123');
+  await box.getByRole('button', { name: 'Save as GitHub secrets' }).click();
+  // Assert
+  await expect(box.getByRole('alert')).toContainText('Give it "Secrets: Read and write"');
+  expect(repo.secrets).toEqual([]);
 });
 
 test('All runs visible (G1): the nightly and pull-request runs from GitHub show on Home and in Recent runs, with their results', async ({ panel, gh }) => {

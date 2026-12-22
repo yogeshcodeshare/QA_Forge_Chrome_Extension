@@ -37,7 +37,26 @@ export function checkProject(projectPath) {
   } catch {
     /* ignore */
   }
-  return { ok: true, path: p, cli, branch, commit, dirty, name, chrome: !!findChrome(), channelSupport, tools: playwrightTools(p) };
+  return { ok: true, path: p, cli, branch, commit, dirty, name, chrome: !!findChrome(), channelSupport, tools: playwrightTools(p), envKeys: envKeys(p) };
+}
+
+/**
+ * Which test settings the project's .env has a value for: NAMES only (TEST_USER_EMAIL, …), never the values,
+ * so the panel can ask for a missing test account before a run.
+ */
+export function envKeys(p) {
+  let text = '';
+  try {
+    text = readFileSync(path.join(p, '.env'), 'utf8');
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:export\s+)?(TEST_[A-Z0-9_]+)\s*=\s*(.*)$/);
+    if (m && m[2].replace(/\s+#.*$/, '').replace(/^(['"])(.*)\1$/, '$2').trim()) out.push(m[1]);
+  }
+  return [...new Set(out)];
 }
 
 /** The installed Google Chrome, if any (used for visible runs when Playwright's Chromium can't start). */

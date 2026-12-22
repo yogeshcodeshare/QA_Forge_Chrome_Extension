@@ -5,7 +5,7 @@ import { storage } from '../../shared/storage';
 import { runner } from '../screens/LocalRun';
 
 /** The runner version this build of the extension expects (runner/host.mjs VERSION). */
-export const RUNNER_VERSION = '0.14.5';
+export const RUNNER_VERSION = '0.14.6';
 
 export interface Hello {
   version: string;

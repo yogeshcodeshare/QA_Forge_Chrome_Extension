@@ -12,7 +12,9 @@
  * Protocol (Chrome Native Messaging: 4-byte little-endian length + UTF-8 JSON, both directions):
  *   → {type:'hello'}                                   ← {type:'hello', version, node, platform}
  *   → {type:'check', projectPath}                      ← {type:'check', ok, reason?, branch?, commit?, dirty?}
- *   → {type:'run', projectPath, grep, grepInvert?, baseUrl?, headed?, pull?, useChrome?, browsers?}
+ *   → {type:'run', projectPath, grep, grepInvert?, baseUrl?, headed?, pull?, useChrome?, browsers?, account?}
+ *     account: {email, password} the tester typed for this run: given to the tests as TEST_USER_EMAIL / TEST_USER_PASSWORD
+ *        (beats .env), only in the test process's memory: never written, logged or sent back
  *     browsers: "webkit,mobile-safari" (G11); Playwright's WebKit / Firefox are downloaded once when missing
  *        ← {type:'log', text} … ← {type:'event', ev:'begin'|'testBegin'|'step'|'testEnd'|'end', …} … ← {type:'done', code, results}
  *   → {type:'stop'}                                    ← {type:'stopped'}
@@ -39,7 +41,16 @@ import { AGENTS, AGENT_CLIS, TARGET, agentArgs, agentLine, codexAgentArgs, codex
 import { REPO, cloneSteps, parseBrowsers, pickFolder, playwrightTools } from './setup.mjs';
 import { askArgs, askCommand, askInput, askProblem, claudeAnswer, imageFiles } from './ask.mjs';
 
-export const VERSION = '0.14.5';
+export const VERSION = '0.14.6';
+
+/** A test account sent for one run: two short strings, or nothing. */
+export function runAccount(a) {
+  if (!a || typeof a !== 'object') return null;
+  const email = typeof a.email === 'string' ? a.email.trim() : '';
+  const password = typeof a.password === 'string' ? a.password : '';
+  if (!email || !password || email.length > 320 || password.length > 512 || /[\r\n\0]/.test(email + password)) return null;
+  return { email, password };
+}
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPORTER = path.join(HERE, 'reporter.cjs');
 const MAX_MSG = 1024 * 1024 - 1024; // Chrome's limit for host → extension messages is 1 MB
@@ -47,7 +58,7 @@ const DEBUG = process.env.QA_FORGE_RUNNER_DEBUG === '1'; // prints commands and 
 
 // ---------- split modules (Phase 3.6) ----------
 export { encode, createDecoder } from './protocol.mjs';
-export { checkProject, findChrome, machineTools, insideDir, failureShots, slimResults } from './project.mjs';
+export { checkProject, envKeys, findChrome, machineTools, insideDir, failureShots, slimResults } from './project.mjs';
 export { changedFiles, PROTECTED, protectedChange, SKIP_DIR, readChanges } from './git.mjs';
 import { encode, createDecoder } from './protocol.mjs';
 import { checkProject, findChrome, machineTools, failureShots, slimResults } from './project.mjs';
@@ -92,6 +103,11 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
     // .env / qa-forge.project.json decide, unless QA Forge explicitly sends a target URL.
     delete env.BASE_URL;
     if (msg.baseUrl) env.BASE_URL = String(msg.baseUrl);
+    const acc = runAccount(msg.account);
+    if (acc) {
+      env.TEST_USER_EMAIL = acc.email;
+      env.TEST_USER_PASSWORD = acc.password;
+    }
     delete env.PW_CHANNEL;
     delete env.QA_BROWSERS;
     if (browsers.list.length) env.QA_BROWSERS = browsers.list.join(',');
@@ -388,7 +404,7 @@ export function startHost({ stdin = process.stdin, stdout = process.stdout, exit
         return send({ type: 'hello', version: VERSION, node: process.version, platform: process.platform, ...machineTools() });
       case 'check': {
         const c = checkProject(msg.projectPath);
-        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name, chrome: c.chrome, channelSupport: c.channelSupport, tools: c.tools });
+        return send({ type: 'check', ok: c.ok, reason: c.reason, branch: c.branch, commit: c.commit, dirty: c.dirty, name: c.name, chrome: c.chrome, channelSupport: c.channelSupport, tools: c.tools, envKeys: c.envKeys });
       }
       case 'run':
         return run(msg);

@@ -107,7 +107,11 @@ export class GitHubClient {
       if (err.name === 'TimeoutError' || err.name === 'AbortError') throw new GitHubError(0, `GitHub did not answer within ${REQUEST_TIMEOUT_MS / 1000} s (${method} ${path.split('?')[0]}). Check the internet connection and try again.`, 'GH_NETWORK');
       throw new GitHubError(0, `Network error: ${err.message}`, 'GH_NETWORK');
     }
-    if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T;
+    if (res.ok) {
+      if (res.status === 204) return undefined as T;
+      const text = await res.text(); // some answers (e.g. 201 for a new secret) have no body
+      return (text ? JSON.parse(text) : undefined) as T;
+    }
     const retryAfter = Number(res.headers.get('retry-after') ?? '');
     const limited = res.status === 429 || (res.status === 403 && (retryAfter > 0 || res.headers.get('x-ratelimit-remaining') === '0'));
     if (limited && attempt < 3) {
@@ -292,6 +296,16 @@ export class GitHubClient {
 
   /** Create a label if the repository doesn't have it yet. */
   /** G7: names of the repo's Actions secrets (values are never readable). null = not allowed to look. */
+  /**
+   * Save an Actions secret. The value is sealed with the repo's public key here, so it goes to GitHub encrypted
+   * and nobody (QA Forge included) can read it back. Needs the token's "Secrets: Read and write" permission.
+   */
+  async putSecret(owner: string, repo: string, name: string, value: string): Promise<void> {
+    const { key_id, key } = await this.request<{ key_id: string; key: string }>('GET', `/repos/${owner}/${repo}/actions/secrets/public-key`);
+    const { sealForGitHub } = await import('./sealedBox');
+    await this.request('PUT', `/repos/${owner}/${repo}/actions/secrets/${encodeURIComponent(name)}`, { encrypted_value: sealForGitHub(key, value), key_id });
+  }
+
   async listSecretNames(owner: string, repo: string): Promise<string[] | null> {
     try {
       const r = await this.request<{ secrets: { name: string }[] }>('GET', `/repos/${owner}/${repo}/actions/secrets?per_page=100`);

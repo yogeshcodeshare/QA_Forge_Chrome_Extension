@@ -61,6 +61,8 @@ export interface ProjectCheck {
   channelSupport?: boolean;
   /** Playwright downloads this project needs, and whether they are on this PC. */
   tools?: Record<string, { revision: string; installed: boolean }>;
+  /** Runner 0.14.6+: TEST_* names the project's .env has a value for (names only, never values). */
+  envKeys?: string[];
 }
 
 type Port = chrome.runtime.Port;
@@ -126,7 +128,7 @@ export class LocalRunner {
   }
 
   /** Start a run; `onEvent` receives progress until `done` (or an error/disconnect). */
-  run(opts: { projectPath: string; grep: string; grepInvert?: string; baseUrl?: string; headed: boolean; pull: boolean; useChrome?: boolean; browsers?: string }, onEvent: (e: RunnerEvent) => void): void {
+  run(opts: { projectPath: string; grep: string; grepInvert?: string; baseUrl?: string; headed: boolean; pull: boolean; useChrome?: boolean; browsers?: string; account?: { email: string; password: string } }, onEvent: (e: RunnerEvent) => void): void {
     const port = this.connect();
     const on = (m: Record<string, unknown>): void => {
       if (m.type === '__disconnected__') {

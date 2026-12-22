@@ -13,6 +13,7 @@ import { BROWSERS, browsersLabel, cleanBrowsers, type BrowserKey } from '../../c
 import { storage } from '../../shared/storage';
 import { startCloudRun, startTabRun } from '../runStart';
 import { Results } from './RunResults';
+import { CloudAccount, LocalAccount, runnerTakesAccount } from '../components/TestAccount';
 
 type View = { kind: 'home' } | { kind: 'consent'; suite: string; sel?: Selection } | { kind: 'run'; id: string } | { kind: 'trends' };
 
@@ -156,7 +157,7 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
   // In this Chrome (plan 1C): which of the chosen tests the extension can run itself.
   const [tabPlan, setTabPlan] = useState<{ runnable: SpecCase[]; notHere: { id: string; title: string; reason: string }[] } | null>(null);
   const [tabErr, setTabErr] = useState<string | null>(null);
-  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean }>({ path: '', ok: false, pull: true, headed: true, useChrome: true });
+  const [local, setLocal] = useState<{ path: string; ok: boolean; pull: boolean; headed: boolean; useChrome: boolean; envKeys?: string[]; runnerVersion?: string }>({ path: '', ok: false, pull: true, headed: true, useChrome: true });
   const onLocalReady = useCallback((r: typeof local) => setLocal(r), []);
 
   const isProd = env?.production;
@@ -304,12 +305,15 @@ function Consent({ suite, sel, onCancel, onStarted }: { suite: string; sel?: Sel
         </label>
       )}
 
-      {login && (
+      {mode === 'cloud' && app.gh && (
+        <CloudAccount gh={app.gh} owner={p.owner} repo={p.repo} loginCases={loginCases} secrets={secrets} envName={env?.name} production={prod} onSaved={() => void app.gh!.listSecretNames(p.owner, p.repo).then(setSecrets)} />
+      )}
+      {mode === 'local' && local.ok && (
+        <LocalAccount projectId={p.id} loginCases={loginCases} envKeys={local.envKeys} envName={env?.name} runnerOld={!runnerTakesAccount(local.runnerVersion)} />
+      )}
+      {login && mode === 'tab' && (
         <div className="alert warn" role="note" aria-label="Test account">
-          🔑 {login}{' '}
-          {mode === 'cloud' && secrets !== undefined && (
-            <a href={`https://github.com/${p.id}/settings/secrets/actions`} target="_blank" rel="noreferrer">Open the repo's secrets</a>
-          )}
+          🔑 {login}
         </div>
       )}
 

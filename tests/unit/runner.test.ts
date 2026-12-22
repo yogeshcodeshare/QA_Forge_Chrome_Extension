@@ -1,8 +1,10 @@
 import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JS module (the runner ships without a build step)
-import { checkProject, createDecoder, encode, slimResults } from '../../runner/host.mjs';
+import { checkProject, createDecoder, encode, envKeys, runAccount, slimResults } from '../../runner/host.mjs';
 // @ts-expect-error plain JS module
 import { agentArgs, agentLine, agentPrompt, codexAgentArgs, codexAgentInput, codexLine, TARGET } from '../../runner/agents.mjs';
 
@@ -63,7 +65,7 @@ describe('runner: host process', () => {
   it('answers hello and refuses unknown or invalid requests', async () => {
     const s = session();
     s.send({ type: 'hello' });
-    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.14.5', git: true });
+    expect(await s.next((m) => m.type === 'hello')).toMatchObject({ version: '0.14.6', git: true });
     s.send({ type: 'rm -rf' });
     expect(await s.next((m) => m.type === 'error')).toMatchObject({ message: 'Unknown message.' });
     s.send({ type: 'run', projectPath: 'C:/Windows', grep: 'x' });
@@ -293,5 +295,29 @@ describe('runner: a whole local run (Phase 0.1)', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('test account for a PC run (runner 0.14.6)', () => {
+  it('reports which TEST_ names .env has a value for, never the values', async () => {
+    // Arrange
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaf-env-'));
+    fs.writeFileSync(path.join(dir, '.env'), 'BASE_URL=https://x.test\nTEST_USER_EMAIL="qa@x.test"\nTEST_USER_PASSWORD=\n# TEST_OTP=1\nexport TEST_USER_EMAIL_QA=a@b.test # note\nTEST_CARD_NUMBER=""\n');
+    // Act
+    const keys = envKeys(dir);
+    // Assert
+    expect(keys).toEqual(['TEST_USER_EMAIL', 'TEST_USER_EMAIL_QA']);
+    expect(JSON.stringify(keys)).not.toContain('@');
+    expect(envKeys(path.join(dir, 'missing'))).toEqual([]);
+  });
+
+  it('accepts only a plain email + password pair', async () => {
+    // Arrange
+    // Act + Assert
+    expect(runAccount({ email: ' qa@x.test ', password: 'p w' })).toEqual({ email: 'qa@x.test', password: 'p w' });
+    expect(runAccount({ email: 'qa@x.test', password: '' })).toBeNull();
+    expect(runAccount({ email: 'qa@x.test\nEVIL=1', password: 'x' })).toBeNull();
+    expect(runAccount('qa@x.test')).toBeNull();
+    expect(runAccount(undefined)).toBeNull();
   });
 });

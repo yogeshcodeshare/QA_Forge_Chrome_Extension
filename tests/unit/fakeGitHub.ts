@@ -1,4 +1,5 @@
 import * as fs from 'node:fs';
+import nacl from 'tweetnacl';
 import * as path from 'node:path';
 
 /**
@@ -15,6 +16,8 @@ export interface FakeRepo {
   branches?: Record<string, string>;
   /** Actions secret names (G7). */
   secrets?: string[];
+  /** Sealed values QA Forge saved (name → base64 encrypted_value), to open in tests with `secretKey`. */
+  sealed?: Record<string, string>;
 }
 
 export interface FakeState {
@@ -35,6 +38,10 @@ export interface FakeState {
   /** Zip returned as the run's "qa-forge-results" artifact. */
   artifactZip?: Uint8Array;
   runConclusion?: 'success' | 'failure';
+  /** The repos' Actions public key pair (base64), made on first use. */
+  secretKey?: { publicKey: string; secretKey: string };
+  /** The token may read secret names but not save secrets (403 on save). */
+  secretsReadOnly?: boolean;
 }
 
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64');
@@ -109,6 +116,25 @@ export function fakeFetch(state: FakeState): typeof fetch {
     const repo = state.repos[key];
     if (!repo) return json(404, { message: 'Not Found' });
 
+    if (rest === '/actions/secrets/public-key') {
+      if (state.secretsReadOnly) return json(403, { message: 'Resource not accessible by personal access token' });
+      if (!state.secretKey) {
+        const kp = nacl.box.keyPair();
+        state.secretKey = { publicKey: Buffer.from(kp.publicKey).toString('base64'), secretKey: Buffer.from(kp.secretKey).toString('base64') };
+      }
+      return json(200, { key_id: 'kid-1', key: state.secretKey.publicKey });
+    }
+    const secretPut = rest.match(/^\/actions\/secrets\/([A-Za-z0-9_]+)$/);
+    if (secretPut && method === 'PUT') {
+      if (state.secretsReadOnly) return json(403, { message: 'Resource not accessible by personal access token' });
+      if (body?.key_id !== 'kid-1' || typeof body?.encrypted_value !== 'string') return json(422, { message: 'Bad secret' });
+      const name = secretPut[1];
+      const isNew = !(repo.secrets ?? []).includes(name);
+      repo.secrets = [...new Set([...(repo.secrets ?? []), name])];
+      repo.sealed = { ...(repo.sealed ?? {}), [name]: body.encrypted_value };
+      state.calls.push(`PUT secret ${name}`);
+      return new Response(null, { status: isNew ? 201 : 204 });
+    }
     if (rest.startsWith('/actions/secrets')) return json(200, { total_count: (repo.secrets ?? []).length, secrets: (repo.secrets ?? []).map((name) => ({ name })) });
     if (rest === '') return json(200, { full_name: key, name: m[2], owner: { login: m[1] }, private: repo.private, default_branch: repo.default_branch, html_url: `https://github.com/${key}` });
     // An empty repo (made on github.com without files): like GitHub, the Git Data API refuses until a first commit
