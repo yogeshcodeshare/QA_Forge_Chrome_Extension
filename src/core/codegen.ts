@@ -1,4 +1,5 @@
 import { aaaComments, aaaSections, aaaTail, type StepPhase } from './aaa';
+import { pagePattern } from './urlMatch';
 import { signedInDraft } from './login';
 import { SECRET_VALUE } from './sensitive';
 import { riskOf, riskTag } from './risk';
@@ -318,7 +319,8 @@ export function generate(recorded: Draft, tc: TestCase, baseUrl: string | string
           }
         })();
         // Path must end there: "/adults-gifts" or "/adults-gifts?p=2", not "/adults-gifts-sale".
-        const url = `await expect(page).toHaveURL(new RegExp(${str(escapeRegex(path) + '(\\?|#|$)')}));`;
+        // parts that change on every visit ("/referer/<encoded>", tokens) match any value
+        const url = `await expect(page).toHaveURL(new RegExp(${str(pagePattern(path, escapeRegex))}));`;
         return s.value ? `${url}
       await expect(page.locator('h1').first()).toContainText(${str(s.value)}, { ignoreCase: true });` : url;
       }

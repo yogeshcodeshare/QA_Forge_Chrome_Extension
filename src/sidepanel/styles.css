@@ -358,3 +358,11 @@ tr.siteedit td { background: var(--soft); }
 .voicebox .voicebtn { position: absolute; top: 7px; right: 6px; }
 .voicebox .muted, .voicebox .alert { margin-top: 4px; }
 
+/* AI working: clock stays in view at the bottom of the panel */
+.aiwait { position: sticky; bottom: 0; z-index: 2; background: var(--bg); border: 1px solid var(--brand); box-shadow: var(--shadow-lg); }
+.aiwait .mono { font-variant-numeric: tabular-nums; }
+.aibar { height: 4px; border-radius: 4px; background: var(--brand-2); overflow: hidden; margin: 6px 0 4px; }
+.aibar span { display: block; height: 100%; width: 35%; border-radius: 4px; background: var(--grad); animation: aibar 1.4s ease-in-out infinite; }
+@keyframes aibar { 0% { transform: translateX(-100%); } 100% { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .aibar span { animation: none; width: 100%; opacity: .6; } }
+

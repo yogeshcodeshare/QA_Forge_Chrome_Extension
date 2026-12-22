@@ -445,7 +445,8 @@ export function generateSpec(c: SpecInput): string {
   }
   // a flow through several pages on a slow site needs more than the default test time
   if (c.plan.filter((p) => ['open', 'openAnyProduct', 'reopenProduct', 'clickNewTab', 'back'].includes(p.do)).length >= 3) L.push(`    test.slow(); // opens several pages`);
-  if (usesData) L.push(`    const d = (data as Record<string, Record<string, Record<string, string>>>).ai[${q(c.id)}];`);
+  // data.json may hold other keys too (e.g. the template's "$comment" text): read only its "ai" block
+  if (usesData) L.push(`    const d = (data as unknown as { ai: Record<string, Record<string, string>> }).ai[${q(c.id)}];`);
   // GAP-12: Arrange / Act / Assert
   const sections = aaaSections(c.plan.map(phaseOf));
   c.plan.forEach((p, i) => {

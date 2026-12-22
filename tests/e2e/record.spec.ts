@@ -413,15 +413,31 @@ test('Live replay: runs the recording in the tab, pauses for a manual step, then
   await expect(site).toHaveURL(`${DEMO}/offers`);
   await expect(panel.getByTestId('live-step').filter({ hasText: '✓' })).toHaveCount(await panel.getByTestId('live-step').count());
 
-  // The site changes: the replay stops at the failing check with a clear message.
+  // The site changes: the replay waits at the failing check with a clear message and Retry / Skip step / Stop.
+  OFFERS_TITLE = 'Cyber Monday offers';
+  await site.goto(`${DEMO}/`);
+  await panel.getByRole('button', { name: '▶ Replay' }).click();
+  await expect(panel.getByTestId('live-status')).toHaveText('paused', { timeout: 30_000 });
+  await panel.getByRole('button', { name: 'Skip step' }).click(); // the manual OTP step
+  const stuck = panel.getByRole('alert', { name: 'Step failed' });
+  await expect(stuck).toContainText('Brick Friday offers', { timeout: 30_000 });
+  await panel.screenshot({ path: 'test-results/shots/live-failed.png' });
+  // The tester fixes the page in the tab and retries: the replay goes on from that step and passes.
+  OFFERS_TITLE = 'Brick Friday offers';
+  await site.reload();
+  await stuck.getByRole('button', { name: /Retry step/ }).click();
+  await expect(panel.getByTestId('live-status')).toHaveText('passed', { timeout: 30_000 });
+
+  // Skipping a failed step goes on to the end, but the replay can't count as passed.
   OFFERS_TITLE = 'Cyber Monday offers';
   await site.goto(`${DEMO}/`);
   await panel.getByRole('button', { name: '▶ Replay' }).click();
   await expect(panel.getByTestId('live-status')).toHaveText('paused', { timeout: 30_000 });
   await panel.getByRole('button', { name: 'Skip step' }).click();
+  await expect(stuck).toBeVisible({ timeout: 30_000 });
+  await stuck.getByRole('button', { name: /Skip step/ }).click();
   await expect(panel.getByTestId('live-status')).toHaveText('failed', { timeout: 30_000 });
-  await expect(panel.getByTestId('live-step').filter({ hasText: '✗' })).toContainText('Brick Friday offers');
-  await panel.screenshot({ path: 'test-results/shots/live-failed.png' });
+  await expect(panel.getByTestId('live-step').filter({ hasText: 'Skipped after it failed' })).toContainText('Brick Friday offers');
   OFFERS_TITLE = 'Brick Friday offers';
 });
 
@@ -457,6 +473,7 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
       ] }));
     }
     if (prompt.includes('TASK: Write the test cases')) {
+      await new Promise((r) => setTimeout(r, 2500)); // a slow AI: the panel shows it is working
       return reply(JSON.stringify({ testCases: [
         { title: 'Shop now opens the offers page', technique: 'positive', scenario: 'Hero banner leads to its offer', description: 'From the tester narration', priority: 'p1', page: 'home', feature: 'banner', suites: ['sanity'], steps: ['Open the home page', 'Click "Shop now"'], testData: {}, expected: 'Heading "Brick Friday offers"', covers: ['R1'], automation: 'automated',
           plan: [{ do: 'open', path: '/', say: 'Open the home page' }, { do: 'click', text: 'Shop now', say: 'Click "Shop now" on the hero banner' }, { do: 'headingContains', text: 'Brick Friday offers', say: 'The offers page opens' }, { do: 'rm -rf', say: 'bad step' }] },
@@ -523,6 +540,12 @@ test('AI feature flow: record a feature → AI understands, asks, suggests check
   await panel.getByLabel(/Banner image loads/).check();
   await expect(panel.getByText('Sources')).toBeVisible();
   await panel.getByRole('button', { name: 'Write test cases' }).click();
+  // While the AI writes: the button is disabled and shows a clock; a status card with a moving bar says to wait.
+  const working = panel.getByRole('status', { name: 'AI working' });
+  await expect(working).toContainText('Writing test cases');
+  await expect(working.getByLabel('Time waited')).toHaveText(/0:0[1-9]/);
+  await expect(panel.getByRole('button', { name: /Writing test cases/ })).toBeDisabled();
+  await panel.screenshot({ path: 'test-results/shots/ai-writing.png' });
   await expect(panel.getByRole('article')).toHaveCount(3);
   const writePrompt = prompts.find((p) => p.includes('TASK: Write the test cases')) ?? '';
   expect(writePrompt).toContain('answer: Desktop only for now');

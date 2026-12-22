@@ -112,7 +112,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
             const u = await understand(cfg, draft, imgs ? await shots() : []);
             await setAi({ stage: 'understood', understanding: u, provider: info.name });
           })}>
-            {busy ? <><span className="spin" /> {busy}</> : 'Send to AI →'}
+            {busy ? <BusyLabel label={busy} /> : 'Send to AI →'}
           </button>
         </div>
       )}
@@ -153,7 +153,7 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
               <button className="btn" disabled={!!busy} onClick={() => void run('Looking for extra checks…', async () => {
                 const r = await research(cfg, draft, ai.understanding!);
                 await setAi({ stage: 'researched', checks: r.checks, checkSources: r.sources, chosenChecks: [] });
-              })}>{busy === 'Looking for extra checks…' ? <><span className="spin" /> {busy}</> : 'Suggest extra checks'}</button>
+              })}>{busy === 'Looking for extra checks…' ? <BusyLabel label={busy} /> : 'Suggest extra checks'}</button>
             </>
           ) : (
             <>
@@ -171,12 +171,14 @@ export function FeatureFlow({ draft, save }: { draft: Draft; save: Save }) {
           <button className="btn primary" disabled={!!busy} onClick={() => void run('Writing test cases…', async () => {
             const p = await propose(cfg, draft, ai, imgs ? await shots() : []);
             await setAi({ stage: 'proposed', proposal: p, decisions: {} });
-          })}>{busy === 'Writing test cases…' ? <><span className="spin" /> {busy}</> : 'Write test cases'}</button>
+          })}>{busy === 'Writing test cases…' ? <BusyLabel label={busy} /> : 'Write test cases'}</button>
         </div>
       )}
 
       {/* 3. Proposal: approve / edit / delete / improve */}
       {ai.proposal && <Proposal draft={draft} ai={ai} setAi={setAi} cfg={cfg} busy={busy} run={run} />}
+      {/* last in the flow, so it stays pinned at the bottom of the panel while the AI works */}
+      {busy && <AiWaiting label={busy} local={!!info.local} name={info.name} />}
     </div>
   );
 }
@@ -372,8 +374,8 @@ function Proposal({ draft, ai, setAi, cfg, busy, run }: { draft: Draft; ai: AiSt
         <div className="muted">Paste extra information (e.g. a checklist) and press <b>Add more test cases</b>: the AI adds only what isn't covered yet. Or describe a change and press <b>Rewrite</b> (cases already saved are kept).</div>
         <textarea rows={4} value={feedback} onChange={(e) => setFeedback(e.target.value)} placeholder="e.g. Arabic keyword search works · Empty search shows a validation message · Autosuggest works with arrow keys + Enter" aria-label="Suggestion for the AI" />
         <div className="row">
-          <button className="btn primary grow" disabled={!!busy || !feedback.trim()} onClick={() => void addMore()}>{busy === 'Adding test cases…' ? <><span className="spin" /> {busy}</> : '➕ Add more test cases'}</button>
-          <button className="btn grow" disabled={!!busy || !feedback.trim()} onClick={() => void rewrite()}>{busy === 'Rewriting the test cases…' ? <><span className="spin" /> {busy}</> : '↻ Rewrite with this'}</button>
+          <button className="btn primary grow" disabled={!!busy || !feedback.trim()} onClick={() => void addMore()}>{busy === 'Adding test cases…' ? <BusyLabel label={busy} /> : '➕ Add more test cases'}</button>
+          <button className="btn grow" disabled={!!busy || !feedback.trim()} onClick={() => void rewrite()}>{busy === 'Rewriting the test cases…' ? <BusyLabel label={busy} /> : '↻ Rewrite with this'}</button>
         </div>
         {localErr && <div className="alert bad" role="alert">The AI couldn't do that: {localErr}</div>}
       </div>
@@ -453,3 +455,41 @@ function AiSteps({ ai }: { ai: AiState }) {
     </div>
   );
 }
+
+/**
+ * While the AI works: a clock and what to expect, so a long answer doesn't look stuck. Claude Code / Codex on this
+ * PC can take several minutes for a long recording (QA Forge waits up to 11). Shown at the bottom of the panel.
+ */
+function useClock(): { sec: number; clock: string } {
+  const [since] = useState(() => Date.now());
+  const [now, setNow] = useState(since);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const sec = Math.floor((now - since) / 1000);
+  return { sec, clock: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` };
+}
+
+/** The label of a button while its AI step runs: spinner, words and the time waited. */
+function BusyLabel({ label }: { label: string }) {
+  const { clock } = useClock();
+  return <><span className="spin" /> {label} <span className="mono">{clock}</span></>;
+}
+
+function AiWaiting({ label, local, name }: { label: string; local: boolean; name: string }) {
+  const { sec, clock } = useClock();
+  return (
+    <div className="alert aiwait" role="status" aria-label="AI working">
+      <div className="row"><span className="spin" /> <b className="grow">{label}</b> <span className="mono" aria-label="Time waited">{clock}</span></div>
+      <div className="aibar" aria-hidden="true"><span /></div>
+      <small className="muted">
+        {local
+          ? `${name} is working. A long recording with screenshots can take 2–8 minutes; QA Forge waits up to 11. You can use other tabs meanwhile, but keep this panel open.`
+          : `${name} is working. This usually takes under a minute; keep this panel open.`}
+        {sec >= 300 && ' Still working: big recordings take longer. If it fails, the message will say why.'}
+      </small>
+    </div>
+  );
+}
+

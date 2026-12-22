@@ -59,6 +59,7 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
       await onFix({ ...draft, steps });
       fixes.current++;
       setFix({ busy: false, ok: true, text: `Step ${stepIdx} fixed by the AI → ${describeTarget(loc.primary)} (${r.why}). Replaying again…${r.note ? ` (${r.note})` : ''}` });
+      await send({ type: 'LIVE_STOP' }); // a replay still waiting at the failed step ends; the repaired one starts
       setTimeout(() => void start(), 600);
     } catch (e) {
       setFix({ busy: false, text: `The AI could not repair step ${stepIdx}: ${(e as Error).message}` });
@@ -67,15 +68,16 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
 
   // Automatic: when a step fails because its element can't be found (or is ambiguous), try the AI once.
   useEffect(() => {
-    if (live?.status !== 'failed' || !onFix) return;
+    if (!live || !onFix) return;
     const f = live.steps.find((x) => x.status === 'failed');
-    const key = `${live.startedAt}:${f?.idx}`;
-    if (!f || tried.current === key || fixes.current >= 6) return;
+    if (!f || (live.status !== 'failed' && !f.waiting)) return;
+    const key = `${live.startedAt}:${f.idx}`;
+    if (tried.current === key || fixes.current >= 6) return;
     if (!/not found|ambiguous|no element|not visible/i.test(f.message ?? '')) return;
     tried.current = key;
     void fixWithAi(f.idx, f.message ?? '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live?.status, live?.startedAt]);
+  }, [live?.status, live?.startedAt, live?.steps.some((x) => x.waiting)]);
 
   async function start(): Promise<void> {
     setErr(null);
@@ -93,6 +95,7 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
   const running = live?.status === 'running' || live?.status === 'paused';
   const steps = draft.steps.filter((s) => s.type !== 'note');
   const paused = live?.steps.find((s) => s.status === 'paused');
+  const stuck = live?.steps.find((s) => s.status === 'failed' && s.waiting);
 
   return (
     <div className="box stack" aria-label="Live replay">
@@ -121,6 +124,20 @@ export function ReplayBox({ draft, onFix }: { draft: Draft; onFix?: (d: Draft) =
               <div className="row">
                 <button className="btn sm primary" onClick={() => void send({ type: 'LIVE_CONTINUE' })}>Continue</button>
                 <button className="btn sm" onClick={() => void send({ type: 'LIVE_SKIP' })}>Skip step</button>
+              </div>
+            </div>
+          )}
+          {stuck && (
+            <div className="alert bad stack" role="alert" aria-label="Step failed">
+              <span>✗ <b>Step {stuck.idx} failed</b> ({(() => { const d = draft.steps.find((x) => x.idx === stuck.idx); return d ? describeStep(d) : ''; })()}): {stuck.message}</span>
+              <span className="muted">
+                Look at the tab. If the page is right (only its address changed) or you can fix it there (close a pop-up, sign in, open the right page),
+                press <b>Retry</b>. To leave this step out and go on, press <b>Skip step</b>; the replay then can't count as passed.
+              </span>
+              <div className="row">
+                <button className="btn sm primary" onClick={() => void send({ type: 'LIVE_CONTINUE' })}>↻ Retry step</button>
+                <button className="btn sm" onClick={() => void send({ type: 'LIVE_SKIP' })}>⏭ Skip step</button>
+                <button className="btn sm danger" onClick={() => void send({ type: 'LIVE_STOP' })}>■ Stop</button>
               </div>
             </div>
           )}

@@ -1,4 +1,5 @@
 import { describeStep, type Draft, type Step } from '../core/steps';
+import { samePage } from '../core/urlMatch';
 import { stepGuard } from '../core/risk';
 import { SECRET_WORDS } from '../core/sensitive';
 import { startNetGuard, stopNetGuard, takeBlocked } from './netWatch';
@@ -16,6 +17,8 @@ export interface LiveStepState {
   idx: number;
   status: 'pending' | 'running' | 'passed' | 'failed' | 'paused' | 'skipped';
   message?: string;
+  /** a failed step waiting for the tester: Retry, Skip step or Stop */
+  waiting?: boolean;
 }
 
 export interface LiveState {
@@ -230,7 +233,7 @@ async function runStep(tabId: number, s: Step): Promise<string | null | 'pause'>
       const end = Date.now() + STEP_TIMEOUT;
       while (Date.now() < end) {
         const t = await chrome.tabs.get(tabId);
-        if (t.url && new URL(t.url).pathname === path) {
+        if (t.url && samePage(path, new URL(t.url).pathname)) {
           await waitComplete(tabId, STEP_TIMEOUT);
           return null;
         }
@@ -255,6 +258,7 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
   await chrome.debugger.attach({ tabId }, '1.3');
   await chrome.tabs.update(tabId, { active: true });
   let failed = false;
+  let skippedFailure = false; // a failed step the tester skipped: the replay can't count as passed
   try {
     if (production) await startNetGuard(tabId, playerProfile); // Phase 0.5: order / payment requests never leave the browser
     for (let i = 0; i < steps.length; i++) {
@@ -310,15 +314,31 @@ async function play(draft: Draft, tabId: number, production = false): Promise<vo
         continue;
       }
       if (r) {
-        await mark(i, { status: 'failed', message: r }, 'failed');
-        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `✗ Step ${s.idx} failed: ${r}`, state: 'fail' }).catch(() => undefined);
+        // The tester decides: fix it in the tab (or do the step by hand) and Retry, Skip it, or Stop.
+        await mark(i, { status: 'failed', message: r, waiting: true }, 'paused');
+        await toPlayer(tabId, { type: 'PLAY_BADGE', text: `✗ Step ${s.idx} failed: ${r}. In QA Forge: Retry, Skip step or Stop.`, state: 'fail' }).catch(() => undefined);
+        const answer = await new Promise<'continue' | 'skip' | 'stop'>((res) => (resumeWaiter = res));
+        resumeWaiter = null;
+        if (answer === 'continue') {
+          i--; // try the same step again
+          continue;
+        }
+        if (answer === 'skip') {
+          skippedFailure = true;
+          await mark(i, { status: 'skipped', message: `Skipped after it failed: ${r}`, waiting: false }, 'running');
+          continue;
+        }
+        await mark(i, { waiting: false }, 'failed');
         failed = true;
-        break; // like a test: stop at the first failure
+        break;
       }
       await mark(i, { status: 'passed' });
       await sleep(250); // let the user see each step
     }
-    if (!failed && !stopRequested) await toPlayer(tabId, { type: 'PLAY_BADGE', text: '✓ Replay passed', state: 'ok' }).catch(() => undefined);
+    if (!failed && !stopRequested) {
+      if (skippedFailure) failed = true;
+      await toPlayer(tabId, { type: 'PLAY_BADGE', text: skippedFailure ? '⚠ Replay finished, but a failed step was skipped' : '✓ Replay passed', state: skippedFailure ? 'fail' : 'ok' }).catch(() => undefined);
+    }
   } finally {
     stopNetGuard();
     await chrome.debugger.detach({ tabId }).catch(() => undefined);
